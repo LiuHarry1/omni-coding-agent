@@ -40,13 +40,15 @@ export async function getSystemPromptForAgentProfile(
   const env =
     (await computeSimpleEnvInfo(modelId)) + workspaceBoundaryPromptSection(cwd)
 
-  const session =
-    profile.agentType === 'browser'
-      ? `\n\n${browserAgentSessionSection(
-          resolveBrowserMode(cwd),
-          getBrowserHandoff(sessionId) ?? undefined,
-        )}`
-      : ''
+  const drivesBrowser =
+    profile.agentType === 'browser' ||
+    profile.tools?.includes('browser_navigate') === true
+  const session = drivesBrowser
+    ? `\n\n${browserAgentSessionSection(
+        resolveBrowserMode(cwd),
+        getBrowserHandoff(sessionId) ?? undefined,
+      )}`
+    : ''
 
   const rulesAppend =
     !profile.omitProjectRules && projectRules ? `\n\n${projectRules}` : ''

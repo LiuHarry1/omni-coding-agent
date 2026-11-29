@@ -295,6 +295,43 @@ assert(
   'browser profile must not append project rules heading',
 )
 
+const assistantLike = parseAgentFromMarkdown({
+  filePath: 'x/assistant.md',
+  baseDir: 'x',
+  source: 'project',
+  frontmatter: {
+    name: 'assistant',
+    description: 'errands',
+    mode: 'primary',
+    tools: ['Read', 'browser_navigate', 'browser_snapshot'],
+  },
+  body: 'You run errands.',
+})
+assert(
+  (
+    await getSystemPromptForAgentProfile(
+      assistantLike.agent!,
+      process.cwd(),
+      undefined,
+      undefined,
+      'test-model',
+    )
+  ).includes('Session startup'),
+  'any primary with browser tools gets the browser session block',
+)
+assert(
+  !(
+    await getSystemPromptForAgentProfile(
+      smart.agent!,
+      process.cwd(),
+      undefined,
+      undefined,
+      'test-model',
+    )
+  ).includes('Session startup'),
+  'a primary without browser tools gets no browser session block',
+)
+
 const env = await computeSimpleEnvInfo('')
 if (process.platform === 'win32') {
   assert(

@@ -227,7 +227,7 @@ export const definition: ToolDefinition = {
           })
           .join(', ')
 
-        const text = `User has answered your questions: ${answersText}. You can now continue with the user's answers in mind.`
+        const text = `User has answered your questions: ${answersText}. You can now continue with the user's answers in mind. Keep replying in the language the user writes in.`
         return {
           data: {
             text,
