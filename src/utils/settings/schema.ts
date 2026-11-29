@@ -10,6 +10,13 @@ const ModelProfileSchema = z.object({
   baseURL: z.string().url().optional(),
   apiKey: z.string().optional(),
   headers: z.record(z.string(), z.string()).optional(),
+  /** Extended thinking; only providers with a thinking channel (anthropic, openai) use it. */
+  thinking: z
+    .object({
+      mode: z.enum(['off', 'auto', 'low', 'medium', 'high', 'budget']),
+      tokens: z.number().int().positive().optional(),
+    })
+    .optional(),
   /** Set false for text-only models so image attachments are rejected up front. */
   vision: z.boolean().optional(),
   /** The model's own output-token ceiling; lets cut-off responses continue with a larger max_tokens. */

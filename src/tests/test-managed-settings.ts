@@ -40,6 +40,7 @@ try {
           model: 'project-model',
           baseURL: 'http://project',
           apiKey: 'p',
+          thinking: { mode: 'auto' },
         },
       },
       disabledTools: ['web_fetch'],
@@ -68,6 +69,10 @@ try {
   assert(
     resolved.config.models.large.baseURL === 'http://managed',
     'managed baseURL should win',
+  )
+  assert(
+    resolved.config.models.large.thinking.mode === 'auto',
+    `thinking from a settings file must survive parsing, got ${JSON.stringify(resolved.config.models.large.thinking)}`,
   )
   // disabledTools merges (set-union), both present
   const disabledTools = resolved.config.disabledTools ?? []
