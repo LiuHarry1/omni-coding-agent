@@ -383,12 +383,16 @@ export async function consumeStream(
   const hasIncompleteToolInput = incompleteToolNames.length > 0
   const hasAmbiguousFinish =
     finishReason === 'other' && rawFinishReason === undefined
+  // Anthropic `refusal` / OpenAI `content_filter`: the reply is empty or cut
+  // off, and reporting it as a normal finish would end the turn silently.
+  const contentFiltered = finishReason === 'content-filter'
   const completedCleanly =
     sawFinish &&
     !hasStreamError &&
     !hasIncompleteToolInput &&
     finishReason !== 'error' &&
-    !hasAmbiguousFinish
+    !hasAmbiguousFinish &&
+    !contentFiltered
 
   let completionError: string | undefined
   if (hasIncompleteToolInput) {
@@ -407,6 +411,9 @@ export async function consumeStream(
   } else if (hasAmbiguousFinish) {
     completionError =
       'Upstream stream ended without a definitive finish reason.'
+  } else if (contentFiltered) {
+    completionError =
+      "The model provider's safety filter stopped this response. Try rephrasing the request."
   }
 
   // Partial tool inputs are preview-only. Never turn them into model history:

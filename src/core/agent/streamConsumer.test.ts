@@ -116,6 +116,25 @@ describe('consumeStream completion integrity', () => {
     expect(result.completionError).toBeUndefined()
   })
 
+  it('reports a content-filtered response instead of a silent empty finish', async () => {
+    const { wire } = recordingWire()
+    const result = await consumeStream(
+      fakeStream([
+        {
+          type: 'finish',
+          finishReason: 'content-filter',
+          rawFinishReason: 'refusal',
+          totalUsage: {},
+        },
+      ]),
+      wire,
+    )
+
+    expect(result.text).toBe('')
+    expect(result.completedCleanly).toBe(false)
+    expect(result.completionError).toContain('safety filter')
+  })
+
   it('does not turn an unfinished tool input into a synthetic tool call', async () => {
     const { wire, events } = recordingWire()
     const result = await consumeStream(
