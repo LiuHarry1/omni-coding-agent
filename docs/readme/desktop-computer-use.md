@@ -1,19 +1,34 @@
 # Desktop Computer Use
 
-Drive native apps on your Mac: open them, read the window, click, type, and check the result. The Desktop Computer Use agent does this through [Cua Driver](https://cua.ai/docs/cua-driver/guides/connect-your-agent) (`cua-driver mcp`). It is separate from [Browser Automation](browser.md), which drives Chrome with the built-in `browser_*` tools.
+Drive native apps on Windows, macOS, or Linux: open them, read the window, click, type, and check the result. The **Work Assistant** agent does this through [Cua Driver](https://cua.ai/docs/cua-driver/guides/connect-your-agent) (`cua-driver mcp`), alongside its file, shell, and `browser_*` tools. It only falls back to the desktop when there is no file, command-line, or web-page route. Control recipes and platform notes live in the `desktop-gui` skill, which the agent loads before its first desktop action.
 
-This guide is for the desktop app. Select **Desktop Computer Use** in the agent picker.
+This guide is for the desktop app. Select **Work Assistant** in the agent picker (the default).
 
 ## Prerequisites
 
-| Item | Requirement |
-| --- | --- |
-| OS | macOS (Accessibility + Screen Recording) |
-| Desktop app | `npm run desktop:dev`, or the packaged app |
-| Cua Driver | Installed and granted permissions (below) |
-| LLM API | Configured in `.ai-agent/settings.json` |
+| Item        | Requirement                                                                                           |
+| ----------- | ----------------------------------------------------------------------------------------------------- |
+| OS          | Windows (interactive session), macOS (Accessibility + Screen Recording), or Linux (graphical session) |
+| Desktop app | `npm run desktop:dev`, or the packaged app                                                            |
+| Cua Driver  | Installed and granted permissions (below)                                                             |
+| LLM API     | Configured in `.ai-agent/settings.json`                                                               |
 
 ## 1. Install Cua Driver
+
+There is no in-app installer yet. Install once per machine.
+
+### Windows
+
+In PowerShell:
+
+```powershell
+irm https://cua.ai/driver/install.ps1 | iex
+cua-driver doctor
+```
+
+The installer puts `cua-driver.exe` in `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin` and adds it to `PATH`. No permission grant is needed, but the driver must run in your logged-in desktop session, not as a service.
+
+### macOS
 
 In Terminal:
 
@@ -22,7 +37,7 @@ In Terminal:
 cua-driver permissions grant
 ```
 
-The installer puts `cua-driver` on `~/.local/bin` and installs `CuaDriver.app`. `permissions grant` opens System Settings so you can turn on **Accessibility** and **Screen Recording** for **CuaDriver.app**. Grant those to CuaDriver, not to Terminal or the Coding Agent app.
+The installer puts `cua-driver` on `~/.local/bin` and installs `CuaDriver.app`. `permissions grant` opens System Settings so you can turn on **Accessibility** and **Screen Recording** for **CuaDriver.app**. Grant those to CuaDriver, not to Terminal or the Coding Agent app. The permission dialogs still need a click in System Settings.
 
 Check:
 
@@ -33,7 +48,9 @@ cua-driver call check_permissions
 
 Both `accessibility` and `screen_recording` should be `true`.
 
-There is no in-app installer yet. Run the two commands above once per machine. The permission dialogs still need a click in System Settings.
+### Linux
+
+Use the same `install.sh` command as macOS, then run `cua-driver doctor` from inside your graphical session.
 
 ## 2. Register the MCP server
 
@@ -56,32 +73,39 @@ The same block is in `.ai-agent/settings.example.json`. `settings.local.json` ov
 
 Packaged desktop app: the workspace seed ships the same server in `deploy/desktop/workspace-seed/.ai-agent/settings.local.json`. After you change MCP settings, restart the app.
 
-If the desktop app cannot find `cua-driver`, set `command` to the absolute path from `command -v cua-driver` (usually `~/.local/bin/cua-driver`). A packaged app often does not include `~/.local/bin` on `PATH`.
+If the desktop app cannot find `cua-driver`, set `command` to the absolute path: `command -v cua-driver` on macOS/Linux (usually `~/.local/bin/cua-driver`), or `(Get-Command cua-driver).Source` on Windows (usually `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`; write the full path and double each backslash in JSON). A packaged app, or an app started before the install, often does not see the updated `PATH`.
 
-## 3. Start a Desktop Computer Use session
+## 3. Start a Work Assistant session
 
 1. Start the app: `npm run desktop:dev`.
-2. Choose **Desktop Computer Use** (not Browser Automation or Personal Assistant).
+2. Choose **Work Assistant** (not Browser Automation).
 3. Ask it to operate a real app.
 
 Example:
 
-> Open TextEdit and write “hello from desktop”.
+> Open Notepad (or TextEdit) and write “hello from desktop”.
 
-> Open Calculator and compute 19 times 23.
+> Open the docs folder in Explorer (or Finder) and list what is in it.
 
-The agent uses `cua-driver_*` tools: list windows, snapshot a window, click or type by accessibility token, then verify. Keep the Mac unlocked. A locked screen or sleeping display hides app windows from accessibility, and actions are refused until you unlock.
+The agent uses `cua-driver_*` tools: list windows, snapshot a window, click or type by accessibility token, then verify. Keep the machine unlocked. A locked screen or sleeping display hides app windows from accessibility, and actions are refused until you unlock.
+
+### Platform notes
+
+- **Windows:** Cua prefers background input, which classic Win32 apps (for example Windows 10 Notepad) often ignore. Typing and shortcuts may need `delivery_mode: "foreground"`, which briefly takes focus; `hotkey` is the least reliable. Launch apps by full path when a name is ambiguous: `notepad` can resolve to Notepad++. One app with a hung UI Automation provider can make whole-desktop accessibility reads time out; `cua-driver doctor` reports this as `ax_capability`.
+- **macOS:** permissions belong to CuaDriver.app, as above.
+- **All platforms:** most actions return `effect: "unverifiable"`. That means the input was sent, not that it worked; the agent should read the window back before continuing.
 
 ## What you can ask for
 
-| Task | What the agent uses |
-| --- | --- |
-| Open an app and type | `launch_app`, `set_value` / `type_text`, `verify_state` |
-| Switch or resize windows | `list_windows`, `bring_to_front`, `set_window_frame` |
-| Click what is on screen | `get_window_state` or `get_desktop_state`, then `click` |
-| Clipboard, keys, scroll | `clipboard_*`, `hotkey`, `press_key`, `scroll` |
-| Several steps at once | `run_steps` |
-| A page in Chrome via Cua | `cua-driver` `browser_*` tools |
+| Task                     | What the agent uses                                     |
+| ------------------------ | ------------------------------------------------------- |
+| Open an app and type     | `launch_app`, `set_value` / `type_text`, `verify_state` |
+| Switch or resize windows | `list_windows`, `bring_to_front`, `set_window_frame`    |
+| Click what is on screen  | `get_window_state` or `get_desktop_state`, then `click` |
+| Clipboard, keys, scroll  | `clipboard_*`, `hotkey`, `press_key`, `scroll`          |
+| Several steps at once    | `run_steps`                                             |
+
+Pages in Chrome go through the extension's `browser_*` tools, not Cua; the Cua browser tools are not enabled for this agent.
 
 Prefer accessibility tokens from a fresh `get_window_state` over raw pixel clicks. Tokens go stale after the UI changes; the agent should snapshot again.
 
@@ -89,6 +113,6 @@ Prefer accessibility tokens from a fresh `get_window_state` over raw pixel click
 
 ## Safety
 
-The agent can click and type in any app you can see. Do not ask it to quit Cursor, Terminal, this app, or a browser you are using unless you name that exact target. It will not ask for confirmation on a task you already gave it.
+The agent can click and type in any app you can see. It will not quit Cursor, the terminal, this app, the system shell (`explorer.exe`, Finder), or a browser you are using unless you name that exact target.
 
-Personal Assistant does not include the Cua tools. Use Desktop Computer Use for native apps.
+Desktop actions follow the same risk tiers as files and the browser: pressing Send, Submit, Approve, or Save over an existing file in a desktop app needs your confirmation right before it happens. Before the first foreground action in a task, the agent tells you it is taking the mouse and keyboard. Scheduled (unattended) runs never use foreground input.

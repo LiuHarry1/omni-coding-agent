@@ -47,11 +47,11 @@
   "agents": {
     "picker": {
       "modes": ["agent"],
-      "primaries": ["desktop", "browser", "assistant"]
+      "primaries": ["assistant", "browser"]
     },
     "default": {
       "mode": "agent",
-      "agentType": "desktop"
+      "agentType": "assistant"
     }
   },
   "browser": {
