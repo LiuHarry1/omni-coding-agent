@@ -84,6 +84,14 @@ export interface IProvider {
    */
   supportsToolResultContentBlocks?(): boolean
   /**
+   * Whether prior reasoning is replayed as native signed thinking blocks
+   * (Anthropic Messages). When true, signed reasoning parts are sent back
+   * as-is and unsigned ones are dropped — never inlined as `<thinking>`
+   * text, which upstreams treat as forged reasoning (Copilot answers it
+   * with `content_filter`). Omitted → reasoning is inlined as text.
+   */
+  replaysSignedReasoning?(): boolean
+  /**
    * Whether the model accepts native PDF document / file parts (the
    * `document` block). When false, Read(PDF) renders pages via pdftoppm and
    * attaches images instead. Omitted → false.

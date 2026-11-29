@@ -79,6 +79,7 @@ export const anthropicStrategy: ProviderStrategy = {
         anthropic: { cacheControl: { type: 'ephemeral' } },
       }),
       supportsToolResultContentBlocks: () => true,
+      replaysSignedReasoning: () => true,
       supportsNativePdf: () => true,
       supportsImageInput: () => p.vision !== false,
       maxOutputTokenCap: () => p.maxOutputTokens,

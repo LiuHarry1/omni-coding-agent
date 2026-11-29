@@ -140,6 +140,10 @@ export const SYNTHETIC_TOOL_RESULT_PLACEHOLDER =
  * from EVERY assistant part (not just reasoning) so the next request always
  * carries full inline content. Lossy vs OpenAI's native encrypted replay,
  * but portable.
+ *
+ * Exception: a reasoning part's `providerOptions.anthropic` (thinking
+ * signature / redacted data) is kept — it is self-contained, and without it
+ * the thinking block cannot be replayed to Anthropic.
  */
 export function sanitizeReasoningParts(messages: Message[]): void {
   for (const msg of messages) {
@@ -150,9 +154,25 @@ export function sanitizeReasoningParts(messages: Message[]): void {
     )
       continue
     for (const part of msg.content) {
-      delete (part as { providerOptions?: unknown }).providerOptions
+      const p = part as { providerOptions?: Record<string, unknown> }
+      const anthropic = p.providerOptions?.anthropic
+      delete p.providerOptions
+      if (part.type === 'reasoning' && anthropic) {
+        p.providerOptions = { anthropic }
+      }
     }
   }
+}
+
+function hasAnthropicReasoningSignature(part: AssistantContentPart): boolean {
+  const anthropic = (
+    part as { providerOptions?: { anthropic?: Record<string, unknown> } }
+  ).providerOptions?.anthropic
+  return (
+    (typeof anthropic?.signature === 'string' && anthropic.signature !== '') ||
+    (typeof anthropic?.redactedData === 'string' &&
+      anthropic.redactedData !== '')
+  )
 }
 
 /**
@@ -169,9 +189,19 @@ export function sanitizeReasoningParts(messages: Message[]): void {
  * Only the last `KEEP_RECENT_REASONINGS` reasoning parts are inlined;
  * older ones are silently dropped to keep prompt growth bounded.
  *
+ * Providers with `replaysSignedReasoning()` (Anthropic) skip the inlining:
+ * signed reasoning parts are kept as native thinking blocks and unsigned
+ * ones are dropped.
+ *
  * Returns shallow copies; the original `messages` array is not mutated.
  */
-export function inlineReasoningAsText(messages: Message[]): Message[] {
+export function inlineReasoningAsText(
+  messages: Message[],
+  provider?: IProvider,
+): Message[] {
+  if (provider?.replaysSignedReasoning?.()) {
+    return keepSignedReasoningOnly(messages)
+  }
   // First pass (back-to-front): mark the most recent N reasoning parts to
   // keep. WeakSet keyed by the part reference makes the second pass cheap.
   const keep = new WeakSet<object>()
@@ -215,6 +245,22 @@ export function inlineReasoningAsText(messages: Message[]): Message[] {
 
       if (newContent.length === 0) return null
       return { role: 'assistant', content: newContent }
+    })
+    .filter((m): m is Message => m !== null)
+}
+
+function keepSignedReasoningOnly(messages: Message[]): Message[] {
+  return messages
+    .map((m): Message | null => {
+      if (isAttachmentMessage(m)) return m
+      if (m.role !== 'assistant' || !Array.isArray(m.content)) return m
+      const content = m.content.filter(
+        part =>
+          part.type !== 'reasoning' || hasAnthropicReasoningSignature(part),
+      )
+      if (content.length === m.content.length) return m
+      if (content.length === 0) return null
+      return { ...m, content }
     })
     .filter((m): m is Message => m !== null)
 }

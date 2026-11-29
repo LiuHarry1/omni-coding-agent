@@ -569,7 +569,9 @@ function prepareSummaryMessages(
       smooshSystemReminderSiblings(
         mergeAdjacentUserMessages(
           regroupToolResults(
-            expandAttachmentMessagesForAPI(inlineReasoningAsText(messages)),
+            expandAttachmentMessagesForAPI(
+              inlineReasoningAsText(messages, provider),
+            ),
           ),
         ),
       ),

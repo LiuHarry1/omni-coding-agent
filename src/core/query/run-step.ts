@@ -270,7 +270,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
               mergeAdjacentUserMessages(
                 regroupToolResults(
                   expandAttachmentMessagesForAPI(
-                    inlineReasoningAsText(activeModelMessages),
+                    inlineReasoningAsText(activeModelMessages, provider),
                   ),
                 ),
               ),
