@@ -27,6 +27,10 @@ function thinkingToExtras(t: ThinkingConfig): AgentStreamTextExtras {
   return {
     providerOptions: {
       openai: {
+        // The SDK infers reasoning support from a hard-coded model-id prefix
+        // list (o1/o3/o4-mini/gpt-5*) and silently drops reasoning options for
+        // anything else, e.g. gpt-6.x behind a proxy.
+        forceReasoning: true,
         ...(reasoningEffort ? { reasoningEffort } : {}),
         reasoningSummary: 'auto',
         store: false,
