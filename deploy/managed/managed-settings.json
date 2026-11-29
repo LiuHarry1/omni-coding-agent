@@ -13,10 +13,10 @@
       "model": "claude-fable-5.1"
     },
     "small": {
-      "provider": "openai-compatible",
+      "provider": "anthropic",
       "baseURL": "http://localhost:4141/v1",
       "apiKey": "sk-xxx",
-      "model": "gpt-4o-mini"
+      "model": "claude-sonnet-5.5"
     }
   },
   "compaction": {
