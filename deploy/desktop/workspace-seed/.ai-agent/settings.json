@@ -1,17 +1,17 @@
 {
   "models": {
     "large": {
-      "provider": "openai-compatible",
+      "provider": "anthropic",
       "baseURL": "http://localhost:4141/v1",
       "model": "claude-opus-5.5"
     },
     "medium": {
-      "provider": "openai-compatible",
+      "provider": "anthropic",
       "baseURL": "http://localhost:4141/v1",
       "model": "claude-opus-5.5"
     },
     "small": {
-      "provider": "openai-compatible",
+      "provider": "anthropic",
       "baseURL": "http://localhost:4141/v1",
       "model": "claude-sonnet-5.5"
     }
