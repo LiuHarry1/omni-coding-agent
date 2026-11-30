@@ -29,10 +29,10 @@
   "sessionMemory": {
     "enabled": true,
     "minimumTokensToInit": 10000,
-    "minimumTokensBetweenUpdate": 5000,
-    "toolCallsBetweenUpdates": 3,
+    "minimumTokensBetweenUpdate": 20000,
+    "toolCallsBetweenUpdates": 15,
     "cacheSafe": true,
-    "modelTier": "medium",
+    "modelTier": "small",
     "compactMinTokens": 10000,
     "compactMaxTokens": 40000,
     "compactMinTextMessages": 5
@@ -41,8 +41,8 @@
     "enabled": true,
     "prefetchEnabled": true,
     "cacheSafe": true,
-    "modelTier": "medium",
-    "prefetchModelTier": "medium"
+    "modelTier": "small",
+    "prefetchModelTier": "small"
   },
   "agents": {
     "picker": {
