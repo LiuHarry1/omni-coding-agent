@@ -94,6 +94,7 @@ const DEFAULT_MAX_MCP_OUTPUT_TOKENS = 25_000
 const IMAGE_TOKEN_ESTIMATE = 1_600
 /** Claude Code: min(MCPTool.maxResultSizeChars 100K, DEFAULT_MAX_RESULT_SIZE_CHARS 50K). */
 const MCP_PERSIST_THRESHOLD_CHARS = 50_000
+const MCP_IMAGE_JPEG_ABOVE_BYTES = 256 * 1024
 
 export function isMcpCallResult(raw: unknown): raw is McpCallResult {
   if (!raw || typeof raw !== 'object') return false
@@ -172,8 +173,13 @@ async function binaryToBlocks(
   if (imageType) {
     try {
       // Within the API limits the image keeps its dimensions, so pixel
-      // coordinates a tool reports about its screenshot still hold.
-      const image = await toolResultImageBlockFromBuffer(bytes, imageType)
+      // coordinates a tool reports about its screenshot still hold. Large
+      // PNGs become JPEG at that same size: some endpoints cap the whole
+      // request body (copilot-api near 5MB), which every resent screenshot
+      // counts against.
+      const image = await toolResultImageBlockFromBuffer(bytes, imageType, {
+        jpegAboveBytes: MCP_IMAGE_JPEG_ABOVE_BYTES,
+      })
       return label ? [{ type: 'text', text: label.trimEnd() }, image] : [image]
     } catch {
       // Not decodable, or too large to shrink: an image the API would refuse

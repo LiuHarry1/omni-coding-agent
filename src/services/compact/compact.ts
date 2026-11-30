@@ -362,6 +362,19 @@ export async function compactConversation(
             cwd: ctx.cwd,
           })
           rawSummary = result.text
+          if (!rawSummary.trim()) {
+            // The fork reports a failed request (e.g. 413 from the screenshots
+            // it carries for cache sharing) as empty text, not as an error.
+            console.warn(
+              '[compact] cache-safe fork returned no text; using generateText fallback',
+            )
+            rawSummary = await generateSummaryFallback(
+              pending,
+              model,
+              provider,
+              prompt,
+            )
+          }
         } catch (forkError) {
           const message =
             forkError instanceof Error ? forkError.message : String(forkError)

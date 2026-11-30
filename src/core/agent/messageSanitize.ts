@@ -11,6 +11,7 @@ import { toolResultOutputToText } from '../../utils/tool-result-content.js'
 import { reviveBuffersInMessages } from '../../session/json-serialize.js'
 import { hydrateToolResultImagesFromDisk } from '../../session/persist-project.js'
 import { isCompactBoundaryMessage } from '../messages/compact-boundary.js'
+import { pruneToolResultImages } from './toolImagePrune.js'
 
 /**
  * Move images out of `tool_result` content and into a meta user message that
@@ -71,9 +72,10 @@ function relocateToolResultImages(messages: RoleMessage[]): RoleMessage[] {
  * only `message.content` reaches the API while `toolUseResult` stays on
  * the envelope.
  *
- * Also downgrades multimodal tool results for providers that can't carry
- * them. History keeps the blocks either way, so switching providers changes
- * the request shape without migrating past sessions.
+ * Also prunes old tool-result images and downgrades multimodal tool results
+ * for providers that can't carry them. History keeps the blocks either way,
+ * so switching providers changes the request shape without migrating past
+ * sessions.
  */
 export function projectMessagesForApi(
   messages: Message[],
@@ -99,10 +101,11 @@ export function projectMessagesForApi(
         }),
       }
     })
+  const pruned = pruneToolResultImages(projected)
 
   return provider?.supportsToolResultContentBlocks?.()
-    ? projected
-    : relocateToolResultImages(projected)
+    ? pruned
+    : relocateToolResultImages(pruned)
 }
 
 /**

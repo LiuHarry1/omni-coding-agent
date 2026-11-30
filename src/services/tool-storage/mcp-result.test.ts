@@ -224,6 +224,39 @@ describe('MCP image results reach the model', () => {
     })
   })
 
+  it('re-encodes a large PNG screenshot as JPEG at the same size', async () => {
+    await inScope(async () => {
+      const noisy = await sharp({
+        create: {
+          width: 640,
+          height: 480,
+          channels: 3,
+          background: '#808080',
+          noise: { type: 'gaussian', mean: 128, sigma: 60 },
+        },
+      })
+        .png()
+        .toBuffer()
+      expect(noisy.length).toBeGreaterThan(256 * 1024)
+      const out = await run('local-inline', {
+        content: [
+          {
+            type: 'image',
+            data: noisy.toString('base64'),
+            mimeType: 'image/png',
+          },
+        ],
+      })
+      const [block] = out.blocks!
+      if (block?.type !== 'image') throw new Error('expected an image block')
+      expect(block.source.media_type).toBe('image/jpeg')
+      const jpeg = Buffer.from(block.source.data, 'base64')
+      expect(jpeg.length).toBeLessThan(noisy.length)
+      const meta = await sharp(jpeg).metadata()
+      expect([meta.width, meta.height]).toEqual([640, 480])
+    })
+  })
+
   it('labels an image by its bytes, not by the type the server claimed', async () => {
     await inScope(async () => {
       const jpeg = await solid(40, 40).jpeg().toBuffer()

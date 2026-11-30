@@ -24,6 +24,7 @@ declare const __filename: string | undefined
 const TOKENS_PER_BASE64_CHAR = 0.125
 
 const JPEG_QUALITY_LADDER = [75, 55, 35, 20] as const
+const SAME_SIZE_JPEG_QUALITY = 75
 /** Square bounding boxes. Width-only ladders leave tall receipts (水单) huge. */
 const RESIZE_BOX_LADDER = [
   1600, 1280, 1024, 768, 512, 384, 256, 192, 128,
@@ -384,6 +385,24 @@ async function lastResortJpeg(
   return jsCompressToJpeg(buffer, maxBytes)
 }
 
+/** JPEG at the same pixel size; null when no codec can decode the image. */
+async function jpegAtSameSize(
+  buffer: Buffer,
+  quality: number,
+): Promise<Buffer | null> {
+  const sharp = await loadSharp()
+  if (sharp) {
+    return openImage(sharp, buffer)
+      .flatten({ background: '#ffffff' })
+      .jpeg({ quality })
+      .toBuffer()
+  }
+  const decoded = await decodeRgba(buffer)
+  if (!decoded) return null
+  const jpeg = await import('jpeg-js')
+  return jpeg.encode(decoded, quality).data
+}
+
 /** Last-ditch preview when the token-budget path still throws. */
 export async function encodeTinyJpeg(buffer: Buffer): Promise<{
   buffer: Buffer
@@ -563,6 +582,8 @@ export async function toolResultImageBlockFromBuffer(
     maxHeight?: number
     preferLossless?: boolean
     strictBudget?: boolean
+    /** Re-encode a PNG above this many bytes as JPEG at the same pixel size. */
+    jpegAboveBytes?: number
   },
 ): Promise<ImageBlockParam> {
   try {
@@ -580,6 +601,19 @@ export async function toolResultImageBlockFromBuffer(
           strict: options.strictBudget,
         },
       )
+    }
+    if (
+      options?.jpegAboveBytes !== undefined &&
+      result.mediaType === 'image/png' &&
+      result.buffer.length > options.jpegAboveBytes
+    ) {
+      const jpeg = await jpegAtSameSize(
+        result.buffer,
+        SAME_SIZE_JPEG_QUALITY,
+      ).catch(() => null)
+      if (jpeg && jpeg.length < result.buffer.length) {
+        result = { buffer: jpeg, mediaType: 'image/jpeg' }
+      }
     }
     return buildImageBlock(result.buffer.toString('base64'), result.mediaType)
   } catch (err) {

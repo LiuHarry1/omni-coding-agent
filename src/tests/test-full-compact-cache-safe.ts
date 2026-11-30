@@ -189,10 +189,17 @@ async function testFallbacks(): Promise<void> {
     'main-model',
     context(provider),
   )
+  const emptyRunner: RunAgentFn = async () => ''
+  const emptyFork = await compactConversation(
+    messages,
+    'main-model',
+    context(provider, emptyRunner, tools),
+  )
 
   assert.equal(failedFork?.summary, 'fallback summary')
   assert.equal(missingRunner?.summary, 'fallback summary')
-  assert.equal(fallbackCalls, 2)
+  assert.equal(emptyFork?.summary, 'fallback summary')
+  assert.equal(fallbackCalls, 3)
 }
 
 await testCacheSafeFork()
