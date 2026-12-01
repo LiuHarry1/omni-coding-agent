@@ -1,6 +1,8 @@
 /**
  * Session-startup block for the Browser Automation primary agent.
  * Isolated vs extension are different products; say which one this process is.
+ * browser_tabs results repeat the backend note, but the isolated login-wall and
+ * captcha lines stay here: that flow navigates first and may never list tabs.
  * CDP usage lives on `.ai-agent/agents/browser.md`; the loaded tool schema
  * stays a one-liner.
  */
@@ -11,22 +13,24 @@ export interface BrowserSessionHandoff {
   targetId?: string
 }
 
-function handoffLines(handoff?: BrowserSessionHandoff): string {
+/** The tab this chat already drove; the only browser line non-browser primaries get. */
+export function browserHandoffSection(handoff?: BrowserSessionHandoff): string {
   if (!handoff?.url) return ''
   const title = handoff.title?.trim() ? `${handoff.title} — ` : ''
   const tab = handoff.targetId ? ` (tab ${handoff.targetId})` : ''
-  return `This chat already has a page open: ${title}${handoff.url}${tab}. Reuse it with browser_snapshot or browser_tabs. Do not navigate away unless the task needs a different page.\n\n`
+  return `This chat already has a page open: ${title}${handoff.url}${tab}. Reuse it with browser_snapshot or browser_tabs. Do not navigate away unless the task needs a different page.`
 }
 
 export function browserAgentSessionSection(
   mode: 'isolated' | 'extension',
   handoff?: BrowserSessionHandoff,
 ): string {
-  const reuse = handoffLines(handoff)
+  const handoffText = browserHandoffSection(handoff)
+  const reuse = handoffText ? `${handoffText}\n\n` : ''
   if (mode === 'extension') {
     return `Session startup (this process is driving the user's signed-in Chrome):
 
-${reuse}Call \`browser_tabs\` with action \`list\` first. Reuse a tab the user shared or one whose URL matches the task. An empty list is normal — open one with action \`new\` (same profile, cookies apply), then navigate. Do not snapshot leftover unshared tabs or guess an id.
+${reuse}Call \`browser_tabs\` with action \`list\` first. Reuse a tab the user shared or one whose URL matches the task. An empty list is normal — open one with action \`new\`, then navigate. Do not snapshot leftover unshared tabs or guess an id.
 
 Reads briefly activate the agent tab in the background, then restore the tab the user had open. Clicks and typing do the same unless Chrome rejects input on a hidden tab. Reading a page they asked you to open is the job; do not refuse on privacy grounds before trying.
 

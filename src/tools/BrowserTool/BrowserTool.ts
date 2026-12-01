@@ -1385,6 +1385,11 @@ export const tabsTool = defineBrowserTool({
   }),
   async run(args, ctx) {
     let message: string
+    // Either action can be the first browser call of a chat.
+    const backendNote =
+      ctx.backend.kind === 'extension'
+        ? "These tabs are in the user's signed-in Chrome (their cookies apply)."
+        : "These tabs are in an agent-only Chrome that has none of the user's logins. A login wall means this profile has no session, and a captcha on a public site is usually this blank profile looking like a bot: say so instead of retrying."
 
     switch (args.action) {
       case 'new': {
@@ -1420,9 +1425,7 @@ export const tabsTool = defineBrowserTool({
           }
           throw err
         }
-        message = args.url
-          ? `Opened ${args.url} in a new tab`
-          : 'Opened a new tab'
+        message = `${args.url ? `Opened ${args.url} in a new tab` : 'Opened a new tab'}. ${backendNote}`
         setCurrentTab(tab.targetId, ctx.sessionId)
         break
       }
@@ -1466,7 +1469,7 @@ export const tabsTool = defineBrowserTool({
         break
       }
       default:
-        message = 'Open tabs'
+        message = `Open tabs. ${backendNote}`
     }
 
     const tabs = await ctx.backend.listTabs()

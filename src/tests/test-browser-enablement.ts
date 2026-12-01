@@ -136,24 +136,35 @@ const assistantPool = assembleToolPool({
   cwd: process.cwd(),
   session: minimalSession('assistant'),
   toolContext: minimalToolContext(),
-  mcpTools: {},
+  mcpTools: { 'cua-driver_click': { description: 'Click' } as never },
   activeAgents: workspace.agents.activeAgents,
   toolEnablement: {},
   browserConfig: { enabled: true },
 })
+assert.ok(TOOL_SEARCH_TOOL_NAME in assistantPool.tools)
 for (const name of [
   BROWSER_CLICK_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME,
   ASK_USER_QUESTION_TOOL_NAME,
   CRON_CREATE_TOOL_NAME,
+  'cua-driver_click',
 ]) {
   assert.ok(
-    name in assistantPool.tools,
-    `${name} must be active for the assistant primary`,
+    !(name in assistantPool.tools) &&
+      name in (assistantPool.deferredToolPool ?? {}),
+    `${name} must stay deferred for the assistant primary`,
   )
 }
-assert.ok(!(LSP_TOOL_NAME in assistantPool.tools))
-console.log('ok allow-listed primary tools load eagerly')
+for (const name of [
+  LSP_TOOL_NAME,
+  BROWSER_CDP_TOOL_NAME,
+  BROWSER_MOUSE_CLICK_XY_TOOL_NAME,
+  ENTER_PLAN_MODE_TOOL_NAME,
+]) {
+  assert.ok(!(name in assistantPool.tools))
+  assert.ok(!(name in (assistantPool.deferredToolPool ?? {})))
+}
+console.log('ok deny-listed primary keeps lazy tools deferred')
 
 const optedIn = poolFor(null, { enabled: true })
 assert.ok(!(BROWSER_CLICK_TOOL_NAME in optedIn.tools))

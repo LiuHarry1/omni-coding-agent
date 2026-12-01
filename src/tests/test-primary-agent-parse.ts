@@ -295,42 +295,36 @@ assert(
   'browser profile must not append project rules heading',
 )
 
-const assistantLike = parseAgentFromMarkdown({
-  filePath: 'x/assistant.md',
-  baseDir: 'x',
-  source: 'project',
-  frontmatter: {
-    name: 'assistant',
-    description: 'errands',
-    mode: 'primary',
-    tools: ['Read', 'browser_navigate', 'browser_snapshot'],
-  },
-  body: 'You run errands.',
-})
-assert(
-  (
-    await getSystemPromptForAgentProfile(
-      assistantLike.agent!,
-      process.cwd(),
-      undefined,
-      undefined,
-      'test-model',
-    )
-  ).includes('Session startup'),
-  'any primary with browser tools gets the browser session block',
-)
-assert(
-  !(
-    await getSystemPromptForAgentProfile(
-      smart.agent!,
-      process.cwd(),
-      undefined,
-      undefined,
-      'test-model',
-    )
-  ).includes('Session startup'),
-  'a primary without browser tools gets no browser session block',
-)
+const promptFor = (frontmatter: Record<string, unknown>) =>
+  getSystemPromptForAgentProfile(
+    parseAgentFromMarkdown({
+      filePath: 'x/errands.md',
+      baseDir: 'x',
+      source: 'project',
+      frontmatter: {
+        name: 'errands',
+        description: 'errands',
+        mode: 'primary',
+        ...frontmatter,
+      },
+      body: 'You run errands.',
+    }).agent!,
+    process.cwd(),
+    undefined,
+    undefined,
+    'test-model',
+  )
+for (const frontmatter of [
+  { tools: ['Read', 'browser_navigate', 'browser_snapshot'] },
+  { disallowedTools: 'LSP' },
+]) {
+  const prompt = await promptFor(frontmatter)
+  assert(
+    !prompt.includes('Session startup') &&
+      !prompt.includes('already has a page open'),
+    'a non-browser primary gets no browser block before this chat opened a page',
+  )
+}
 
 const env = await computeSimpleEnvInfo('')
 if (process.platform === 'win32') {

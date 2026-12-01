@@ -9,16 +9,36 @@ import { setCwd } from '../utils/workspace/cwd.js'
 import { workspaceBoundaryPromptSection } from '../utils/permissions/workspace-boundary-prompt.js'
 import { resolveSettings } from '../utils/settings/manager.js'
 import { getBrowserHandoff } from '../browser/manager.js'
-import { browserAgentSessionSection } from './browser-agent-session.js'
+import {
+  BROWSER_AGENT_TYPE,
+  isBrowserEnabledForMainThread,
+} from '../browser/enablement.js'
+import type { BrowserConfig } from '../browser/types.js'
+import { BROWSER_NAVIGATE_TOOL_NAME } from '../constants/tool_names.js'
+import { isToolNameDisallowed } from '../tools/AgentTool/toolGlob.js'
+import {
+  browserAgentSessionSection,
+  browserHandoffSection,
+} from './browser-agent-session.js'
 
-function resolveBrowserMode(cwd: string): 'isolated' | 'extension' {
+function resolveBrowserConfig(cwd: string): BrowserConfig | undefined {
   try {
-    return resolveSettings(cwd).config.browser?.mode === 'extension'
-      ? 'extension'
-      : 'isolated'
+    return resolveSettings(cwd).config.browser
   } catch {
-    return 'isolated'
+    return undefined
   }
+}
+
+/** Allow-list profiles name the tool; deny-list profiles get it when browser is enabled. */
+function profileDrivesBrowser(
+  profile: AgentDefinition,
+  browser: BrowserConfig | undefined,
+): boolean {
+  if (profile.tools) return profile.tools.includes(BROWSER_NAVIGATE_TOOL_NAME)
+  if (isToolNameDisallowed(BROWSER_NAVIGATE_TOOL_NAME, profile.disallowedTools)) {
+    return false
+  }
+  return isBrowserEnabledForMainThread(profile.agentType, browser)
 }
 
 /**
@@ -40,15 +60,19 @@ export async function getSystemPromptForAgentProfile(
   const env =
     (await computeSimpleEnvInfo(modelId)) + workspaceBoundaryPromptSection(cwd)
 
-  const drivesBrowser =
-    profile.agentType === 'browser' ||
-    profile.tools?.includes('browser_navigate') === true
-  const session = drivesBrowser
-    ? `\n\n${browserAgentSessionSection(
-        resolveBrowserMode(cwd),
-        getBrowserHandoff(sessionId) ?? undefined,
-      )}`
-    : ''
+  // Other primaries read the tab rules from the web-browser skill and the
+  // backend mode from browser_tabs; only the per-chat handoff is runtime state.
+  const browser = resolveBrowserConfig(cwd)
+  const handoff = getBrowserHandoff(sessionId) ?? undefined
+  let session = ''
+  if (profile.agentType === BROWSER_AGENT_TYPE) {
+    session = `\n\n${browserAgentSessionSection(
+      browser?.mode === 'extension' ? 'extension' : 'isolated',
+      handoff,
+    )}`
+  } else if (handoff && profileDrivesBrowser(profile, browser)) {
+    session = `\n\n${browserHandoffSection(handoff)}`
+  }
 
   const rulesAppend =
     !profile.omitProjectRules && projectRules ? `\n\n${projectRules}` : ''
