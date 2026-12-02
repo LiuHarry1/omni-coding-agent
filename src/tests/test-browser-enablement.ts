@@ -16,11 +16,13 @@ import {
 import {
   ASK_USER_QUESTION_TOOL_NAME,
   BROWSER_CDP_TOOL_NAME,
+  BROWSER_CONSOLE_TOOL_NAME,
   BROWSER_DRAG_TOOL_NAME,
   BROWSER_GET_BOUNDING_BOX_TOOL_NAME,
   BROWSER_HIGHLIGHT_TOOL_NAME,
   BROWSER_CLICK_TOOL_NAME,
   BROWSER_MOUSE_CLICK_XY_TOOL_NAME,
+  BROWSER_NETWORK_TOOL_NAME,
   BROWSER_RESIZE_TOOL_NAME,
   CRON_CREATE_TOOL_NAME,
   ENTER_PLAN_MODE_TOOL_NAME,
@@ -118,25 +120,35 @@ const loadedBrowserPool = assembleToolPool({
   toolEnablement: {},
   browserConfig: {},
 })
-for (const name of [
-  BROWSER_RESIZE_TOOL_NAME,
-  BROWSER_HIGHLIGHT_TOOL_NAME,
-  BROWSER_GET_BOUNDING_BOX_TOOL_NAME,
-  BROWSER_CDP_TOOL_NAME,
-]) {
+for (const name of [BROWSER_MOUSE_CLICK_XY_TOOL_NAME, BROWSER_CONSOLE_TOOL_NAME]) {
   assert.ok(
     name in loadedBrowserPool.tools,
     `${name} must be available in a real browser-agent session`,
   )
 }
-console.log('ok workspace browser profile exposes visual and CDP tools')
+for (const name of [
+  BROWSER_RESIZE_TOOL_NAME,
+  BROWSER_HIGHLIGHT_TOOL_NAME,
+  BROWSER_GET_BOUNDING_BOX_TOOL_NAME,
+  BROWSER_CDP_TOOL_NAME,
+  BROWSER_NETWORK_TOOL_NAME,
+]) {
+  assert.ok(
+    !(name in loadedBrowserPool.tools),
+    `${name} must stay out of a real browser-agent session`,
+  )
+}
+console.log('ok workspace browser profile keeps the curated tool set')
 
 const assistantPool = assembleToolPool({
   registry: defaultRegistry,
   cwd: process.cwd(),
   session: minimalSession('assistant'),
   toolContext: minimalToolContext(),
-  mcpTools: { 'cua-driver_click': { description: 'Click' } as never },
+  mcpTools: {
+    'cua-driver_click': { description: 'Click' } as never,
+    'cua-driver_browser_click': { description: 'Click in page' } as never,
+  },
   activeAgents: workspace.agents.activeAgents,
   toolEnablement: {},
   browserConfig: { enabled: true },
@@ -157,8 +169,7 @@ for (const name of [
 }
 for (const name of [
   LSP_TOOL_NAME,
-  BROWSER_CDP_TOOL_NAME,
-  BROWSER_MOUSE_CLICK_XY_TOOL_NAME,
+  'cua-driver_browser_click',
   ENTER_PLAN_MODE_TOOL_NAME,
 ]) {
   assert.ok(!(name in assistantPool.tools))

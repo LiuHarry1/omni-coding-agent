@@ -242,10 +242,18 @@ assert(
   /^ {2}- browser_mouse_click_xy\s*$/m.test(browserMd),
   'browser.md allowlists browser_mouse_click_xy',
 )
-assert(
-  /^ {2}- browser_cdp\s*$/m.test(browserMd),
-  'browser.md allowlists the ownership-scoped browser_cdp tool',
-)
+for (const tool of [
+  'browser_cdp',
+  'browser_network',
+  'browser_resize',
+  'browser_highlight',
+  'browser_get_bounding_box',
+]) {
+  assert(
+    !new RegExp(`^ {2}- ${tool}\\s*$`, 'm').test(browserMd),
+    `browser.md does not allowlist ${tool}`,
+  )
+}
 assert(
   browserMd.includes('main source of truth'),
   'browser.md keeps the snapshot-as-source-of-truth note',
