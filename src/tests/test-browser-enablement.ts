@@ -120,7 +120,10 @@ const loadedBrowserPool = assembleToolPool({
   toolEnablement: {},
   browserConfig: {},
 })
-for (const name of [BROWSER_MOUSE_CLICK_XY_TOOL_NAME, BROWSER_CONSOLE_TOOL_NAME]) {
+for (const name of [
+  BROWSER_MOUSE_CLICK_XY_TOOL_NAME,
+  BROWSER_CONSOLE_TOOL_NAME,
+]) {
   assert.ok(
     name in loadedBrowserPool.tools,
     `${name} must be available in a real browser-agent session`,

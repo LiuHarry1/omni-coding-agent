@@ -27,9 +27,8 @@ vi.mock('../utils/settings/manager.js', async importOriginal => {
 })
 
 const { getSystemPromptForAgentProfile } = await import('./agent-profile.js')
-const { parseAgentFromMarkdown } = await import(
-  '../tools/AgentTool/mergeAgents.js'
-)
+const { parseAgentFromMarkdown } =
+  await import('../tools/AgentTool/mergeAgents.js')
 
 function primary(name: string, frontmatter: Record<string, unknown> = {}) {
   return parseAgentFromMarkdown({
@@ -62,14 +61,18 @@ describe('browser block in a primary profile prompt', () => {
   })
 
   it('gives other primaries nothing before this chat opened a page', async () => {
-    const prompt = await promptFor(primary('assistant', { disallowedTools: 'LSP' }))
+    const prompt = await promptFor(
+      primary('assistant', { disallowedTools: 'LSP' }),
+    )
     expect(prompt).not.toContain('Session startup')
     expect(prompt).not.toContain('already has a page open')
   })
 
   it('gives other primaries only the handoff once a page is open', async () => {
     state.handoff = openPage
-    const prompt = await promptFor(primary('assistant', { disallowedTools: 'LSP' }))
+    const prompt = await promptFor(
+      primary('assistant', { disallowedTools: 'LSP' }),
+    )
     expect(prompt).toContain(
       'This chat already has a page open: Approvals — http://127.0.0.1:5173/approvals (tab T1).',
     )

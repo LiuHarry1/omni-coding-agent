@@ -35,7 +35,9 @@ function profileDrivesBrowser(
   browser: BrowserConfig | undefined,
 ): boolean {
   if (profile.tools) return profile.tools.includes(BROWSER_NAVIGATE_TOOL_NAME)
-  if (isToolNameDisallowed(BROWSER_NAVIGATE_TOOL_NAME, profile.disallowedTools)) {
+  if (
+    isToolNameDisallowed(BROWSER_NAVIGATE_TOOL_NAME, profile.disallowedTools)
+  ) {
     return false
   }
   return isBrowserEnabledForMainThread(profile.agentType, browser)
