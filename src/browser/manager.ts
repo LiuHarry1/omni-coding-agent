@@ -4,6 +4,8 @@
  *
  * Isolated Chrome is one process per chat session. Extension mode shares the
  * user's Chrome (and the relay) but keeps current-tab and lock per session.
+ * Attach mode (the default) shares one debugging connection to the user's
+ * Chrome; each session sees only the tabs it opened.
  * Launching Chrome costs ~1s, so each bucket is torn down on idle rather than
  * per tool call.
  */
@@ -13,6 +15,11 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { resolveSettings } from '../utils/settings/manager.js'
 import { getUserAppDir } from '../utils/app-dir.js'
+import {
+  createAttachedBackend,
+  disconnectAttachedChrome,
+  isAttachedBackendConnected,
+} from './backends/attached.js'
 import {
   createExtensionBackend,
   getExtensionRelay,
@@ -38,7 +45,12 @@ import {
   onUserControlChange,
   resetSessionFlags,
 } from './session-flags.js'
-import { BrowserError, type BrowserBackend, type BrowserTab } from './types.js'
+import {
+  BrowserError,
+  resolveBrowserMode,
+  type BrowserBackend,
+  type BrowserTab,
+} from './types.js'
 
 const IDLE_TTL_MS = 30 * 60 * 1000
 
@@ -408,6 +420,22 @@ async function start(cwd: string, key: string): Promise<Live> {
     }
   }
 
+  if (resolveBrowserMode(config.mode) === 'attach') {
+    const backend = await createAttachedBackend({
+      userDataDir: config.attachUserDataDir,
+      autoSetup: config.attachAutoSetup !== false,
+      browser: config.attachBrowser,
+    })
+    return {
+      key,
+      backend,
+      lastUsed: Date.now(),
+      ownsBackend: true,
+      idleTimer: null,
+      idleTtlMs,
+    }
+  }
+
   const isolated = await createIsolatedConfigured(cwd, key)
   return {
     key,
@@ -426,12 +454,20 @@ export function shouldUseExtensionBackend(
 ): boolean {
   return mode === 'extension' || (mode === 'auto' && relayConnected)
 }
-
 export async function getBrowser(
   cwd: string,
   sessionId?: string,
 ): Promise<BrowserBackend> {
   const key = browserSessionKey(sessionId)
+  const stale = lives.get(key)
+  if (
+    stale?.backend.kind === 'attached' &&
+    !isAttachedBackendConnected(stale.backend)
+  ) {
+    // Chrome restarted or dropped the client: its tabs and refs are gone too.
+    lives.delete(key)
+    await disposeLive(stale)
+  }
   const existing = lives.get(key)
   if (existing) {
     existing.lastUsed = Date.now()
@@ -635,6 +671,7 @@ export async function openTab(
  */
 export async function shutdownBrowserLifecycle(): Promise<void> {
   await closeBrowser().catch(() => {})
+  await disconnectAttachedChrome()
   const inst = relay
   relay = null
   await inst?.close().catch(() => {})

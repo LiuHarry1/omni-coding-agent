@@ -81,7 +81,7 @@ async function main(): Promise<void> {
   console.log('')
   if (config.mode !== 'extension' && config.mode !== 'auto') {
     console.log(
-      `  Note: browser.mode is "${config.mode ?? 'isolated'}", so the agent still drives its own`,
+      `  Note: browser.mode is "${config.mode ?? 'attach'}", so the agent still drives its own`,
     )
     console.log(
       '  browser. Set it to "extension" or "auto" in .ai-agent/settings.json.',

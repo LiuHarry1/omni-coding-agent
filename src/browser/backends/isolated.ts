@@ -89,6 +89,28 @@ export async function createIsolatedBackend(
     )
   }
 
+  return createContextBackend(context, {
+    kind: 'isolated',
+    ownTabsOnly: false,
+    dispose: () => context.close(),
+  })
+}
+
+export interface ContextBackendOptions {
+  kind: 'isolated' | 'attached'
+  /**
+   * List and drive only tabs this backend opened. The user's own tabs in a
+   * shared browser are never adopted, so they cannot be read, driven, or closed.
+   */
+  ownTabsOnly: boolean
+  dispose: () => Promise<void>
+}
+
+/** A backend over a Playwright context whose Page objects it drives directly. */
+export function createContextBackend(
+  context: BrowserContext,
+  opts: ContextBackendOptions,
+): BrowserBackend {
   const tabs = new Map<string, TabEntry>()
 
   async function adopt(page: Page): Promise<string> {
@@ -100,6 +122,10 @@ export async function createIsolatedBackend(
     const targetId = targetInfo.targetId
     tabs.set(targetId, { page, session })
     page.once('close', () => tabs.delete(targetId))
+    // A link the agent opens in a new tab belongs to the agent too.
+    if (opts.ownTabsOnly) {
+      page.on('popup', popup => void adopt(popup).catch(() => {}))
+    }
     return targetId
   }
 
@@ -124,11 +150,14 @@ export async function createIsolatedBackend(
   }
 
   const backend: BrowserBackend = {
-    kind: 'isolated',
+    kind: opts.kind,
 
     async listTabs() {
       const out: BrowserTab[] = []
-      for (const page of context.pages()) {
+      const pages = opts.ownTabsOnly
+        ? [...tabs.values()].map(entry => entry.page)
+        : context.pages()
+      for (const page of pages) {
         if (page.isClosed()) continue
         const targetId = await adopt(page)
         out.push(await describe(targetId, page))
@@ -139,11 +168,14 @@ export async function createIsolatedBackend(
     async createTab(url) {
       // A freshly launched persistent context already owns one blank page;
       // reuse it so the first navigate doesn't leave an orphan tab behind.
-      const blank = context
-        .pages()
-        .find(
-          p => !p.isClosed() && (p.url() === 'about:blank' || p.url() === ''),
-        )
+      const blank = opts.ownTabsOnly
+        ? undefined
+        : context
+            .pages()
+            .find(
+              p =>
+                !p.isClosed() && (p.url() === 'about:blank' || p.url() === ''),
+            )
       const page = blank ?? (await context.newPage())
       const targetId = await adopt(page)
       if (url) {
@@ -173,13 +205,20 @@ export async function createIsolatedBackend(
     },
 
     async restoreTab() {
-      // Isolated Chrome is a dedicated window; nothing to restore.
+      // Tabs are only ever switched on request; nothing to restore.
     },
 
     async dispose() {
+      // In a shared browser, closing the context is not ours to do: close
+      // only the tabs this backend opened.
+      if (opts.ownTabsOnly) {
+        await Promise.all(
+          [...tabs.values()].map(({ page }) => page.close().catch(() => {})),
+        )
+      }
       tabs.clear()
       pagesByBackend.delete(backend)
-      await context.close().catch(() => {})
+      await opts.dispose().catch(() => {})
     },
   }
 

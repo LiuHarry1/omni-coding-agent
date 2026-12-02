@@ -13,7 +13,7 @@ import {
   BROWSER_AGENT_TYPE,
   isBrowserEnabledForMainThread,
 } from '../browser/enablement.js'
-import type { BrowserConfig } from '../browser/types.js'
+import { resolveBrowserMode, type BrowserConfig } from '../browser/types.js'
 import { BROWSER_NAVIGATE_TOOL_NAME } from '../constants/tool_names.js'
 import { isToolNameDisallowed } from '../tools/AgentTool/toolGlob.js'
 import {
@@ -68,8 +68,13 @@ export async function getSystemPromptForAgentProfile(
   const handoff = getBrowserHandoff(sessionId) ?? undefined
   let session = ''
   if (profile.agentType === BROWSER_AGENT_TYPE) {
+    const mode = resolveBrowserMode(browser?.mode)
     session = `\n\n${browserAgentSessionSection(
-      browser?.mode === 'extension' ? 'extension' : 'isolated',
+      mode === 'extension'
+        ? 'extension'
+        : mode === 'attach'
+          ? 'attached'
+          : 'isolated',
       handoff,
     )}`
   } else if (handoff && profileDrivesBrowser(profile, browser)) {

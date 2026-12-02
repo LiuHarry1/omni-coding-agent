@@ -22,11 +22,24 @@ export function browserHandoffSection(handoff?: BrowserSessionHandoff): string {
 }
 
 export function browserAgentSessionSection(
-  mode: 'isolated' | 'extension',
+  mode: 'isolated' | 'attached' | 'extension',
   handoff?: BrowserSessionHandoff,
 ): string {
   const handoffText = browserHandoffSection(handoff)
   const reuse = handoffText ? `${handoffText}\n\n` : ''
+  if (mode === 'attached') {
+    return `Session startup (this process is driving the user's signed-in Chrome):
+
+${reuse}Tabs you open here carry the user's cookies and logins. \`browser_tabs\` lists only tabs this chat opened; the user's own tabs are never listed or touched. ${
+      handoff?.url
+        ? 'If the task needs a different URL, browser_navigate there.'
+        : 'If the user or a skill named a URL, `browser_navigate` there as the first browser call — it opens a new tab.'
+    }
+
+If Chrome reports that remote debugging is off, ask the user to enable it at chrome://inspect/#remote-debugging and stop; do not retry. If it is waiting for the user to allow remote debugging, ask them to click Allow in Chrome, then retry once.
+
+If captcha, 2FA, or payment appears, \`browser_lock\` action \`unlock\`, let them finish, then \`lock\`.`
+  }
   if (mode === 'extension') {
     return `Session startup (this process is driving the user's signed-in Chrome):
 
@@ -45,7 +58,7 @@ ${reuse}${
       : 'If the user or a skill named a URL, `browser_navigate` there as the first browser call. Do not pick a leftover tab from a previous task.'
   }
 
-A login wall on a site they said they are logged into means this isolated profile has no session. Say so. Do not invent credentials. Their signed-in Chrome is \`browser.mode: "extension"\` plus a restart.
+A login wall on a site they said they are logged into means this isolated profile has no session. Say so. Do not invent credentials. Their signed-in Chrome is \`browser.mode: "attach"\` (the default) or \`"extension"\`, plus a restart.
 
 A captcha or bot-check on a public site is often this blank profile looking like a bot — say that rather than retrying.`
 }

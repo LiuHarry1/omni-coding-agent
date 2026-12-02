@@ -325,6 +325,7 @@ async function main() {
   const allowsPlaywright = (full: string) => {
     const rel = path.relative(browserDir, full)
     if (rel === path.join('backends', 'isolated.ts')) return true
+    if (rel === path.join('backends', 'attached.ts')) return true
     return rel === 'playwright' || rel.startsWith(`playwright${path.sep}`)
   }
   const walk = (dir: string) => {
@@ -344,9 +345,9 @@ async function main() {
   assert.deepEqual(
     offenders,
     [],
-    'playwright-core may be imported from backends/isolated.ts and src/browser/playwright/',
+    'playwright-core may be imported from backends/isolated.ts, backends/attached.ts and src/browser/playwright/',
   )
-  console.log('ok playwright confined to isolated launch + playwright/')
+  console.log('ok playwright confined to isolated launch, attach + playwright/')
 
   /**
    * The allowlist above is a directory, so it is only as tight as what we keep

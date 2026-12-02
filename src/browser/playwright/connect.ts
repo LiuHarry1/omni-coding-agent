@@ -272,15 +272,15 @@ async function getPageForTargetOnce(
 }
 
 /**
- * Resolve a Playwright page by target id. Isolated uses the launched Page;
- * extension uses connectOverCDP + pagesByTarget. If a cached CDP connection
- * is stale, drop it and reconnect once.
+ * Resolve a Playwright page by target id. Isolated and attached use the Page
+ * their backend owns; extension uses connectOverCDP + pagesByTarget. If a
+ * cached CDP connection is stale, drop it and reconnect once.
  */
 export async function getPageForTarget(
   backend: BrowserBackend,
   targetId: string,
 ): Promise<Page> {
-  if (backend.kind === 'isolated') {
+  if (backend.kind !== 'extension') {
     const page = getIsolatedPage(backend, targetId)
     if (!page || page.isClosed()) {
       throw new BrowserError(

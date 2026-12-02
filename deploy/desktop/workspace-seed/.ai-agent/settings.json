@@ -55,7 +55,7 @@
     }
   },
   "browser": {
-    "mode": "extension",
+    "mode": "attach",
     "relayPort": 8766,
     "enabled": true
   },

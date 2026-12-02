@@ -1389,7 +1389,9 @@ export const tabsTool = defineBrowserTool({
     const backendNote =
       ctx.backend.kind === 'extension'
         ? "These tabs are in the user's signed-in Chrome (their cookies apply)."
-        : "These tabs are in an agent-only Chrome that has none of the user's logins. A login wall means this profile has no session, and a captcha on a public site is usually this blank profile looking like a bot: say so instead of retrying."
+        : ctx.backend.kind === 'attached'
+          ? "These tabs are in the user's signed-in Chrome (their cookies apply). Only tabs this chat opened are listed; the user's own tabs are not shared."
+          : "These tabs are in an agent-only Chrome that has none of the user's logins. A login wall means this profile has no session, and a captcha on a public site is usually this blank profile looking like a bot: say so instead of retrying."
 
     switch (args.action) {
       case 'new': {

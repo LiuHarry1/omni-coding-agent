@@ -110,7 +110,10 @@ const SshHostSchema = z.object({
 })
 
 const BrowserConfigSchema = z.object({
-  mode: z.enum(['isolated', 'extension', 'auto']).optional(),
+  mode: z.enum(['attach', 'isolated', 'extension', 'auto']).optional(),
+  attachUserDataDir: z.string().optional(),
+  attachAutoSetup: z.boolean().optional(),
+  attachBrowser: z.enum(['auto', 'chrome', 'edge']).optional(),
   headless: z.boolean().optional(),
   cdpEndpoint: z.string().optional(),
   enabled: z.boolean().optional(),

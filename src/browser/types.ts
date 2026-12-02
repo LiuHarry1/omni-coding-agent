@@ -1,12 +1,13 @@
 /**
  * The one contract the tool layer is allowed to see.
  *
- * Two backends implement it: a Chrome we launch ourselves (phase 1) and a
+ * Three backends implement it: a Chrome we launch ourselves (phase 1), a
  * loopback relay fronting the user's signed-in Chrome via a MV3 extension
- * (phase 2). Both speak raw CDP. The Playwright layer (`src/browser/playwright/`)
- * sits beside this contract: isolated reuses the Page objects it already
- * owns, extension reaches them via connectOverCDP against a synthetic
- * browser target the relay exposes.
+ * (phase 2), and the user's running Chrome attached over its built-in remote
+ * debugging (default). All speak raw CDP. The Playwright layer
+ * (`src/browser/playwright/`) sits beside this contract: isolated and attached
+ * reuse the Page objects they own, extension reaches them via connectOverCDP
+ * against a synthetic browser target the relay exposes.
  */
 
 export interface BrowserTab {
@@ -16,8 +17,26 @@ export interface BrowserTab {
   title: string
 }
 
+export type BrowserMode = 'attach' | 'isolated' | 'extension' | 'auto'
+
+export const DEFAULT_BROWSER_MODE: BrowserMode = 'attach'
+
+const BROWSER_MODES: readonly BrowserMode[] = [
+  'attach',
+  'isolated',
+  'extension',
+  'auto',
+]
+
+export function resolveBrowserMode(mode: unknown): BrowserMode {
+  return BROWSER_MODES.includes(mode as BrowserMode)
+    ? (mode as BrowserMode)
+    : DEFAULT_BROWSER_MODE
+}
+
 export interface BrowserBackend {
-  readonly kind: 'isolated' | 'extension'
+  /** isolated launches its own Chrome; attached and extension drive the user's. */
+  readonly kind: 'isolated' | 'attached' | 'extension'
   listTabs(): Promise<BrowserTab[]>
   createTab(url?: string): Promise<BrowserTab>
   closeTab(targetId: string): Promise<void>
@@ -177,14 +196,32 @@ export interface BrowserConfig {
   enabled?: boolean
   /**
    * Which browser the tools drive.
-   *   isolated  — a Chrome the agent launches, with its own profile (default)
+   *   attach    — the user's own running Chrome over its built-in remote
+   *               debugging (chrome://inspect/#remote-debugging), no extension;
+   *               pages load with their real logged-in sessions (default)
+   *   isolated  — a Chrome the agent launches, with its own profile
    *   extension — the user's own Chrome via the bridge extension, so pages load
    *               with their real logged-in sessions; asks for access when it
    *               first needs the browser
    *   auto      — use the extension if it is already connected, otherwise fall
    *               back to isolated without prompting
    */
-  mode?: 'isolated' | 'extension' | 'auto'
+  mode?: BrowserMode
+  /**
+   * Attach mode: the Chrome user data dir whose `DevToolsActivePort` names the
+   * debugging endpoint. Default: the standard Google Chrome profile location.
+   */
+  attachUserDataDir?: string
+  /**
+   * Attach mode on Windows: turn remote debugging on and press Allow in
+   * Chrome's "Allow remote debugging?" prompt automatically. Default: true.
+   */
+  attachAutoSetup?: boolean
+  /**
+   * Attach mode: which of the user's browsers to attach. `auto` (default)
+   * prefers a running Chrome and falls back to a running Edge.
+   */
+  attachBrowser?: 'auto' | 'chrome' | 'edge'
   /**
    * Pin the loopback port the extension connects back on. Normally unset, so
    * the OS assigns a free one and nothing can collide.
