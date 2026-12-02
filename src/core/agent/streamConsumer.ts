@@ -412,8 +412,10 @@ export async function consumeStream(
     completionError =
       'Upstream stream ended without a definitive finish reason.'
   } else if (contentFiltered) {
+    const reason = rawFinishReason ? ` (provider reason: ${rawFinishReason})` : ''
     completionError =
-      "The model provider's safety filter stopped this response. Try rephrasing the request."
+      `The model provider's safety filter stopped this response${reason}. ` +
+      'Try rephrasing the request.'
   }
 
   // Partial tool inputs are preview-only. Never turn them into model history:

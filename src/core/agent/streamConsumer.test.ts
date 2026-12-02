@@ -133,6 +133,25 @@ describe('consumeStream completion integrity', () => {
     expect(result.text).toBe('')
     expect(result.completedCleanly).toBe(false)
     expect(result.completionError).toContain('safety filter')
+    expect(result.completionError).toContain('provider reason: refusal')
+  })
+
+  it('omits the provider reason when the stream does not report one', async () => {
+    const { wire } = recordingWire()
+    const result = await consumeStream(
+      fakeStream([
+        {
+          type: 'finish',
+          finishReason: 'content-filter',
+          rawFinishReason: undefined,
+          totalUsage: {},
+        },
+      ]),
+      wire,
+    )
+
+    expect(result.completionError).toContain('safety filter')
+    expect(result.completionError).not.toContain('provider reason')
   })
 
   it('does not turn an unfinished tool input into a synthetic tool call', async () => {

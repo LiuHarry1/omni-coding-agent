@@ -63,10 +63,19 @@
     "defaultMode": "bypassPermissions"
   },
   "mcpServers": {
-    "cua-driver": {
-      "command": "cua-driver",
-      "args": ["mcp"]
-    }
   },
-  "disabledTools": []
+  "disabledTools": [
+    "cua-driver_get_browser_state",
+    "cua-driver_browser_prepare",
+    "cua-driver_browser_navigate",
+    "cua-driver_browser_motion_policy",
+    "cua-driver_browser_click",
+    "cua-driver_browser_type",
+    "cua-driver_browser_select",
+    "cua-driver_browser_dialog",
+    "cua-driver_browser_set_input_files",
+    "cua-driver_browser_download",
+    "cua-driver_browser_pointer",
+    "cua-driver_install_extension"
+  ]
 }
