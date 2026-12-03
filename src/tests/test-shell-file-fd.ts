@@ -202,6 +202,33 @@ async function testPowerShellIfWindows(): Promise<void> {
   assert.match(r.stdout, /ps-fd-ok/)
   assert.equal(r.stderr, '')
   console.log('ok: PowerShell file-fd Write-Output')
+
+  const ps = (command: string, cwd = process.cwd()) =>
+    runShellCommand({ shell: 'powershell', command, cwd, timeoutMs: 30_000 })
+
+  const table = await ps(
+    "$n = 'tail-ok'\nGet-Item $env:SystemRoot | Select-Object Name, Mode\n$n",
+  )
+  assert.equal(table.code, 0, table.stdout)
+  assert.match(table.stdout, /Name\s+Mode/, 'auto-sized table was dropped')
+  assert.match(table.stdout, /tail-ok/, 'output after the table was dropped')
+
+  assert.equal((await ps('Get-Item C:\\no-such-path-zzz')).code, 1)
+  assert.equal((await ps('cmd /c exit 3')).code, 3)
+  assert.equal((await ps("'bye'\nexit 5")).code, 5)
+
+  const using = await ps(
+    'using namespace System.Text\n[StringBuilder]::new("sb-ok").ToString()',
+  )
+  assert.equal(using.code, 0, using.stdout)
+  assert.match(using.stdout, /sb-ok/)
+
+  const moved = await ps('Set-Location $env:SystemRoot')
+  assert.equal(
+    moved.cwdAfter?.toLowerCase(),
+    fs.realpathSync(process.env.SystemRoot!).toLowerCase(),
+  )
+  console.log('ok: PowerShell tables, exit codes, using, cwd trailer')
 }
 
 function testRewriteWindowsNullRedirect(): void {

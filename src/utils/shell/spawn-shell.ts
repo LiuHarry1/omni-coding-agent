@@ -90,11 +90,31 @@ function wrapBash(
   return `eval ${quoted} && ${pwd} >| ${quotePosixPath(cwdFileForBash)}`
 }
 
+/**
+ * Windows PowerShell holds auto-sized table output (e.g. `Select-Object`
+ * results) for ~300 ms, and `exit` discards it along with everything written
+ * after it, so the user command runs dot-sourced through an explicit
+ * `Out-Default` that flushes before the trailer. `using` statements must open
+ * the script, so leading ones stay outside the block.
+ */
 function wrapPowerShell(userCmd: string, cwdFileNative: string): string {
   const escaped = cwdFileNative.replace(/'/g, "''")
+  const lines = userCmd.split('\n')
+  let head = 0
+  while (
+    head < lines.length &&
+    /^\s*(using\s+(namespace|module|assembly)\b.*)?$/i.test(lines[head]!)
+  ) {
+    head++
+  }
   return [
-    userCmd,
-    `$_ec = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($?) { 0 } else { 1 }`,
+    ...lines.slice(0, head),
+    '$_ok = $true',
+    '. {',
+    lines.slice(head).join('\n'),
+    '$_ok = $?',
+    '} | Out-Default',
+    `$_ec = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($_ok) { 0 } else { 1 }`,
     `(Get-Location).Path | Out-File -FilePath '${escaped}' -Encoding utf8 -NoNewline`,
     `exit $_ec`,
   ].join('\n')
