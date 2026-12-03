@@ -174,6 +174,11 @@ for (const name of [
   LSP_TOOL_NAME,
   'cua-driver_browser_click',
   ENTER_PLAN_MODE_TOOL_NAME,
+  BROWSER_RESIZE_TOOL_NAME,
+  BROWSER_HIGHLIGHT_TOOL_NAME,
+  BROWSER_GET_BOUNDING_BOX_TOOL_NAME,
+  BROWSER_CDP_TOOL_NAME,
+  BROWSER_NETWORK_TOOL_NAME,
 ]) {
   assert.ok(!(name in assistantPool.tools))
   assert.ok(!(name in (assistantPool.deferredToolPool ?? {})))

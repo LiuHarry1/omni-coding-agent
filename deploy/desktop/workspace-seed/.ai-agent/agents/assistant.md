@@ -25,6 +25,12 @@ disallowedTools:
   - Agent
   - SendMessage
   - EnterPlanMode
+  # browser_* tools the browser agent leaves out of its curated set
+  - browser_cdp
+  - browser_network
+  - browser_resize
+  - browser_highlight
+  - browser_get_bounding_box
   # cua-driver's browser tools; web pages use the built-in browser_* tools
   - cua-driver_browser_*
   - cua-driver_get_browser_state
