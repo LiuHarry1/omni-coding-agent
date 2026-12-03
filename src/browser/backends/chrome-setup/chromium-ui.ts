@@ -356,6 +356,20 @@ function dialogButtons(
 }
 
 /**
+ * Consent actions in one top-level window's snapshot. The matcher expects a
+ * prompt nested below a browser window, as cua-driver walks it. A window
+ * without a tab strip is the prompt's own top-level window, so its tree is
+ * read as if hung below a browser root; a browser window keeps the guard
+ * that its own root is never taken for a prompt.
+ */
+export function consentActionsInWindow(
+  nodes: UiaNode[],
+): { allow: number; cancel: number } | null {
+  if (nativeTabCount(nodes) > 0) return exactConsentActions(nodes)
+  return exactConsentActions(nodes.map(n => ({ ...n, depth: n.depth + 2 })))
+}
+
+/**
  * Allow and Cancel of the one native consent prompt, or `null` when none is
  * open. Surfaces without exactly three Chromium buttons (translate, password,
  * or the "controlled by automated software" infobar) are not consent prompts.

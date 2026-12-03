@@ -91,7 +91,11 @@ public static class ChromeSetupBridge {
       case "toggleState": return Str(((TogglePattern)Element(p[2]).GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState.ToString());
       case "setValue": ((ValuePattern)Element(p[2]).GetCurrentPattern(ValuePattern.Pattern)).SetValue(Unescape(p[3])); return "true";
       case "focus": { var e = Element(p[2]); e.SetFocus(); return e.Current.HasKeyboardFocus ? "true" : "false"; }
-      case "release": elements.Clear(); return "true";
+      case "release": {
+        if (p.Length < 3 || p[2] == "") { elements.Clear(); return "true"; }
+        foreach (var id in p[2].Split(',')) elements.Remove(int.Parse(id));
+        return "true";
+      }
       case "windows": return Windows();
       case "foreground": return GetForegroundWindow().ToInt64().ToString(CultureInfo.InvariantCulture);
       case "front": { bool injected; bool fronted = FrontAssisted(new IntPtr(long.Parse(p[2])), out injected); return "{\"fronted\":" + B(fronted) + ",\"injected\":" + B(injected) + "}"; }
@@ -295,15 +299,35 @@ public static class ChromeSetupBridge {
 }
 `
 
+/**
+ * Passed as `-EncodedCommand`, which execution policy does not govern (it
+ * covers script files only). Constrained Language Mode forbids `Add-Type`, so
+ * it is reported up front instead of as a compile failure.
+ */
 const HOST_SCRIPT = (sourcePath: string) =>
   [
     "$ErrorActionPreference = 'Stop'",
-    `Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase -Path '${sourcePath.replace(/'/g, "''")}'`,
+    "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {",
+    '  Write-Error "PowerShell runs in $($ExecutionContext.SessionState.LanguageMode) mode, which forbids Add-Type"',
+    '}',
+    `$source = [IO.File]::ReadAllText('${sourcePath.replace(/'/g, "''")}')`,
+    'Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase -TypeDefinition $source',
     '[ChromeSetupBridge]::Serve()',
   ].join('\n')
 
 function escapeArg(text: string): string {
   return text.replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n')
+}
+
+/**
+ * UI Automation cannot run on this machine (no PowerShell, a locked-down
+ * language mode, or a failed compile). Callers fall back to asking the user.
+ */
+export class UiaUnavailableError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'UiaUnavailableError'
+  }
 }
 
 /** One long-lived PowerShell host; elements live until `release`. */
@@ -315,27 +339,30 @@ export class UiaBridge {
   >()
   private nextId = 1
   private buffer = ''
+  /** Set once a host died before it ever answered; no host is started again. */
+  private unavailable: UiaUnavailableError | null = null
+  private answered = false
 
   private start(): ChildProcessWithoutNullStreams {
+    if (this.unavailable) throw this.unavailable
     if (this.child) return this.child
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-setup-'))
     const source = path.join(dir, 'ChromeSetupBridge.cs')
-    const host = path.join(dir, 'host.ps1')
     fs.writeFileSync(source, BRIDGE_SOURCE, 'utf8')
-    fs.writeFileSync(host, HOST_SCRIPT(source), 'utf8')
+    const encoded = Buffer.from(HOST_SCRIPT(source), 'utf16le').toString(
+      'base64',
+    )
+    this.answered = false
     const child = spawn(
       'powershell.exe',
-      [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        host,
-      ],
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
       { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
     )
+    child.on('error', err => {
+      this.unavailable = new UiaUnavailableError(
+        `Windows UI Automation host could not start: ${err.message}`,
+      )
+    })
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => this.onData(chunk))
     let stderr = ''
@@ -343,11 +370,11 @@ export class UiaBridge {
     child.stderr.on('data', (chunk: string) => {
       stderr = (stderr + chunk).slice(-2000)
     })
-    child.on('exit', code => {
+    child.on('close', code => {
       if (this.child === child) this.child = null
-      const err = new Error(
-        `Windows UI Automation host exited (${code}): ${stderr.trim()}`,
-      )
+      const detail = `Windows UI Automation host exited (${code}): ${stderr.trim()}`
+      if (!this.answered) this.unavailable ??= new UiaUnavailableError(detail)
+      const err = this.unavailable ?? new Error(detail)
       for (const waiter of this.pending.values()) waiter.reject(err)
       this.pending.clear()
       fs.rmSync(dir, { recursive: true, force: true })
@@ -387,6 +414,7 @@ export class UiaBridge {
         result?: unknown
         error?: string
       }
+      this.answered = true
       const waiter = this.pending.get(reply.id)
       if (!waiter) continue
       this.pending.delete(reply.id)
@@ -397,7 +425,12 @@ export class UiaBridge {
   }
 
   private call<T>(op: string, ...args: Array<string | number>): Promise<T> {
-    const child = this.start()
+    let child: ChildProcessWithoutNullStreams
+    try {
+      child = this.start()
+    } catch (err) {
+      return Promise.reject(err)
+    }
     const id = this.nextId++
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, {
@@ -433,8 +466,10 @@ export class UiaBridge {
   focus(id: number): Promise<boolean> {
     return this.call('focus', id)
   }
-  release(): Promise<void> {
-    return this.call('release')
+  /** Drop `ids` (every element when omitted) so the host can free them. */
+  release(ids?: number[]): Promise<void> {
+    if (ids && ids.length === 0) return Promise.resolve()
+    return this.call('release', ids ? ids.join(',') : '')
   }
   /** Visible top-level windows in z-order, topmost first. */
   windows(): Promise<TopWindow[]> {

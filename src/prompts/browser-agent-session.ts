@@ -28,7 +28,7 @@ export function browserAgentSessionSection(
   const handoffText = browserHandoffSection(handoff)
   const reuse = handoffText ? `${handoffText}\n\n` : ''
   if (mode === 'attached') {
-    return `Session startup (this process is driving the user's signed-in Chrome):
+    return `Session startup (this process is driving the user's signed-in Chrome or Edge):
 
 ${reuse}Tabs you open here carry the user's cookies and logins. \`browser_tabs\` lists only tabs this chat opened; the user's own tabs are never listed or touched. ${
       handoff?.url
@@ -36,7 +36,7 @@ ${reuse}Tabs you open here carry the user's cookies and logins. \`browser_tabs\`
         : 'If the user or a skill named a URL, `browser_navigate` there as the first browser call — it opens a new tab.'
     }
 
-If Chrome reports that remote debugging is off, ask the user to enable it at chrome://inspect/#remote-debugging and stop; do not retry. If it is waiting for the user to allow remote debugging, ask them to click Allow in Chrome, then retry once.
+Connecting is normally automatic. If a browser error says the browser is not running or remote debugging is off, relay its instructions to the user and stop; do not retry. If it is waiting for the user to allow remote debugging, ask them to click Allow in the browser, then retry once.
 
 If captcha, 2FA, or payment appears, \`browser_lock\` action \`unlock\`, let them finish, then \`lock\`.`
   }

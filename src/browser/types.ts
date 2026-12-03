@@ -196,9 +196,10 @@ export interface BrowserConfig {
   enabled?: boolean
   /**
    * Which browser the tools drive.
-   *   attach    — the user's own running Chrome over its built-in remote
-   *               debugging (chrome://inspect/#remote-debugging), no extension;
-   *               pages load with their real logged-in sessions (default)
+   *   attach    — the user's own running Chrome or Edge over its built-in
+   *               remote debugging, no extension; pages load with their real
+   *               logged-in sessions. On Windows the agent enables it and
+   *               answers the Allow prompt itself (default)
    *   isolated  — a Chrome the agent launches, with its own profile
    *   extension — the user's own Chrome via the bridge extension, so pages load
    *               with their real logged-in sessions; asks for access when it

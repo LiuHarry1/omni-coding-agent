@@ -1,14 +1,15 @@
 /**
- * The first CDP connection to the user's running Chrome on Windows, ported
- * from cua-driver (MIT, Copyright (c) 2026 Cua AI, Inc.):
+ * The first CDP connection to the user's running Chrome or Edge on Windows,
+ * ported from cua-driver (MIT, Copyright (c) 2026 Cua AI, Inc.):
  *
  *  - `enableRemoteDebugging` (`browser_setup_ui.rs` set_remote_debugging):
- *    open a tab, commit chrome://inspect/#remote-debugging through the native
+ *    open a tab, commit the product's inspect page through the native
  *    address field, and toggle "Allow remote debugging for this browser
  *    instance". `closeForSuccess` closes that tab once attached; `abort`
  *    turns the switch back off and closes it.
  *  - `acceptConsent` (`browser_consent_ui.rs` handle): press the structural
- *    Allow action of Chrome's "Allow remote debugging?" prompt.
+ *    Allow action of the "Allow remote debugging?" prompt, skipping prompts
+ *    that were already open before our connection was dialed.
  *  - `activePortEndpoint` (`browser_platform.rs`): trust `DevToolsActivePort`
  *    only when its port is a loopback listener owned by that Chrome process.
  */
@@ -21,7 +22,7 @@ import { BrowserError } from '../../types.js'
 import {
   CHROME_SETUP,
   EDGE_SETUP,
-  exactConsentActions,
+  consentActionsInWindow,
   exactNativeNewTabButton,
   exactSetupCheckbox,
   nativeTabCount,
@@ -29,7 +30,7 @@ import {
   uniqueNativeActionable,
   type SetupDescriptor,
 } from './chromium-ui.js'
-import { UiaBridge } from './uia-bridge.js'
+import { UiaBridge, UiaUnavailableError, type UiaNode } from './uia-bridge.js'
 
 const run = promisify(execFile)
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -70,6 +71,41 @@ function uia(): UiaBridge {
 export function closeUiaBridge(): void {
   bridge?.close()
   bridge = null
+}
+
+/**
+ * Snapshots taken by one flow. `release` frees only this flow's elements, so
+ * flows never invalidate each other's ids.
+ */
+function track() {
+  const ids: number[] = []
+  return {
+    async snapshot(hwnd: number, scope: 'native' | 'full'): Promise<UiaNode[]> {
+      const nodes = await uia().snapshot(hwnd, scope)
+      for (const n of nodes) ids.push(n.id)
+      return nodes
+    },
+    /** A window that vanished mid-read reads as empty. */
+    async read(hwnd: number): Promise<UiaNode[]> {
+      try {
+        return await this.snapshot(hwnd, 'native')
+      } catch (err) {
+        if (err instanceof UiaUnavailableError) throw err
+        return []
+      }
+    },
+    release: () =>
+      uia()
+        .release(ids.splice(0))
+        .catch(() => {}),
+  }
+}
+type Tracked = ReturnType<typeof track>
+
+async function browserWindows(pid: number) {
+  return (await uia().windows()).filter(
+    w => w.pid === pid && w.className === 'Chrome_WidgetWin_1',
+  )
 }
 
 // ---- Which Chrome --------------------------------------------------------
@@ -150,11 +186,18 @@ async function browserPids(
     `Get-CimInstance Win32_Process -Filter "Name='${exe}'" | ` +
     "Where-Object { $_.CommandLine -notmatch '--type=' } | " +
     'ForEach-Object { "$($_.ProcessId)`t$($_.CommandLine)" }'
-  const { stdout } = await run(
-    'powershell.exe',
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-    { windowsHide: true, timeout: 15_000 },
-  )
+  let stdout: string
+  try {
+    ;({ stdout } = await run(
+      'powershell.exe',
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true, timeout: 15_000 },
+    ))
+  } catch (err) {
+    throw new UiaUnavailableError(
+      `could not list browser processes: ${err instanceof Error ? err.message : String(err)}`,
+    )
+  }
   const pids: number[] = []
   for (const line of stdout.split(/\r?\n/)) {
     const tab = line.indexOf('\t')
@@ -169,21 +212,22 @@ async function browserPids(
 
 /**
  * The topmost normal browser window (tab strip plus address field) of the
- * `product` running `userDataDir`, or null when it is not running.
+ * `product` running `userDataDir`. `null` when it is not running;
+ * `'no-window'` when it runs without one (only its profile picker, say).
  */
 export async function findChromeTarget(
   product: AttachProduct,
   userDataDir: string,
   defaultDir: string,
-): Promise<ChromeTarget | null> {
+): Promise<ChromeTarget | 'no-window' | null> {
   const pids = await browserPids(product.exe, userDataDir, defaultDir)
   if (pids.length === 0) return null
-  const bridge = uia()
+  const ui = track()
   try {
-    for (const w of await bridge.windows()) {
+    for (const w of await uia().windows()) {
       if (!pids.includes(w.pid) || w.className !== 'Chrome_WidgetWin_1')
         continue
-      const nodes = await bridge.snapshot(w.hwnd, 'native').catch(() => [])
+      const nodes = await ui.read(w.hwnd)
       if (
         nativeTabCount(nodes) > 0 &&
         nodes.some(
@@ -196,9 +240,9 @@ export async function findChromeTarget(
         return { product, pid: w.pid, hwnd: w.hwnd }
       }
     }
-    return null
+    return 'no-window'
   } finally {
-    await bridge.release()
+    await ui.release()
   }
 }
 
@@ -276,15 +320,15 @@ export interface SetupHandle {
   abort(error: unknown): Promise<never>
 }
 
-async function stableNativeTabCount(hwnd: number): Promise<number> {
-  const bridge = uia()
+async function stableNativeTabCount(
+  ui: Tracked,
+  hwnd: number,
+): Promise<number> {
   const deadline = Date.now() + 3_000
   let previous = -1
   for (;;) {
     await sleep(100)
-    const current = nativeTabCount(
-      await bridge.snapshot(hwnd, 'native').catch(() => []),
-    )
+    const current = nativeTabCount(await ui.read(hwnd))
     if (current > 0 && current === previous) return current
     previous = current
     if (Date.now() >= deadline) {
@@ -328,28 +372,29 @@ export async function enableRemoteDebugging(
 ): Promise<SetupHandle> {
   const d = target.product.setup
   const bridge = uia()
+  const ui = track()
   const { hwnd } = target
   const wasMinimized = await bridge.restore(hwnd)
   let openedSetupPage = false
+  // Set before the toggle is pressed: a press that fails half-way may still
+  // have turned the switch on, and rollback checks its state anyway.
   let enabledRemoteDebugging = false
-  let enableAttempted = false
 
   const closeSetupPage = async (): Promise<boolean> => {
     if (!openedSetupPage) return false
-    const native = await bridge.snapshot(hwnd, 'native').catch(() => [])
-    if (!setupPageProven(native, d)) return false
+    if (!setupPageProven(await ui.read(hwnd), d)) return false
     await bridge.key(hwnd, 'w', 'ctrl')
     openedSetupPage = false
     return true
   }
   const finish = async () => {
-    await bridge.release().catch(() => {})
+    await ui.release()
     if (wasMinimized) await bridge.minimize(hwnd).catch(() => {})
   }
   const abort = async (error: unknown): Promise<never> => {
     try {
       if (enabledRemoteDebugging) {
-        const full = await bridge.snapshot(hwnd, 'full')
+        const full = await ui.snapshot(hwnd, 'full')
         const checkbox = exactSetupCheckbox(full, d)
         if (
           checkbox !== null &&
@@ -369,12 +414,12 @@ export async function enableRemoteDebugging(
   }
 
   try {
-    const native = await bridge.snapshot(hwnd, 'native')
+    const native = await ui.snapshot(hwnd, 'native')
     // Only the setup page's own checkbox needs renderer nodes; any other page
     // is left unread so a stalled renderer cannot stall setup.
     if (!setupPageProven(native, d)) {
-      const before = await stableNativeTabCount(hwnd)
-      const tabs = await bridge.snapshot(hwnd, 'native')
+      const before = await stableNativeTabCount(ui, hwnd)
+      const tabs = await ui.snapshot(hwnd, 'native')
       const newTab = exactNativeNewTabButton(tabs)
       if (newTab === null) {
         throw new BrowserError(
@@ -385,7 +430,7 @@ export async function enableRemoteDebugging(
       openedSetupPage = true
 
       const deadline = Date.now() + 3_000
-      let created = await bridge.snapshot(hwnd, 'native')
+      let created = await ui.snapshot(hwnd, 'native')
       while (nativeTabCount(created) !== before + 1) {
         if (Date.now() >= deadline) {
           throw new BrowserError(
@@ -393,7 +438,7 @@ export async function enableRemoteDebugging(
           )
         }
         await sleep(100)
-        created = await bridge.snapshot(hwnd, 'native')
+        created = await ui.snapshot(hwnd, 'native')
       }
       const addressField = uniqueNativeActionable(created, 'Edit', 'set_value')
       if (addressField === null) {
@@ -402,7 +447,7 @@ export async function enableRemoteDebugging(
         )
       }
       await bridge.setValue(addressField, d.setupUrl)
-      const refreshed = await bridge.snapshot(hwnd, 'native')
+      const refreshed = await ui.snapshot(hwnd, 'native')
       const field = uniqueNativeActionable(refreshed, 'Edit', 'set_value')
       const holdsUrl = refreshed.some(
         n => n.id === field && n.value?.trim().toLowerCase() === d.setupUrl,
@@ -417,7 +462,7 @@ export async function enableRemoteDebugging(
 
     const deadline = Date.now() + SETUP_READY_TIMEOUT_MS
     for (;;) {
-      const full = await bridge.snapshot(hwnd, 'full')
+      const full = await ui.snapshot(hwnd, 'full')
       const checkbox = exactSetupCheckbox(full, d)
       if (checkbox !== null) {
         const state = await bridge.toggleState(checkbox)
@@ -426,13 +471,10 @@ export async function enableRemoteDebugging(
             'the remote-debugging checkbox had an indeterminate state',
           )
         }
-        if (state === 'On') {
-          enabledRemoteDebugging = enableAttempted
-          break
-        }
-        if (!enableAttempted) {
+        if (state === 'On') break
+        if (!enabledRemoteDebugging) {
+          enabledRemoteDebugging = true
           await bridge.toggle(checkbox)
-          enableAttempted = true
         }
       }
       if (Date.now() >= deadline) {
@@ -462,47 +504,77 @@ export async function enableRemoteDebugging(
 
 // ---- Consent prompt ------------------------------------------------------
 
+export interface ConsentScan {
+  /**
+   * Prompt windows already on screen before this connection was dialed.
+   * The prompt names no client, so one that predates the dial may belong to
+   * another program and is never answered.
+   */
+  ignore?: ReadonlySet<number>
+  /** Checked between scans; true ends the scan (the connection settled). */
+  stop?: () => boolean
+}
+
+/** Windows of `target`'s browser that show a consent prompt right now. */
+export async function openConsentPrompts(
+  target: ChromeTarget,
+): Promise<Set<number>> {
+  const ui = track()
+  try {
+    const open = new Set<number>()
+    for (const w of await browserWindows(target.pid)) {
+      if (consentActionsInWindow(await ui.read(w.hwnd))) open.add(w.hwnd)
+    }
+    return open
+  } finally {
+    await ui.release()
+  }
+}
+
 /**
- * Press Allow on Chrome's "Allow remote debugging?" prompt. Scans `pid`'s
- * browser windows until `timeoutMs`; false means no prompt appeared.
+ * Press Allow on the browser's "Allow remote debugging?" prompt. Scans the
+ * browser's windows until `timeoutMs`; false means no prompt was answered.
  */
 export async function acceptConsent(
   target: ChromeTarget,
   timeoutMs: number,
+  scan: ConsentScan = {},
 ): Promise<boolean> {
-  return pressConsent(target, 'allow', timeoutMs)
+  return pressConsent(target, 'allow', timeoutMs, scan)
 }
 
 /** Cancel an abandoned prompt so it does not stay on the user's screen. */
-export async function dismissConsent(target: ChromeTarget): Promise<boolean> {
-  return pressConsent(target, 'cancel', 2_000)
+export async function dismissConsent(
+  target: ChromeTarget,
+  scan: ConsentScan = {},
+): Promise<boolean> {
+  return pressConsent(target, 'cancel', 2_000, scan)
 }
 
 async function pressConsent(
   target: ChromeTarget,
   which: 'allow' | 'cancel',
   timeoutMs: number,
+  { ignore, stop }: ConsentScan,
 ): Promise<boolean> {
-  const bridge = uia()
+  const ui = track()
   const deadline = Date.now() + timeoutMs
   try {
     for (;;) {
-      const windows = (await bridge.windows()).filter(
-        w => w.pid === target.pid && w.className === 'Chrome_WidgetWin_1',
-      )
-      for (const w of windows) {
-        const nodes = await bridge.snapshot(w.hwnd, 'native').catch(() => [])
-        const actions = exactConsentActions(nodes)
+      if (stop?.()) return false
+      for (const w of await browserWindows(target.pid)) {
+        if (ignore?.has(w.hwnd)) continue
+        const actions = consentActionsInWindow(await ui.read(w.hwnd))
         if (!actions) continue
-        await bridge.invoke(actions[which])
-        if (await promptClosed(w.hwnd)) return true
-        if (await pressWithKeyboard(w.hwnd, actions[which])) return true
+        await uia().invoke(actions[which])
+        if (await promptClosed(ui, w.hwnd)) return true
+        if (await pressWithKeyboard(ui, w.hwnd, actions[which])) return true
       }
       if (Date.now() >= deadline) return false
       await sleep(100)
     }
   } finally {
-    await bridge.release().catch(() => {})
+    await ui.release()
   }
 }
 
@@ -512,6 +584,7 @@ async function pressConsent(
  * fronted only for the key; the prior foreground window comes back after.
  */
 async function pressWithKeyboard(
+  ui: Tracked,
   hwnd: number,
   button: number,
 ): Promise<boolean> {
@@ -519,16 +592,14 @@ async function pressWithKeyboard(
   const { fronted } = await bridge.front(hwnd)
   if (!fronted || !(await bridge.focus(button))) return false
   await bridge.key(hwnd, 'enter')
-  return promptClosed(hwnd)
+  return promptClosed(ui, hwnd)
 }
 
 /** A press counts only once the prompt is gone. */
-async function promptClosed(hwnd: number): Promise<boolean> {
-  const bridge = uia()
+async function promptClosed(ui: Tracked, hwnd: number): Promise<boolean> {
   for (let i = 0; i < 10; i++) {
     await sleep(100)
-    const nodes = await bridge.snapshot(hwnd, 'native').catch(() => [])
-    if (!exactConsentActions(nodes)) return true
+    if (!consentActionsInWindow(await ui.read(hwnd))) return true
   }
   return false
 }

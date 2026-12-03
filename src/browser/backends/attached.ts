@@ -1,8 +1,9 @@
 /**
- * Default backend: the user's own running Chrome, attached over Chrome's
- * built-in per-instance remote debugging (chrome://inspect/#remote-debugging,
- * Chrome 144+). No extension and no relay: Playwright connects straight to the
- * loopback endpoint Chrome writes to `DevToolsActivePort` in its profile.
+ * Default backend: the user's own running Chrome or Edge, attached over the
+ * browser's built-in per-instance remote debugging (chrome://inspect or
+ * edge://inspect #remote-debugging, version 144+). No extension and no relay:
+ * Playwright connects straight to the loopback endpoint the browser writes to
+ * `DevToolsActivePort` in its profile.
  *
  * Chrome asks the user to allow every new debugging client, so one connection
  * is shared by all chat sessions in this process and kept until shutdown or
@@ -31,9 +32,11 @@ import {
   dismissConsent,
   enableRemoteDebugging,
   findChromeTarget,
+  openConsentPrompts,
   type ChromeTarget,
   type SetupHandle,
 } from './chrome-setup/remote-debugging.js'
+import { UiaUnavailableError } from './chrome-setup/uia-bridge.js'
 import { createContextBackend } from './isolated.js'
 
 /**
@@ -65,18 +68,36 @@ export function browserNotRunningMessage(names: string[]): string {
   )
 }
 
+export function noBrowserWindowMessage(names: string[]): string {
+  const list = names.join(' or ')
+  return (
+    `The user's ${list} is running but has no browser window open (it may be showing only its profile picker). ` +
+    `Ask the user to open a ${list} window, then retry.\n` +
+    `Recovery action: stop and ask the user to open a ${list} window; browser tools cannot fix this`
+  )
+}
+
 export const AWAITING_ALLOW_MESSAGE =
   'The browser (Chrome or Edge) is asking the user to allow remote debugging ("Allow remote debugging?"). ' +
   'Ask the user to click Allow in that browser prompt, then retry this browser call once. ' +
   'The connection keeps waiting for them, so do not retry in a loop.\n' +
   'Recovery action: stop and ask the user to click Allow in the browser'
 
-export const REMOTE_DEBUGGING_OFF_MESSAGE =
-  "The user's Chrome is not open for remote debugging. Ask the user to open " +
-  'chrome://inspect/#remote-debugging in their Chrome (version 144 or newer) and tick ' +
-  '"Allow remote debugging for this browser instance", then retry. Chrome turns this off ' +
-  'when it restarts. To use the bridge extension instead, set browser.mode to "extension".\n' +
-  'Recovery action: stop and ask the user to enable remote debugging; browser tools cannot fix this'
+export function remoteDebuggingOffMessage(
+  products: AttachProduct[] = [CHROME],
+): string {
+  const names = products.map(p => p.setup.productName).join(' or ')
+  const pages = products.map(p => p.setup.setupUrl).join(' or ')
+  return (
+    `The user's ${names} is not open for remote debugging. Ask the user to open ` +
+    `${pages} in that browser (version 144 or newer) and tick ` +
+    '"Allow remote debugging for this browser instance", then retry. The browser turns this off ' +
+    'when it restarts. To use the bridge extension instead, set browser.mode to "extension".\n' +
+    'Recovery action: stop and ask the user to enable remote debugging; browser tools cannot fix this'
+  )
+}
+
+export const REMOTE_DEBUGGING_OFF_MESSAGE = remoteDebuggingOffMessage()
 
 export function defaultChromeUserDataDir(
   platform: NodeJS.Platform = process.platform,
@@ -133,15 +154,18 @@ export function parseDevToolsActivePort(text: string): string | null {
   return `ws://127.0.0.1:${port}${browserPath}`
 }
 
-export function readAttachEndpoint(userDataDir: string): string {
+export function readAttachEndpoint(
+  userDataDir: string,
+  product: AttachProduct = CHROME,
+): string {
   let text: string
   try {
     text = fs.readFileSync(path.join(userDataDir, 'DevToolsActivePort'), 'utf8')
   } catch {
-    throw new BrowserError(REMOTE_DEBUGGING_OFF_MESSAGE)
+    throw new BrowserError(remoteDebuggingOffMessage([product]))
   }
   const endpoint = parseDevToolsActivePort(text)
-  if (!endpoint) throw new BrowserError(REMOTE_DEBUGGING_OFF_MESSAGE)
+  if (!endpoint) throw new BrowserError(remoteDebuggingOffMessage([product]))
   return endpoint
 }
 
@@ -224,6 +248,13 @@ async function connectWithConsent(
   target: ChromeTarget,
 ): Promise<Browser> {
   for (let attempt = 1; ; attempt++) {
+    // Without UI Automation the user answers the prompt; keep waiting for them.
+    let manual = false
+    const ignore = await openConsentPrompts(target).catch(err => {
+      if (!(err instanceof UiaUnavailableError)) throw err
+      manual = true
+      return new Set<number>()
+    })
     let settled = false
     const pending = chromium.connectOverCDP(endpoint, {
       timeout: AUTO_CONSENT_MS + 10_000,
@@ -236,17 +267,26 @@ async function connectWithConsent(
       pending.catch(() => {}),
       new Promise(resolve => setTimeout(resolve, CONSENT_PROMPT_DELAY_MS)),
     ])
+    const scan = { ignore, stop: () => settled }
     let accepted = false
     const deadline = Date.now() + AUTO_CONSENT_MS
-    while (!settled && !accepted && Date.now() < deadline) {
-      accepted = await acceptConsent(target, 4_000).catch(() => false)
+    while (!manual && !settled && !accepted && Date.now() < deadline) {
+      try {
+        accepted = await acceptConsent(target, 4_000, scan)
+      } catch (err) {
+        if (err instanceof UiaUnavailableError) manual = true
+        // An ambiguous tree can clear up; do not spin on it.
+        else await new Promise(resolve => setTimeout(resolve, 250))
+      }
     }
-    if (!settled && !accepted) await dismissConsent(target).catch(() => false)
+    if (!manual && !settled && !accepted) {
+      await dismissConsent(target, scan).catch(() => false)
+    }
     try {
       return await pending
     } catch (err) {
       if (accepted && attempt === 1) continue
-      await dismissConsent(target).catch(() => false)
+      if (!manual) await dismissConsent(target, { ignore }).catch(() => false)
       throw attachFailed(endpoint, err)
     }
   }
@@ -265,25 +305,61 @@ async function waitForEndpoint(
   }
 }
 
+type AttachCandidates = ReturnType<typeof attachCandidates>
+
 /**
  * Find the user's running browser (the first candidate that is open), turn
- * remote debugging on if needed, attach.
+ * remote debugging on if needed, attach. Where UI Automation cannot run
+ * (a locked-down machine), the user enables it and clicks Allow instead.
  */
-async function openWithSetup(
-  candidates: ReturnType<typeof attachCandidates>,
+async function openWithSetup(candidates: AttachCandidates): Promise<Browser> {
+  try {
+    return await setupAndConnect(candidates)
+  } catch (err) {
+    if (!(err instanceof UiaUnavailableError)) throw err
+    return openManually(candidates, err)
+  }
+}
+
+function openManually(
+  candidates: AttachCandidates,
+  reason: UiaUnavailableError,
 ): Promise<Browser> {
+  for (const c of candidates) {
+    let endpoint: string
+    try {
+      endpoint = readAttachEndpoint(c.userDataDir, c.product)
+    } catch {
+      continue
+    }
+    return connect(endpoint)
+  }
+  throw new BrowserError(
+    `Automatic remote-debugging setup is unavailable on this machine (${reason.message}).\n` +
+      remoteDebuggingOffMessage(candidates.map(c => c.product)),
+  )
+}
+
+async function setupAndConnect(candidates: AttachCandidates): Promise<Browser> {
   let target: ChromeTarget | null = null
   let userDataDir = ''
+  const windowless: string[] = []
   for (const c of candidates) {
-    target = await findChromeTarget(c.product, c.userDataDir, c.defaultDir)
-    userDataDir = c.userDataDir
-    if (target) break
+    const found = await findChromeTarget(c.product, c.userDataDir, c.defaultDir)
+    if (found === 'no-window') windowless.push(c.product.setup.productName)
+    else if (found) {
+      target = found
+      userDataDir = c.userDataDir
+      break
+    }
   }
   if (!target) {
     throw new BrowserError(
-      browserNotRunningMessage(
-        candidates.map(c => c.product.setup.productName),
-      ),
+      windowless.length > 0
+        ? noBrowserWindowMessage(windowless)
+        : browserNotRunningMessage(
+            candidates.map(c => c.product.setup.productName),
+          ),
     )
   }
   let endpoint = await activePortEndpoint(userDataDir, target.pid)
@@ -338,12 +414,11 @@ export async function createAttachedBackend(
       waitMs,
     )
   } else {
+    const product = choice === 'edge' ? EDGE : CHROME
     const userDataDir =
       opts.userDataDir ??
-      (choice === 'edge'
-        ? defaultEdgeUserDataDir()
-        : defaultChromeUserDataDir())
-    const endpoint = readAttachEndpoint(userDataDir)
+      (product === EDGE ? defaultEdgeUserDataDir() : defaultChromeUserDataDir())
+    const endpoint = readAttachEndpoint(userDataDir, product)
     browser = await sharedBrowser(endpoint, () => connect(endpoint), waitMs)
   }
   const context = browser.contexts()[0]

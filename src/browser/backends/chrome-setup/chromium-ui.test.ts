@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   CHROME_SETUP,
+  consentActionsInWindow,
   exactConsentActions,
   exactNativeNewTabButton,
   exactSetupCheckbox,
@@ -135,6 +136,41 @@ describe('consent prompt matcher', () => {
       button('取消', 13, [637, 293, 698, 325]),
     ]
     expect(exactConsentActions(nodes)).toEqual({ allow: 12, cancel: 13 })
+  })
+
+  it('binds the Edge 158 prompt read as its own top-level window', () => {
+    const title = '是否允许远程调试?'
+    const nodes = [
+      node('Pane', title, 0, {
+        className: 'Chrome_WidgetWin_1',
+        focused: true,
+      }),
+      node('Text', title, 1, { className: 'RootView' }),
+      node('Text', title, 5, { className: 'Label' }),
+      node(
+        'Text',
+        '某个外部应用希望完全控制此 Microsoft Edge 会话以对其进行调试。',
+        8,
+      ),
+      button('在“设置”中关闭', 11, [310, 238, 425, 270], false),
+      button('允许', 12, [622, 238, 670, 270], false),
+      button('取消', 13, [678, 238, 726, 270], true),
+    ].map(n => (n.controlType === 'Button' ? { ...n, depth: 5 } : n))
+    expect(exactConsentActions(nodes)).toBeNull()
+    expect(consentActionsInWindow(nodes)).toEqual({ allow: 12, cancel: 13 })
+  })
+
+  it('never takes a browser window root for a prompt', () => {
+    const title = 'opaque title'
+    const nodes = [
+      node('Pane', title, 0),
+      node('TabItem', 'tab', 3, { rect: [0, 0, 200, 40], actions: ['select'] }),
+      node('Text', title, 3),
+      button('A', 11, [282, 293, 419, 325]),
+      button('B', 12, [574, 293, 629, 325]),
+      button('C', 13, [637, 293, 698, 325]),
+    ]
+    expect(consentActionsInWindow(nodes)).toBeNull()
   })
 
   it('supports the pane-rooted Edge and Chromium 153 prompts', () => {

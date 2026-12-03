@@ -22,6 +22,8 @@ beforeEach(() => {
   git('init', '-q', '-b', 'main')
   git('config', 'user.email', 't@example.com')
   git('config', 'user.name', 'T')
+  // A global core.autocrlf=true would check files out with CRLF.
+  git('config', 'core.autocrlf', 'false')
   fs.mkdirSync(path.join(repo, 'src'))
   fs.writeFileSync(path.join(repo, 'src', 'a.txt'), 'original\n')
   git('add', '.')

@@ -51,7 +51,10 @@ export function extractGlobBaseDirectory(pattern: string): {
   }
 
   let baseDir = staticPrefix.slice(0, lastSepIndex)
-  const relativePattern = pattern.slice(lastSepIndex + 1)
+  // ripgrep globs separate with `/`; a Windows path's `\` would not match
+  // across directories (`**\tool-results\*.txt` finds nothing).
+  const rest = pattern.slice(lastSepIndex + 1)
+  const relativePattern = isWindows ? rest.replaceAll('\\', '/') : rest
 
   // Handle root directory patterns (e.g., /*.txt on Unix or C:/*.txt on
   // Windows). When lastSepIndex is 0, baseDir is empty but we need to use

