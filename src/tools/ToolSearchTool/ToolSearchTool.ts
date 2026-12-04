@@ -7,7 +7,9 @@
  *
  * Query modes:
  *   - `select:name1,name2`  — exact name lookup (comma-separated)
- *   - `"keyword search"`    — fuzzy match against name + description
+ *   - a bare tool name      — same as `select:` for that one name
+ *   - `"keyword search"`    — ranked match against name parts + description;
+ *                             `+term` makes a term required
  */
 
 import { tool } from 'ai'
@@ -41,50 +43,110 @@ function buildIndex(deferredDefs: DeferredEntry[]): Map<string, DeferredEntry> {
   return idx
 }
 
-function matchKeyword(entry: DeferredEntry, keywords: string[]): boolean {
-  const haystack = `${entry.name} ${entry.description}`.toLowerCase()
-  return keywords.every(kw => haystack.includes(kw))
+/** `WebSearch` → web, search; `cua-driver_list_windows` → cua-driver, cua, driver, list, windows. */
+function nameParts(name: string): string[] {
+  const spaced = name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
+  const parts = spaced.split(/[_\-\s]+/).filter(Boolean)
+  const prefix = name.toLowerCase().split('_')[0]
+  if (prefix && prefix.includes('-')) parts.unshift(prefix)
+  return parts
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 /**
- * `select:a,b` or a bare comma list of known tool names (`browser_click,browser_type`).
- * Keyword search ANDs tokens, so a comma list would otherwise match nothing.
+ * Score every entry against the query terms and return the best matches.
+ * Name parts weigh most (MCP tools a little more, since the model usually
+ * searches by server or action), then the description by whole word.
+ */
+function rankByKeywords(
+  entries: DeferredEntry[],
+  query: string,
+  maxResults: number,
+): DeferredEntry[] {
+  const required: string[] = []
+  const optional: string[] = []
+  for (const term of query.toLowerCase().split(/\s+/).filter(Boolean)) {
+    if (term.startsWith('+') && term.length > 1) required.push(term.slice(1))
+    else optional.push(term)
+  }
+  const terms = [...required, ...optional]
+  const patterns = new Map(
+    terms.map(t => [t, new RegExp(`\\b${escapeRegExp(t)}\\b`)]),
+  )
+
+  const scored = entries.map(entry => {
+    const parts = nameParts(entry.name)
+    const full = parts.join(' ')
+    const desc = entry.description.toLowerCase()
+    const hits = (term: string) =>
+      parts.some(p => p.includes(term)) || patterns.get(term)!.test(desc)
+    if (!required.every(hits)) return { entry, score: 0 }
+
+    let score = 0
+    for (const term of terms) {
+      let termScore = 0
+      if (parts.includes(term)) termScore += entry.isMcp ? 12 : 10
+      else if (parts.some(p => p.includes(term)))
+        termScore += entry.isMcp ? 6 : 5
+      else if (full.includes(term)) termScore += 3
+      if (patterns.get(term)!.test(desc)) termScore += 2
+      score += termScore
+    }
+    return { entry, score }
+  })
+
+  return scored
+    .filter(s => s.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, maxResults)
+    .map(s => s.entry)
+}
+
+/**
+ * `select:a,b`, a bare comma list with a known tool name (`browser_click,browser_type`),
+ * or a space-separated list of known tool names (`browser_click browser_type`),
+ * where a single bare name counts as a list of one.
  */
 function parseSelectNames(
   trimmed: string,
-  index: Map<string, DeferredEntry>,
+  isKnown: (name: string) => boolean,
 ): string[] | null {
   const prefixed = trimmed.toLowerCase().startsWith('select:')
   const rest = prefixed ? trimmed.slice(7) : trimmed
-  if (!prefixed && !rest.includes(',')) return null
-  const names = rest
-    .split(',')
-    .map(n => n.trim())
-    .filter(Boolean)
+  const names = rest.split(/[\s,]+/).filter(Boolean)
   if (names.length === 0) return null
-  if (!prefixed && !names.some(n => index.has(n))) return null
-  return names
+  if (prefixed) return names
+  if (rest.includes(',') && names.some(isKnown)) return names
+  if (names.every(isKnown)) return names
+  return null
 }
 
 const MAX_KEYWORD_RESULTS = 5
 
 export function createToolSearchDefinition(
   deferredDefs: DeferredEntry[],
+  loadedToolNames: readonly string[] = [],
 ): ToolDefinition {
   const index = buildIndex(deferredDefs)
   const nameList = deferredDefs.map(d => d.name).join(', ')
+  const byLowerName = new Map<string, string>()
+  for (const name of loadedToolNames) byLowerName.set(name.toLowerCase(), name)
+  for (const d of deferredDefs) byLowerName.set(d.name.toLowerCase(), d.name)
+  const canonical = (name: string) => byLowerName.get(name.toLowerCase())
 
-  const description = `Discover deferred tools that are not loaded in the current prompt.
+  const description = `Loads deferred tools so they can be called.
 
-Deferred tools are available by name only — call this tool to load their full description and parameters so you can invoke them.
+Deferred tools appear by name in <system-reminder> messages. Until loaded, only the name is known — there is no parameter schema, so do not call the tool yet. This tool takes a query, matches it against the deferred tool list, and returns the matched tools' names and descriptions. From your next action on, each matched tool is callable exactly like any tool defined at the top of the prompt, with its full parameter schema.
 
-Do not call this for tools already in your available tools list (including browser_* on the browser agent).
+Do not call this for tools already in your tool list.
 
-Query modes:
-- \`select:name1,name2\` or \`name1,name2\` — exact name lookup (comma-separated). Use when you know the tool names.
-- keywords (e.g. "web search") — fuzzy match against name + description. Max ${MAX_KEYWORD_RESULTS} results.
-
-Available deferred tools: ${nameList}`
+Query forms:
+- "select:Read,Edit,Grep" — load these exact tools by name
+- "notebook jupyter" — keyword search, up to ${MAX_KEYWORD_RESULTS} best matches
+- "+slack send" — require "slack", rank by remaining terms`
 
   return {
     name: TOOL_SEARCH_TOOL_NAME,
@@ -118,26 +180,35 @@ Available deferred tools: ${nameList}`
             data: { text, query, matches } satisfies ToolSearchOutput,
           })
           const trimmed = query.trim()
-          const selectNames = parseSelectNames(trimmed, index)
+          const selectNames = parseSelectNames(
+            trimmed,
+            name => canonical(name) !== undefined,
+          )
 
           if (selectNames) {
-            const names = selectNames
             const found: string[] = []
+            const alreadyLoaded: string[] = []
             const notFound: string[] = []
             const details: string[] = []
             const matches: ToolSearchOutput['matches'] = []
 
-            for (const name of names) {
-              const entry = index.get(name)
+            for (const requested of selectNames) {
+              const name = canonical(requested)
+              const entry = name ? index.get(name) : undefined
               if (entry) {
-                found.push(name)
+                if (found.includes(entry.name)) continue
+                found.push(entry.name)
                 details.push(`- ${entry.name}: ${entry.description}`)
                 matches.push({
                   name: entry.name,
                   description: entry.description,
                 })
+              } else if (name) {
+                // Selecting a loaded tool is a no-op, not a failure: an error
+                // here sends the model into retry churn for a tool it can call.
+                if (!alreadyLoaded.includes(name)) alreadyLoaded.push(name)
               } else {
-                notFound.push(name)
+                notFound.push(requested)
               }
             }
 
@@ -145,6 +216,11 @@ Available deferred tools: ${nameList}`
             if (found.length > 0) {
               parts.push(
                 `Loaded ${found.length} tool(s). You can now use them:\n${details.join('\n')}`,
+              )
+            }
+            if (alreadyLoaded.length > 0) {
+              parts.push(
+                `Already loaded, call directly: ${alreadyLoaded.join(', ')}`,
               )
             }
             if (notFound.length > 0) {
@@ -155,15 +231,15 @@ Available deferred tools: ${nameList}`
             return wrap(parts.join('\n\n') || 'No tools matched.', matches)
           }
 
-          // Keyword search
-          const keywords = trimmed.toLowerCase().split(/\s+/).filter(Boolean)
-          if (keywords.length === 0) {
+          if (!trimmed) {
             return wrap(`Empty query. Available deferred tools: ${nameList}`)
           }
 
-          const hits = deferredDefs
-            .filter(d => matchKeyword(d, keywords))
-            .slice(0, MAX_KEYWORD_RESULTS)
+          const hits = rankByKeywords(
+            deferredDefs,
+            trimmed,
+            MAX_KEYWORD_RESULTS,
+          )
 
           if (hits.length === 0) {
             return wrap(`No matches for "${trimmed}". Available: ${nameList}`)
@@ -173,7 +249,7 @@ Available deferred tools: ${nameList}`
             .map(d => `- ${d.name}: ${d.description}`)
             .join('\n')
           return wrap(
-            `Found ${hits.length} tool(s):\n${details}`,
+            `Found and loaded ${hits.length} tool(s). You can now use them:\n${details}`,
             hits.map(d => ({ name: d.name, description: d.description })),
           )
         },

@@ -22,6 +22,7 @@ import {
   ASK_USER_QUESTION_TOOL_NAME,
   EXIT_PLAN_MODE_TOOL_NAME,
   TODO_WRITE_TOOL_NAME,
+  TOOL_SEARCH_TOOL_NAME,
 } from '../constants/tool_names.js'
 import { wrapInSystemReminder } from './system-reminder.js'
 import { planModeInstructions } from '../prompts/plan.js'
@@ -212,6 +213,22 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
       if (attachment.removedTypes.length > 0) {
         parts.push(
           `The following agent types are no longer available:\n${attachment.removedTypes.map(t => `- ${t}`).join('\n')}`,
+        )
+      }
+      if (parts.length === 0) return []
+      return wrapMessagesInSystemReminder([metaUserMessage(parts.join('\n\n'))])
+    }
+
+    case 'deferred_tools_delta': {
+      const parts: string[] = []
+      if (attachment.addedLines.length > 0) {
+        parts.push(
+          `The following deferred tools are now available via ${TOOL_SEARCH_TOOL_NAME}:\n${attachment.addedLines.join('\n')}`,
+        )
+      }
+      if (attachment.removedNames.length > 0) {
+        parts.push(
+          `The following deferred tools are no longer available. Do not search for them — ${TOOL_SEARCH_TOOL_NAME} will return no match:\n${attachment.removedNames.join('\n')}`,
         )
       }
       if (parts.length === 0) return []

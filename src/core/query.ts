@@ -222,6 +222,7 @@ export async function* queryEvents(
   const compactEnrichment: CompactEnrichment | undefined = toolUseContext
     ? {
         toolNames: Object.keys(activeTools),
+        getDeferredToolNames: () => Object.keys(pool ?? {}),
         getInvokedSkills: () =>
           getInvokedSkillsForAgent(toolUseContext.session, null),
       }
@@ -523,6 +524,7 @@ export async function* queryEvents(
         currentTodos,
         concurrencyPolicy: toolPolicy,
         getToolDefinition,
+        getDeferredTool: pool ? name => pool[name] : undefined,
         canUseTool,
         hooks,
         cwd,

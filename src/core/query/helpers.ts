@@ -187,13 +187,41 @@ export function activateDeferredTools(
   pool: Record<string, AnyTool>,
   active: Record<string, AnyTool>,
   discovered: Set<string>,
+  toolResults: StreamResult['toolResults'] = [],
 ): void {
-  for (const tc of toolCalls) {
-    if (tc.toolName !== TOOL_SEARCH_TOOL_NAME) continue
-    const query = (tc.input as { query?: string }).query
-    if (!query) continue
+  const searchMatches = new Map<string, string[]>()
+  for (const r of toolResults) {
+    const matches = (r.toolUseResult as { matches?: unknown } | undefined)
+      ?.matches
+    if (r.toolName === TOOL_SEARCH_TOOL_NAME && Array.isArray(matches)) {
+      searchMatches.set(
+        r.toolCallId,
+        matches.map(m => (m as { name: string }).name),
+      )
+    }
+  }
 
-    const trimmed = query.trim()
+  for (const tc of toolCalls) {
+    // A deferred tool called directly ran without its schema in the prompt;
+    // load it so the next request sends the schema.
+    if (tc.toolName !== TOOL_SEARCH_TOOL_NAME) {
+      if (pool[tc.toolName] && !active[tc.toolName]) {
+        active[tc.toolName] = pool[tc.toolName]!
+        delete pool[tc.toolName]
+        discovered.add(tc.toolName)
+        console.log(
+          `[agent] activated deferred tool on direct call: ${tc.toolName}`,
+        )
+      }
+      continue
+    }
+    // Load exactly what ToolSearch reported; parse the query only when its
+    // structured result is missing.
+    const reported = searchMatches.get(tc.toolCallId)
+    const query = (tc.input as { query?: string }).query
+    if (!reported && !query) continue
+
+    const trimmed = (query ?? '').trim()
     let names: string[] = []
 
     const prefixed = trimmed.toLowerCase().startsWith('select:')
@@ -202,11 +230,16 @@ export function activateDeferredTools(
       .split(',')
       .map(n => n.trim())
       .filter(Boolean)
-    if (
+    const spaceParts = rest.split(/\s+/).filter(Boolean)
+    if (reported) {
+      names = reported
+    } else if (
       prefixed ||
       (commaParts.length > 1 && commaParts.some(n => n in pool))
     ) {
-      names = commaParts
+      names = rest.split(/[\s,]+/).filter(Boolean)
+    } else if (spaceParts.length > 1 && spaceParts.every(n => n in pool)) {
+      names = spaceParts
     } else {
       const kw = trimmed.toLowerCase().split(/\s+/).filter(Boolean)
       for (const name of Object.keys(pool)) {

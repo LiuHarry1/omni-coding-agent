@@ -162,6 +162,7 @@ export function attachmentToMessages(attachment: Attachment): Message[] {
     case 'skill_listing':
     case 'invoked_skills':
     case 'agent_listing_delta':
+    case 'deferred_tools_delta':
     case 'agent_mention':
     case 'task_notification':
     case 'queued_command':

@@ -112,6 +112,7 @@ export interface RunStepArgs {
   currentTodos: TodoItem[]
   concurrencyPolicy: ConcurrencyPolicyFn
   getToolDefinition?: AgentOptions['getToolDefinition']
+  getDeferredTool?: (name: string) => AnyTool | undefined
   canUseTool?: CanUseToolFn
   cwd?: string
   compaction?: AgentOptions['compaction']
@@ -250,6 +251,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
       sessionId,
       logLabel,
       getDefinition: getToolDefinition,
+      getDeferredTool: args.getDeferredTool,
       abortController: toolAbortController,
       concurrencyPolicy,
       hooks: args.hooks,

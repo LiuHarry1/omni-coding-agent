@@ -5,7 +5,7 @@
 import type { CanUseToolFn } from '../../utils/permissions/can-use-tool.js'
 import { createChildAbortController } from '../../utils/abortController.js'
 import { BASH_TOOL_NAME } from '../../constants/tool_names.js'
-import type { Message, ToolDefinition } from '../../core/types.js'
+import type { AnyTool, Message, ToolDefinition } from '../../core/types.js'
 import { validateToolCall } from '../../core/tool-definition.js'
 import {
   hookResultMessages,
@@ -47,6 +47,8 @@ type TrackedTool = {
   call: ToolCallRef
   status: ToolStatus
   isConcurrencySafe: boolean
+  /** Called before ToolSearch loaded it, so the model never saw its schema. */
+  deferred?: boolean
   promise?: Promise<void>
   result?: ExecutedToolResult
 }
@@ -81,7 +83,10 @@ export class StreamingToolExecutor {
         : { ...call, toolName: resolvedName }
     const def = this.#ctx.getDefinition?.(normalizedCall.toolName)
     const isConcurrencySafe = this.#isConcurrencySafe(def, normalizedCall)
-    if (!def && !this.#ctx.tools[normalizedCall.toolName]) {
+    const deferred =
+      !this.#ctx.tools[normalizedCall.toolName] &&
+      Boolean(this.#ctx.getDeferredTool?.(normalizedCall.toolName))
+    if (!def && !this.#ctx.tools[normalizedCall.toolName] && !deferred) {
       const tracked: TrackedTool = {
         id: call.toolCallId,
         call: normalizedCall,
@@ -102,6 +107,7 @@ export class StreamingToolExecutor {
       call: normalizedCall,
       status: 'queued',
       isConcurrencySafe,
+      deferred,
     })
     void this.#processQueue()
   }
@@ -240,6 +246,22 @@ export class StreamingToolExecutor {
     return { toolCallId, toolName, result, isError: true }
   }
 
+  #toolFor(tool: TrackedTool): AnyTool | undefined {
+    const name = tool.call.toolName
+    return tool.deferred
+      ? this.#ctx.getDeferredTool?.(name)
+      : this.#ctx.tools[name]
+  }
+
+  /** Raw validation errors do not tell the model it never saw the schema. */
+  #schemaNotSentHint(tool: TrackedTool): string {
+    if (!tool.deferred) return ''
+    return (
+      `\n\n${tool.call.toolName} was called before it was loaded, so its parameter schema was not in your prompt. ` +
+      `It is loaded now; check its parameters and retry this call.`
+    )
+  }
+
   /** Settle a call that will not run with an error result. */
   #rejectTool(
     tool: TrackedTool,
@@ -277,14 +299,17 @@ export class StreamingToolExecutor {
 
       // Arguments are checked before the permission prompt, so the user is
       // never asked to approve a call that could not run anyway.
-      if (tool.call.unvalidated) {
+      if (tool.call.unvalidated || tool.deferred) {
         const checked = await validateToolInput(
-          this.#ctx.tools[tool.call.toolName],
+          this.#toolFor(tool),
           tool.call.toolName,
           tool.call.input,
         )
         if (!checked.ok) {
-          this.#rejectTool(tool, checked.message)
+          this.#rejectTool(
+            tool,
+            checked.message + this.#schemaNotSentHint(tool),
+          )
           this.#updateInterruptibleState()
           return
         }
@@ -292,11 +317,14 @@ export class StreamingToolExecutor {
       }
 
       const validation = await validateToolCall(
-        this.#ctx.tools[tool.call.toolName],
+        this.#toolFor(tool),
         tool.call.input,
       )
       if (!validation.result) {
-        this.#rejectTool(tool, validation.message)
+        this.#rejectTool(
+          tool,
+          validation.message + this.#schemaNotSentHint(tool),
+        )
         this.#updateInterruptibleState()
         return
       }
@@ -343,7 +371,7 @@ export class StreamingToolExecutor {
         if (pre.updatedInput) {
           // The hook rewrote the arguments; they must still fit the tool.
           const rechecked = await validateToolInput(
-            this.#ctx.tools[tool.call.toolName],
+            this.#toolFor(tool),
             tool.call.toolName,
             pre.updatedInput,
           )
@@ -356,7 +384,7 @@ export class StreamingToolExecutor {
           }
           tool.call = { ...tool.call, input: rechecked.input }
           const revalidated = await validateToolCall(
-            this.#ctx.tools[tool.call.toolName],
+            this.#toolFor(tool),
             tool.call.input,
           )
           if (!revalidated.result) {
@@ -414,7 +442,9 @@ export class StreamingToolExecutor {
       let thisToolErrored = false
       const executed = await executeOneTool(
         { ...tool.call, input },
-        this.#ctx.tools,
+        tool.deferred
+          ? { [tool.call.toolName]: this.#toolFor(tool)! }
+          : this.#ctx.tools,
         this.#ctx.wire,
         this.#ctx.sessionId,
         this.#ctx.getDefinition,

@@ -126,6 +126,14 @@ export type AgentListingDeltaAttachment = {
   isInitial: boolean
 }
 
+export type DeferredToolsDeltaAttachment = {
+  type: 'deferred_tools_delta'
+  addedNames: string[]
+  /** Rendered lines for addedNames. */
+  addedLines: string[]
+  removedNames: string[]
+}
+
 /** User @-mentioned a subagent. */
 export type AgentMentionAttachment = {
   type: 'agent_mention'
@@ -259,6 +267,7 @@ export type Attachment =
   | SkillListingAttachment
   | InvokedSkillsAttachment
   | AgentListingDeltaAttachment
+  | DeferredToolsDeltaAttachment
   | AgentMentionAttachment
   | TaskNotificationAttachment
   | RelevantMemoriesAttachment

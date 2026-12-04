@@ -39,7 +39,7 @@ function skillGuidanceSection(): string {
 }
 
 function toolSearchGuidanceSection(): string {
-  return `Some tools are deferred — their names are listed in <system-reminder> messages but their full schemas are not loaded. When you need a deferred tool, call ${TOOL_SEARCH_TOOL_NAME} first (with \`select:tool_name\` for exact lookup or keywords for search). The tool will be activated and available for your next action. Do not attempt to call a deferred tool without discovering it first — the call will fail.`
+  return `Some tools are deferred — their names are listed in <system-reminder> messages but their full schemas are not loaded. When you need a deferred tool, call ${TOOL_SEARCH_TOOL_NAME} first (with \`select:tool_name\` for exact lookup or keywords for search). The tool will be activated and available for your next action. Do not call a deferred tool before loading it: its parameter schema is not in your prompt, so the arguments are likely to be wrong.`
 }
 
 export async function systemPrompt(

@@ -471,6 +471,8 @@ export async function runChatTurn(
           instructions: instructions || undefined,
           enrichment: {
             toolNames: Object.keys(prepared.tools),
+            getDeferredToolNames: () =>
+              Object.keys(prepared.deferredToolPool ?? {}),
             getInvokedSkills: () => getInvokedSkillsForAgent(session, null),
           },
           sessionMemory: resolvedSettings.config.sessionMemory,

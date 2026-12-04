@@ -89,6 +89,7 @@ export async function postTurn(input: {
       deferredPool,
       activeTools,
       newlyDiscovered,
+      stepResult.toolResults,
     )
     if (newlyDiscovered.size > 0) {
       eventBus.emit('tools_discovered', {

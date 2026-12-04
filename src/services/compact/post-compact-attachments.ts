@@ -1,9 +1,9 @@
 /**
- * Re-announce agent listings + invoked skills after full compaction.
- * Compaction drops prior attachment messages; inject fresh deltas before the
- * next agent step. Skill catalog (`skill_listing`) is intentionally NOT
- * re-injected — Skill stays in the tool schema and used skill bodies are
- * restored via `invoked_skills`.
+ * Re-announce agent listings, deferred tools + invoked skills after full
+ * compaction. Compaction drops prior attachment messages; inject fresh
+ * deltas before the next agent step. Skill catalog (`skill_listing`) is
+ * intentionally NOT re-injected — Skill stays in the tool schema and used
+ * skill bodies are restored via `invoked_skills`.
  */
 import type {
   AttachmentMessage,
@@ -11,9 +11,13 @@ import type {
   ToolUseContext,
 } from '../../core/types.js'
 import { isAttachmentMessage } from '../../core/types.js'
-import { AGENT_TOOL_NAME } from '../../constants/tool_names.js'
+import {
+  AGENT_TOOL_NAME,
+  TOOL_SEARCH_TOOL_NAME,
+} from '../../constants/tool_names.js'
 import { loadAgentDefinitionsForWorkspace } from '../../tools/AgentTool/loadAgents.js'
 import { getAgentListingDeltaAttachments } from '../../tools/AgentTool/agentListing.js'
+import { getDeferredToolsDelta } from '../../tools/ToolSearchTool/deferredToolsDelta.js'
 import { createAttachmentMessage } from '../../utils/attachments.js'
 import type { InvokedSkillInfo } from '../../skills/invoked-skills.js'
 
@@ -28,6 +32,8 @@ const SKILL_TRUNCATION_MARKER =
 export interface CompactEnrichment {
   /** Active tool names this turn (Agent delta skipped when Agent absent). */
   toolNames: readonly string[]
+  /** Live read of tools still deferred at compact time. */
+  getDeferredToolNames?: () => readonly string[]
   /**
    * Live read of invoked skills at compact time (not a query-start snapshot),
    * so a skill invoked mid-turn is included in the same-loop compact.
@@ -112,6 +118,16 @@ export async function buildPostCompactAttachmentMessages(
     for (const delta of getAgentListingDeltaAttachments(toolUseContext, [])) {
       out.push(createAttachmentMessage(delta))
     }
+  }
+
+  if (enrichment.toolNames.includes(TOOL_SEARCH_TOOL_NAME)) {
+    // No prior messages: announce the whole deferred pool again.
+    const delta = getDeferredToolsDelta(
+      enrichment.getDeferredToolNames?.() ?? [],
+      enrichment.toolNames,
+      [],
+    )
+    if (delta) out.push(createAttachmentMessage(delta))
   }
 
   const skillAttachment = createSkillAttachmentIfNeeded(

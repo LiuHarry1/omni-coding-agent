@@ -138,7 +138,10 @@ export function assembleToolPool(
 
   const dynamicDefs: Record<string, ToolDefinition> = {}
   if (deferredDefs.length > 0) {
-    const tsearchDef = createToolSearchDefinition(deferredDefs)
+    const tsearchDef = createToolSearchDefinition(
+      deferredDefs,
+      Object.keys(active),
+    )
     active[TOOL_SEARCH_TOOL_NAME] = instantiateTool(
       tsearchDef,
       cwd,

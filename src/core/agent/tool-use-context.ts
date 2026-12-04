@@ -12,6 +12,8 @@ export interface ToolUseContext {
   sessionId?: string
   logLabel?: string
   getDefinition?: (name: string) => ToolDefinition | undefined
+  /** A tool that exists but is not loaded yet (ToolSearch would load it). */
+  getDeferredTool?: (name: string) => AnyTool | undefined
   abortController: AbortController
   concurrencyPolicy: ConcurrencyPolicyFn
   /** User-configured PreToolUse / PostToolUse hooks. */

@@ -21,7 +21,6 @@ import {
 } from '../services/plugins/index.js'
 import { loadAllAgentRules, loadUserAgentRules } from '../utils/rules-loader.js'
 import { buildConcurrencyPolicy } from '../core/concurrency-policy.js'
-import { TOOL_SEARCH_TOOL_NAME } from '../constants/tool_names.js'
 import { getPlanFilePath } from '../utils/plans.js'
 import type { ReadFileState } from '../utils/read/types.js'
 import {
@@ -514,18 +513,6 @@ export async function prepareChatTurn(
       `The following skills are available for use with the Skill tool:\n\n${formatSkillListing(activeSkills)}`,
     )
   }
-  if (pool.deferredDefs.length > 0) {
-    const listing = pool.deferredDefs
-      .map(
-        (d: { name: string; description: string; isMcp: boolean }) =>
-          `- ${d.name}${d.isMcp ? ' (MCP)' : ''}`,
-      )
-      .join('\n')
-    reminderParts.push(
-      `The following tools are available but not loaded. Use \`${TOOL_SEARCH_TOOL_NAME}\` to discover and load them before use:\n${listing}`,
-    )
-  }
-
   console.log(
     `[server] mode=${session.permissionMode.mode}${pool.mainThreadProfile ? ` agentType=${pool.mainThreadProfile.agentType}` : ''} tools: ${Object.keys(pool.tools).length} active, ${pool.deferredDefs.length} deferred${session.discoveredTools?.size ? `, ${session.discoveredTools.size} previously discovered` : ''}`,
   )
@@ -543,6 +530,7 @@ export async function prepareChatTurn(
     options: { tools: pool.tools },
     skillListingContent:
       reminderParts.length > 0 ? reminderParts.join('\n\n') : undefined,
+    deferredToolNames: pool.deferredDefs.map(d => d.name),
     agentDefinitions: { activeAgents },
     conditionalRulesEnabled:
       !remote && pool.mainThreadProfile?.omitProjectRules !== true,

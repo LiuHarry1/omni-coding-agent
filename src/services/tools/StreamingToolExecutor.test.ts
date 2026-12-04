@@ -16,7 +16,7 @@ import { WireEmitter } from '../../core/wire-emitter.js'
 import { StreamingToolExecutor } from './StreamingToolExecutor.js'
 import type { ExecutedToolResult } from './tool_execution.js'
 
-function setup() {
+function setup(deferredTools: Record<string, AnyTool> = {}) {
   const execute = vi.fn(async ({ command }: { command: string }) => {
     return `ran ${command}`
   })
@@ -42,6 +42,7 @@ function setup() {
     {
       tools,
       wire,
+      getDeferredTool: (name: string) => deferredTools[name],
       abortController: new AbortController(),
       concurrencyPolicy: () => false,
     } as unknown as ToolUseContext,
@@ -127,6 +128,61 @@ describe('StreamingToolExecutor with calls the SDK rejected', () => {
         is_error: true,
       }),
     ])
+  })
+
+  function deferredHotkey() {
+    const execute = vi.fn(async ({ keys }: { keys: string[] }) => {
+      return `pressed ${keys.join('+')}`
+    })
+    const hotkey = tool({
+      description: 'Press a key combination',
+      inputSchema: z.object({ keys: z.array(z.string()) }),
+      execute,
+    }) as unknown as AnyTool
+    return { execute, deferredTools: { 'cua-driver_hotkey': hotkey } }
+  }
+
+  it('runs a deferred tool called before ToolSearch loaded it', async () => {
+    const hotkey = deferredHotkey()
+    const { executor, canUseTool, settle } = setup(hotkey.deferredTools)
+    executor.addTool({
+      toolCallId: 'c1',
+      toolName: 'cua-driver_hotkey',
+      input: { keys: ['return'] },
+      unvalidated: true,
+    })
+
+    const results = await settle()
+
+    expect(hotkey.execute).toHaveBeenCalledTimes(1)
+    expect(canUseTool).toHaveBeenCalledTimes(1)
+    expect(results).toEqual([
+      expect.objectContaining({
+        toolCallId: 'c1',
+        toolName: 'cua-driver_hotkey',
+        result: 'pressed return',
+      }),
+    ])
+  })
+
+  it('says the schema was not sent when a deferred call has bad arguments', async () => {
+    const hotkey = deferredHotkey()
+    const { executor, canUseTool, settle } = setup(hotkey.deferredTools)
+    executor.addTool({
+      toolCallId: 'c1',
+      toolName: 'cua-driver_hotkey',
+      input: { keys: 'return' },
+    })
+
+    const results = await settle()
+
+    expect(hotkey.execute).not.toHaveBeenCalled()
+    expect(canUseTool).not.toHaveBeenCalled()
+    expect(results[0]).toMatchObject({ toolCallId: 'c1', isError: true })
+    expect(results[0]!.result).toContain('`keys`')
+    expect(results[0]!.result).toContain(
+      'was called before it was loaded, so its parameter schema was not in your prompt',
+    )
   })
 })
 

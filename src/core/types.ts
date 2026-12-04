@@ -493,8 +493,10 @@ export interface ToolUseContext {
   readFileState: ReadFileState
   lspServers?: Record<string, LspServerConfig>
   options: { tools: Record<string, AnyTool> }
-  /** Pre-formatted skill/deferred-tool listing for skill_listing attachment (turn 0). */
+  /** Pre-formatted skill listing for skill_listing attachment (turn 0). */
   skillListingContent?: string
+  /** Deferred tool names this turn, for deferred_tools_delta attachments. */
+  deferredToolNames?: readonly string[]
   /** Active subagent definitions for agent_listing_delta attachments. */
   agentDefinitions?: { activeAgents: AgentDefinition[] }
   /** Local host can dynamically load `paths:` rules for touched files. */

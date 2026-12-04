@@ -23,6 +23,7 @@ import {
 import { getLspWorkspaceKey, hasLspServers } from '../services/lsp/manager.js'
 import { getAvailableShellToolNames } from './shell/shell-utils.js'
 import { getAgentListingDeltaAttachments } from '../tools/AgentTool/agentListing.js'
+import { getDeferredToolsDeltaAttachments } from '../tools/ToolSearchTool/deferredToolsDelta.js'
 import { loadConditionalRulesForPaths } from './rules-loader.js'
 import { extractAgentMentions } from './attachments/extract-mentions.js'
 import { getChangedFiles } from './attachments/changed-files.js'
@@ -145,6 +146,11 @@ export async function getAttachments(
           maybe('agent_listing_delta', () =>
             Promise.resolve(
               getAgentListingDeltaAttachments(toolUseContext, messages),
+            ),
+          ),
+          maybe('deferred_tools_delta', () =>
+            Promise.resolve(
+              getDeferredToolsDeltaAttachments(toolUseContext, messages),
             ),
           ),
         ]
