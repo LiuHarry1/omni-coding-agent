@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Run Shmoo · Chat example</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: light-dark(#eef0f4, #121316);
+      --shell: light-dark(#f4f5f7, #1a1b1e);
+      --panel: light-dark(#ffffff, #25262b);
+      --border: light-dark(#d8dbe2, #3a3b42);
+      --muted: light-dark(#5c6370, #a0a4ae);
+      --text: light-dark(#1c1f26, #eceef2);
+      --user: light-dark(#e8eef8, #2a3344);
+      --accent: light-dark(#2563eb, #6b9fff);
+      --accent-text: light-dark(#ffffff, #0b1220);
+      --pass: light-dark(#16a34a, #4ade80);
+      --fail: light-dark(#dc2626, #f87171);
+      --pending: light-dark(#e5e7eb, #3f424a);
+      --select: light-dark(#f59e0b, #fbbf24);
+      --warn-bg: light-dark(#fff7e6, #3a3220);
+      --tool: light-dark(#f0f2f6, #2c2e34);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 24px 16px 40px;
+    }
+
+    .page {
+      width: min(720px, 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .note {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .note code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+    }
+
+    .chat {
+      background: var(--shell);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      min-height: 640px;
+    }
+
+    .chat-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    .chat-header strong { font-weight: 600; }
+    .chat-header span { color: var(--muted); font-size: 12px; }
+
+    .transcript {
+      flex: 1;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+    }
+
+    .meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .meta.right { text-align: right; }
+
+    .bubble-user {
+      align-self: flex-end;
+      max-width: 86%;
+    }
+
+    .bubble-user .body {
+      background: var(--user);
+      border: 1px solid var(--border);
+      border-radius: 12px 12px 4px 12px;
+      padding: 10px 12px;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .bubble-agent {
+      align-self: stretch;
+      max-width: 100%;
+    }
+
+    .bubble-agent .body {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px 12px 12px 4px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .tool-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--tool);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 11px;
+      color: var(--muted);
+      width: fit-content;
+    }
+
+    .tool-chip strong {
+      color: var(--text);
+      font-weight: 500;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    .a2ui {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      background: var(--shell);
+    }
+
+    .a2ui-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .a2ui-head .title { font-weight: 600; }
+    .a2ui-head .tag { font-size: 11px; color: var(--muted); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 10px;
+    }
+
+    @media (max-width: 560px) {
+      .grid-2 { grid-template-columns: 1fr; }
+      .run-layout { flex-direction: column !important; }
+    }
+
+    label.field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .inputs {
+      display: flex;
+      gap: 6px;
+    }
+
+    input[type="text"], input[type="number"] {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      background: var(--panel);
+      color: var(--text);
+      font-size: 13px;
+    }
+
+    input.changed {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    .hint {
+      margin-top: 8px;
+      min-height: 16px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+
+    button {
+      font: inherit;
+      cursor: pointer;
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 13px;
+    }
+
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.55;
+    }
+
+    .btn-ghost {
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+    }
+
+    .btn-primary {
+      border: none;
+      background: var(--accent);
+      color: var(--accent-text);
+      font-weight: 500;
+    }
+
+    .run-layout {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      align-items: flex-start;
+    }
+
+    .heatmap {
+      display: grid;
+      grid-template-columns: repeat(7, 22px);
+      gap: 3px;
+    }
+
+    .cell {
+      width: 22px;
+      height: 22px;
+      border-radius: 3px;
+      background: var(--pending);
+    }
+
+    .cell.pass { background: var(--pass); }
+    .cell.fail { background: var(--fail); }
+    .cell.selected {
+      outline: 2px solid var(--select);
+      outline-offset: 1px;
+    }
+
+    .legend {
+      display: flex;
+      gap: 10px;
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .swatch {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+
+    .status-ok { color: var(--pass); font-size: 11px; }
+    .status-run { color: var(--accent); font-size: 11px; }
+
+    .side {
+      flex: 1;
+      min-width: 160px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 12px;
+    }
+
+    .side .label {
+      color: var(--muted);
+      font-size: 11px;
+      margin-bottom: 6px;
+    }
+
+    .fail-list {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .fail-row {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border: none;
+      border-bottom: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      font-size: 12px;
+      text-align: left;
+      border-radius: 0;
+    }
+
+    .fail-row:last-child { border-bottom: none; }
+    .fail-row:hover { background: light-dark(#f3f4f6, #32343a); }
+    .fail-row.active { background: var(--warn-bg); }
+    .fail-row .bad { color: var(--fail); }
+
+    .point-detail {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .composer {
+      border-top: 1px solid var(--border);
+      background: var(--panel);
+      padding: 10px 12px;
+      display: flex;
+      gap: 8px;
+    }
+
+    .composer input {
+      flex: 1;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      background: var(--shell);
+      color: var(--text);
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <p class="note">
+      完整示例：在 chat 里走完
+      <code>get_shmoo_setup</code> → 改参数 →
+      <code>set_shmoo_setup</code> → <code>run_shmoo</code> → 结果 / 点选 fail。
+      点下方「开始示例」或直接点表单里的按钮。
+    </p>
+
+    <div class="chat" id="chat">
+      <div class="chat-header">
+        <strong>Coding Agent · FUNC_SCAN</strong>
+        <span>Cloud workspace</span>
+      </div>
+
+      <div class="transcript" id="transcript" aria-live="polite">
+        <!-- filled by script -->
+      </div>
+
+      <div class="composer">
+        <input id="composer" type="text" value="Run Vdd×Freq shmoo on flow FUNC_SCAN" aria-label="Message" />
+        <button type="button" class="btn-primary" id="btn-start">开始示例</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const COLS = 7;
+      const ROWS = 7;
+      const TOTAL = COLS * ROWS;
+
+      // Illustrative final map: fail band at low Vdd + high Freq
+      function finalState(r, c) {
+        if ((c <= 1 && r >= 4) || (c === 0 && r >= 3) || (c === 2 && r === 6)) return 'fail';
+        return 'pass';
+      }
+
+      const FAIL_POINTS = [
+        { key: '0.70@350', label: 'Vdd 0.70 · 350 MHz', r: 5, c: 0, detail: 'site mismatch on pin DQ3' },
+        { key: '0.75@350', label: 'Vdd 0.75 · 350 MHz', r: 5, c: 1, detail: 'site mismatch on pin DQ3' },
+        { key: '0.70@400', label: 'Vdd 0.70 · 400 MHz', r: 6, c: 0, detail: 'timing fail @ strobe' },
+      ];
+
+      const transcript = document.getElementById('transcript');
+      const btnStart = document.getElementById('btn-start');
+      const composer = document.getElementById('composer');
+
+      let running = false;
+      let vddMax = '1.00';
+      let selectedFail = null;
+      let filled = 0;
+      let timer = null;
+
+      function el(tag, attrs = {}, children = []) {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          if (k === 'className') node.className = v;
+          else if (k === 'text') node.textContent = v;
+          else if (k === 'html') node.innerHTML = v;
+          else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
+          else if (v !== false && v != null) node.setAttribute(k, v === true ? '' : v);
+        }
+        for (const child of [].concat(children)) {
+          if (child == null || child === false) continue;
+          node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+        }
+        return node;
+      }
+
+      function scrollBottom() {
+        transcript.scrollTop = transcript.scrollHeight;
+      }
+
+      function clearTranscript() {
+        transcript.replaceChildren();
+      }
+
+      function addUser(text) {
+        transcript.appendChild(
+          el('div', { className: 'bubble-user' }, [
+            el('div', { className: 'meta right', text: 'You' }),
+            el('div', { className: 'body', text }),
+          ]),
+        );
+        scrollBottom();
+      }
+
+      function addAgentShell() {
+        const body = el('div', { className: 'body' });
+        const wrap = el('div', { className: 'bubble-agent' }, [
+          el('div', { className: 'meta', text: 'Agent' }),
+          body,
+        ]);
+        transcript.appendChild(wrap);
+        scrollBottom();
+        return body;
+      }
+
+      function toolChip(name, status) {
+        return el('div', { className: 'tool-chip' }, [
+          el('strong', { text: name }),
+          el('span', { text: status }),
+        ]);
+      }
+
+      function buildSetupPanel(agentBody, { editable }) {
+        const vddMaxInput = el('input', {
+          type: 'text',
+          id: 'vdd-max',
+          value: vddMax,
+          'aria-label': 'Vdd max',
+          ...(editable ? {} : { readonly: true }),
+        });
+
+        const hint = el('div', { className: 'hint' });
+        if (vddMax !== '1.00') {
+          vddMaxInput.classList.add('changed');
+          hint.textContent = 'Changed · Vdd max 1.00 → ' + vddMax;
+        }
+
+        if (editable) {
+          vddMaxInput.addEventListener('input', () => {
+            vddMax = vddMaxInput.value.trim() || '1.00';
+            if (vddMax !== '1.00') {
+              vddMaxInput.classList.add('changed');
+              hint.textContent = 'Changed · Vdd max 1.00 → ' + vddMax;
+            } else {
+              vddMaxInput.classList.remove('changed');
+              hint.textContent = '';
+            }
+          });
+        }
+
+        const confirm = el('button', {
+          type: 'button',
+          className: 'btn-primary',
+          text: 'Confirm & run',
+          disabled: !editable,
+          onClick: () => {
+            if (!editable || running) return;
+            startRun(agentBody);
+          },
+        });
+
+        const panel = el('div', { className: 'a2ui', id: 'setup-panel' }, [
+          el('div', { className: 'a2ui-head' }, [
+            el('div', { className: 'title', text: 'Shmoo setup' }),
+            el('div', { className: 'tag', text: 'A2UI · ShmooSetupForm' }),
+          ]),
+          el('div', { className: 'grid-2' }, [
+            el('label', { className: 'field' }, [
+              el('span', { text: 'X · Vdd (V)' }),
+              el('div', { className: 'inputs' }, [
+                el('input', { type: 'text', value: '0.70', readonly: true, 'aria-label': 'Vdd min' }),
+                vddMaxInput,
+              ]),
+              el('span', { text: 'step 0.05' }),
+            ]),
+            el('label', { className: 'field' }, [
+              el('span', { text: 'Y · Freq (MHz)' }),
+              el('div', { className: 'inputs' }, [
+                el('input', { type: 'text', value: '100', readonly: true, 'aria-label': 'Freq min' }),
+                el('input', { type: 'text', value: '400', readonly: true, 'aria-label': 'Freq max' }),
+              ]),
+              el('span', { text: 'step 50' }),
+            ]),
+          ]),
+          el('label', { className: 'field', style: 'margin-top:10px' }, [
+            el('span', { text: 'Pattern' }),
+            el('input', { type: 'text', value: 'pat_core', readonly: true, 'aria-label': 'Pattern' }),
+          ]),
+          hint,
+          el('div', { className: 'actions' }, [
+            el('button', { type: 'button', className: 'btn-ghost', text: 'Cancel', disabled: !editable }),
+            confirm,
+          ]),
+        ]);
+
+        return panel;
+      }
+
+      function paintHeatmap(container, filledCount, selectedKey) {
+        container.replaceChildren();
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const idx = r * COLS + c;
+            const cell = el('div', { className: 'cell' });
+            if (idx < filledCount) {
+              cell.classList.add(finalState(r, c));
+            }
+            const hit = FAIL_POINTS.find((p) => p.r === r && p.c === c);
+            if (hit && hit.key === selectedKey) cell.classList.add('selected');
+            if (hit && filledCount >= TOTAL) {
+              cell.style.cursor = 'pointer';
+              cell.title = hit.label;
+              cell.addEventListener('click', () => selectFail(hit.key));
+            }
+            container.appendChild(cell);
+          }
+        }
+      }
+
+      function buildRunPanel() {
+        const heatmap = el('div', {
+          className: 'heatmap',
+          id: 'heatmap',
+          role: 'img',
+          'aria-label': 'Shmoo heatmap Vdd versus Freq',
+        });
+        const status = el('div', { className: 'status-run', id: 'run-status', text: 'running · 0 / ' + TOTAL });
+        const progressLine = el('div', { id: 'progress-line', text: 'Progress · 0 / ' + TOTAL + ' points' });
+        const failWrap = el('div', { className: 'fail-list hidden', id: 'fail-list' });
+        const pointDetail = el('div', { className: 'point-detail hidden', id: 'point-detail' });
+        const summaryText = el('div', {
+          id: 'summary-text',
+          className: 'hidden',
+          html: 'Shmoo finished · ' + TOTAL + ' / ' + TOTAL + '. Pass window roughly <strong>Vdd ≥ 0.85</strong> up to <strong>300 MHz</strong>; higher freq fails at low Vdd.',
+        });
+
+        FAIL_POINTS.forEach((p) => {
+          failWrap.appendChild(
+            el('button', {
+              type: 'button',
+              className: 'fail-row',
+              'data-key': p.key,
+              onClick: () => selectFail(p.key),
+            }, [
+              el('span', { text: p.label }),
+              el('span', { className: 'bad', text: 'fail' }),
+            ]),
+          );
+        });
+
+        const panel = el('div', { className: 'a2ui', id: 'run-panel' }, [
+          summaryText,
+          el('div', { className: 'a2ui-head' }, [
+            el('div', { className: 'title', text: 'Shmoo run' }),
+            status,
+          ]),
+          el('div', { className: 'run-layout' }, [
+            el('div', {}, [
+              el('div', {
+                className: 'label',
+                style: 'color:var(--muted);font-size:11px;margin-bottom:6px',
+                text: 'A2UI · ShmooHeatmap · Freq ↑ / Vdd →',
+              }),
+              heatmap,
+              el('div', { className: 'legend' }, [
+                el('span', {}, [el('span', { className: 'swatch', style: 'background:var(--pass)' }), 'pass']),
+                el('span', {}, [el('span', { className: 'swatch', style: 'background:var(--fail)' }), 'fail']),
+                el('span', {}, [el('span', { className: 'swatch', style: 'background:var(--pending)' }), 'pending']),
+              ]),
+            ]),
+            el('div', { className: 'side' }, [
+              el('div', {}, [
+                el('div', { className: 'label', text: 'TpRunStatus' }),
+                el('div', { text: 'Flow · FUNC_SCAN' }),
+                el('div', { id: 'setup-line', text: 'Setup · Vdd 0.70–' + vddMax + ' · Freq 100–400' }),
+                progressLine,
+                el('div', { style: 'color:var(--muted)', id: 'last-fail', text: 'Waiting for first fail…' }),
+              ]),
+              el('div', { id: 'fail-block', className: 'hidden' }, [
+                el('div', { className: 'label', text: 'Fail points' }),
+                failWrap,
+              ]),
+            ]),
+          ]),
+          pointDetail,
+        ]);
+
+        paintHeatmap(heatmap, 0, null);
+        return panel;
+      }
+
+      function selectFail(key) {
+        selectedFail = key;
+        const point = FAIL_POINTS.find((p) => p.key === key);
+        const failList = document.getElementById('fail-list');
+        const detail = document.getElementById('point-detail');
+        const heatmap = document.getElementById('heatmap');
+        if (!point || !failList || !detail || !heatmap) return;
+
+        failList.querySelectorAll('.fail-row').forEach((row) => {
+          row.classList.toggle('active', row.getAttribute('data-key') === key);
+        });
+
+        paintHeatmap(heatmap, TOTAL, key);
+
+        detail.classList.remove('hidden');
+        detail.replaceChildren(
+          el('div', { style: 'display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline' }, [
+            el('div', { style: 'font-weight:600', text: 'Point · ' + point.label.replace(' · ', ' @ ') }),
+            el('div', { style: 'font-size:11px;color:var(--fail)', text: 'fail' }),
+          ]),
+          el('div', {
+            style: 'margin-top:6px;color:var(--muted);font-size:12px',
+            text: 'A2UI · ShmooPointDetail · ' + point.detail,
+          }),
+          el('div', { className: 'actions', style: 'justify-content:flex-start' }, [
+            el('button', { type: 'button', className: 'btn-primary', text: 'Re-run point' }),
+            el('button', { type: 'button', className: 'btn-ghost', text: 'Open log' }),
+            el('button', {
+              type: 'button',
+              className: 'btn-ghost',
+              text: 'New setup',
+              onClick: () => resetToSetup(),
+            }),
+          ]),
+        );
+        scrollBottom();
+      }
+
+      function startExample() {
+        if (running) return;
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+        vddMax = '1.00';
+        selectedFail = null;
+        filled = 0;
+        clearTranscript();
+        addUser(composer.value.trim() || 'Run Vdd×Freq shmoo on flow FUNC_SCAN');
+
+        const agent = addAgentShell();
+        agent.appendChild(toolChip('get_shmoo_setup', 'ok'));
+        agent.appendChild(
+          el('div', {
+            text: 'Loaded current shmoo setup. Adjust axes if needed, then confirm to run.',
+          }),
+        );
+        agent.appendChild(buildSetupPanel(agent, { editable: true }));
+        btnStart.textContent = '重新开始';
+        scrollBottom();
+      }
+
+      function startRun(agentBody) {
+        running = true;
+        selectedFail = null;
+        filled = 0;
+
+        const setupPanel = document.getElementById('setup-panel');
+        if (setupPanel) setupPanel.remove();
+
+        // freeze previous text; append tool trail + run panel
+        agentBody.appendChild(toolChip('set_shmoo_setup', 'ok · Vdd max ' + vddMax));
+        agentBody.appendChild(toolChip('get_shmoo_setup', 'verified'));
+        agentBody.appendChild(toolChip('run_shmoo', 'running'));
+        agentBody.appendChild(
+          el('div', { id: 'run-intro', text: 'Setup committed. run_shmoo in progress.' }),
+        );
+
+        const runPanel = buildRunPanel();
+        agentBody.appendChild(runPanel);
+        scrollBottom();
+
+        const heatmap = document.getElementById('heatmap');
+        const status = document.getElementById('run-status');
+        const progressLine = document.getElementById('progress-line');
+        const lastFail = document.getElementById('last-fail');
+        const setupLine = document.getElementById('setup-line');
+        if (setupLine) setupLine.textContent = 'Setup · Vdd 0.70–' + vddMax + ' · Freq 100–400';
+
+        timer = setInterval(() => {
+          filled += 1;
+          paintHeatmap(heatmap, filled, null);
+          status.textContent = 'running · ' + filled + ' / ' + TOTAL;
+          progressLine.textContent = 'Progress · ' + filled + ' / ' + TOTAL + ' points';
+
+          const r = Math.floor((filled - 1) / COLS);
+          const c = (filled - 1) % COLS;
+          if (finalState(r, c) === 'fail') {
+            lastFail.textContent =
+              'Last fail · Vdd ' +
+              (0.7 + c * 0.05).toFixed(2) +
+              ' @ ' +
+              (100 + r * 50) +
+              ' MHz';
+          }
+
+          if (filled >= TOTAL) {
+            clearInterval(timer);
+            timer = null;
+            finishRun(agentBody);
+          }
+          scrollBottom();
+        }, 55);
+      }
+
+      function finishRun(agentBody) {
+        running = false;
+        const status = document.getElementById('run-status');
+        const intro = document.getElementById('run-intro');
+        const summary = document.getElementById('summary-text');
+        const failBlock = document.getElementById('fail-block');
+        const failList = document.getElementById('fail-list');
+        const chips = agentBody.querySelectorAll('.tool-chip');
+        const lastChip = chips[chips.length - 1];
+        if (lastChip) lastChip.lastChild.textContent = 'done · 42 pass / 7 fail';
+
+        if (status) {
+          status.className = 'status-ok';
+          status.textContent = 'done · 42 pass / 7 fail';
+        }
+        if (intro) {
+          intro.textContent =
+            'Shmoo finished. Pass window roughly Vdd ≥ 0.85 up to 300 MHz; higher freq fails at low Vdd.';
+        }
+        if (summary) summary.classList.add('hidden');
+        if (failBlock) failBlock.classList.remove('hidden');
+        if (failList) failList.classList.remove('hidden');
+
+        const heatmap = document.getElementById('heatmap');
+        paintHeatmap(heatmap, TOTAL, null);
+        scrollBottom();
+      }
+
+      function resetToSetup() {
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+        running = false;
+        startExample();
+      }
+
+      btnStart.addEventListener('click', startExample);
+      composer.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') startExample();
+      });
+
+      // Auto-start once so the page is immediately a complete example
+      startExample();
+    })();
+  </script>
+</body>
+</html>
