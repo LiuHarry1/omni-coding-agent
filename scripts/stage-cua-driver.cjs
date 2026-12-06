@@ -36,7 +36,8 @@ function parseArgs(argv = process.argv.slice(2)) {
 }
 
 function defaultSource(target) {
-  if (process.env.CUA_DRIVER_BIN?.trim()) return process.env.CUA_DRIVER_BIN.trim()
+  if (process.env.CUA_DRIVER_BIN?.trim())
+    return process.env.CUA_DRIVER_BIN.trim()
   const platform = target.split('-')[0]
   if (platform !== process.platform) return null
   if (platform === 'win32') {
@@ -88,11 +89,7 @@ function stage(target) {
   fs.chmodSync(destination, 0o755)
   fs.writeFileSync(
     path.join(stageRoot, 'manifest.json'),
-    JSON.stringify(
-      { present: true, target, source, thinned },
-      null,
-      2,
-    ) + '\n',
+    JSON.stringify({ present: true, target, source, thinned }, null, 2) + '\n',
   )
   console.log(
     `[stage-cua-driver] ${thinned ? 'thinned' : 'copied'} ${source} -> ${destination}`,

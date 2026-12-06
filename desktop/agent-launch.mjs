@@ -220,8 +220,7 @@ export function buildAgentSpawnEnv(
   if (cuaDriver?.bin && cuaDriver?.socket) {
     env.CUA_DRIVER_BIN = cuaDriver.bin
     env.CUA_DRIVER_EMBEDDED_SOCKET = cuaDriver.socket
-    env.CUA_DRIVER_HOST_BUNDLE_ID =
-      cuaDriver.bundleId || 'com.baize.desktop'
+    env.CUA_DRIVER_HOST_BUNDLE_ID = cuaDriver.bundleId || 'com.baize.desktop'
   }
   // The Electron shell is a desktop trust boundary. Deployment variables from
   // a cloud-dev shell or .env must never turn its child into a cloud runtime.

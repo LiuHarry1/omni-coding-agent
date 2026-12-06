@@ -9,7 +9,8 @@ describe('embedded cua-driver MCP', () => {
         other: { command: 'other', args: ['serve'] },
       },
       {
-        CUA_DRIVER_BIN: '/Applications/Baize.app/Contents/Resources/cua-driver/cua-driver',
+        CUA_DRIVER_BIN:
+          '/Applications/Baize.app/Contents/Resources/cua-driver/cua-driver',
         CUA_DRIVER_EMBEDDED_SOCKET: '/tmp/baize-cua.sock',
         CUA_DRIVER_HOST_BUNDLE_ID: 'com.baize.desktop',
       },
