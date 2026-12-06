@@ -48,10 +48,11 @@ export function shortGlobPattern(glob, maxLen = 28) {
 
 /**
  * Format a timestamp to relative time string.
+ * `now` is injectable so a caller can format against a fixed clock.
  */
-export function relativeTime(ts) {
+export function relativeTime(ts, now = Date.now()) {
   if (!ts) return ''
-  const diff = Date.now() - ts
+  const diff = now - ts
   const sec = Math.floor(diff / 1000)
   if (sec < 60) return 'just now'
   const min = Math.floor(sec / 60)

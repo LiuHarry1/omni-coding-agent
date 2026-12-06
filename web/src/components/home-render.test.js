@@ -30,14 +30,21 @@ globalThis.localStorage = {
 
 const { default: WelcomeScreen, HomeStart } =
   await import('./WelcomeScreen.jsx')
+const { CLOUD_HOME_STARTERS, DESKTOP_HOME_STARTERS } =
+  await import('../lib/home.js')
 const { useChatStore } = await import('../stores/chat-store.js')
+const { useComposerStore } = await import('../stores/composer-store.js')
+const { useCapabilitiesStore } = await import('../stores/capabilities-store.js')
 const { useSessionSwitcherStore } =
   await import('../stores/session-switcher-store.js')
 
 const initial = useChatStore.getState()
+const initialCapabilities = useCapabilitiesStore.getState()
 afterEach(() => {
   useChatStore.setState(initial, true)
+  useCapabilitiesStore.setState(initialCapabilities, true)
   useSessionSwitcherStore.setState({ open: false })
+  useComposerStore.setState({ hasDraft: false, pending: null })
 })
 
 const hero = () => renderToStaticMarkup(createElement(WelcomeScreen))
@@ -58,10 +65,11 @@ const texts = (html, cls) =>
   )
 
 describe('the home page, above the composer', () => {
-  it('says what the box below is for', () => {
+  it('asks what to work on, and leaves the start to the chips below', () => {
     const html = hero()
     expect(html).toMatch(/<h1 class="home-hero__title">[^<]+<\/h1>/)
-    expect(html).toContain('home-hero__sub')
+    expect(html).not.toContain('home-hero__sub')
+    expect(html).not.toContain('Build in the cloud')
     expect(html).toContain('baize-logo--md')
   })
 
@@ -98,13 +106,18 @@ describe('the home page, below the composer', () => {
       'Session c',
       'Session d',
     ])
-    expect(texts(html, 'home-recent__meta')[0]).toBe('5m ago')
+    // All four are from today, so the heading says so and the time is not
+    // repeated on every row.
+    expect(html).toContain('>Today<')
+    expect(html).not.toContain('home-recent__meta')
     // The rest are a click away, and it says how many there are in all.
     expect(html).toMatch(
       /class="home-section__link">View all<span class="home-section__count">7</,
     )
-    // Nothing else: no canned prompts, no templates.
-    expect(html.match(/<button/g)).toHaveLength(5)
+    // Four starters, then View all and the four sessions. A starter fills
+    // the box; it is not a second kind of send.
+    expect(texts(html, 'home-starters__chip')).toEqual(DESKTOP_HOME_STARTERS)
+    expect(html.match(/<button/g)).toHaveLength(9)
     expect(html).not.toMatch(/\p{Extended_Pictographic}/u)
   })
 
@@ -113,16 +126,47 @@ describe('the home page, below the composer', () => {
       sessions: [session('a', { ownerEmail: 'lin@example.com' })],
     })
 
-    expect(texts(start(), 'home-recent__meta')).toEqual([
-      'lin@example.com · 5m ago',
-    ])
+    expect(texts(start(), 'home-recent__meta')).toEqual(['lin@example.com'])
   })
 
-  it('has no session list for someone with no sessions yet', () => {
+  it('shows a time once a session is from another day', () => {
+    useChatStore.setState({
+      sessions: [
+        session('today'),
+        session('old', { createdAt: Date.now() - 3 * 24 * 3600_000 }),
+      ],
+    })
+
+    const html = start()
+    expect(html).toContain('>Recent<')
+    expect(texts(html, 'home-recent__meta')).toEqual(['3d ago'])
+  })
+
+  it('offers starters and no session list for someone with no sessions yet', () => {
     useChatStore.setState({ sessions: [session('new', { messageCount: 0 })] })
 
-    // The block stays, empty: the page is centred around it.
-    expect(start()).toBe('<div class="home-start"></div>')
+    const html = start()
+    expect(html).toContain('home-starters')
+    expect(texts(html, 'home-starters__chip')).toEqual(DESKTOP_HOME_STARTERS)
+    expect(html).not.toContain('home-recent')
+  })
+
+  it('shows the cloud sentences when the runtime is cloud', () => {
+    useCapabilitiesStore.setState({ profile: 'cloud' })
+
+    expect(texts(start(), 'home-starters__chip')).toEqual(CLOUD_HOME_STARTERS)
+  })
+
+  it('steps the starters aside once the composer has a draft', () => {
+    useComposerStore.setState({ hasDraft: true })
+    useChatStore.setState({ sessions: [session('a')] })
+
+    const html = start()
+    // Hidden but kept, so the composer above does not move.
+    expect(html).toContain('home-starters home-starters--hidden')
+    expect(html).toContain('aria-hidden="true"')
+    expect(html).toContain('tabindex="-1"')
+    expect(html).toContain('home-recent')
   })
 })
 

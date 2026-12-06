@@ -1,11 +1,11 @@
 /* ── Home ──────────────────────────────────────
-   A chat with nothing said in it. The composer is the page: it sits in the
-   middle under a line that says what it is for, with the sessions to go back
-   to below it. Everything shares one column, so the edges line up. The panel
-   scrolls as one, so a short window loses nothing. */
+   A chat with nothing said in it. The composer is the page: the question,
+   the box, a few tasks to start from, and the sessions to go back to are one
+   group, centred in the panel. A short window scrolls instead of overflowing.
+   Everything shares one column, so the edges line up. */
 
 .main-panel--home {
-  /* Same width as .input-wrapper — the composer is not restyled. */
+  /* Same width as .input-wrapper. */
   --home-column: 860px;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -18,11 +18,12 @@
   z-index: 30;
 }
 
-/* The hero, the composer and the session list are centred as a group: the free
-   space is split above the first and below the last. */
+/* Free space splits above the hero and below the list, so the whole group
+   sits in the middle. A longer list still grows downward and the panel scrolls. */
 .main-panel--home > .chat-stage {
   flex: 0 0 auto;
   margin-top: auto;
+  padding-top: 12px;
 }
 .main-panel--home .chat-stage__body,
 .main-panel--home .chat-view-wrap,
@@ -42,7 +43,7 @@
   gap: 8px;
   max-width: var(--home-column);
   margin: 0 auto;
-  padding: 40px 0 26px;
+  padding: 8px 0 18px;
   text-align: center;
   animation: home-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
@@ -69,13 +70,23 @@
 }
 
 /* ── Composer ──
-   Same chrome as in a chat; on the home page it is taller, with the text
-   above its controls. The bar it usually sits in is gone so it can float in
-   the middle; its menus open downwards where the room is. */
+   Same chrome as in a chat; on the home page the box is the object on the
+   page: a lifted surface, about two lines tall, text above its controls.
+   The bar it usually sits in is gone; its menus open downwards. */
 .main-panel--home > .input-area {
   padding: 0 20px;
   border-top: 0;
   background: transparent;
+}
+.main-panel--home .input-wrapper {
+  background: var(--bg-secondary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+.main-panel--home .input-wrapper:focus-within {
+  border-color: var(--accent);
+}
+[data-theme='light'] .main-panel--home .input-wrapper {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 .main-panel--home .input-row {
   flex-wrap: wrap;
@@ -85,7 +96,7 @@
 .main-panel--home .input-textarea {
   order: -1;
   flex: 0 0 100%;
-  min-height: 48px;
+  min-height: 44px;
   padding: 0 4px;
 }
 .main-panel--home .input-row > .composer-btn {
@@ -111,9 +122,41 @@
   width: 100%;
   max-width: calc(var(--home-column) + 40px);
   margin: 0 auto auto;
-  /* The space under it lifts the group a little above the centre. */
-  padding: 32px 20px clamp(72px, 14vh, 160px);
+  padding: 18px 20px 28px;
   animation: home-in 0.45s 0.05s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.home-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 22px;
+  transition: opacity 0.12s ease;
+}
+.home-starters--hidden {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.home-starters__chip {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease;
+}
+.home-starters__chip:hover {
+  border-color: var(--border-light);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
 }
 
 .home-section {
@@ -130,12 +173,12 @@
 }
 .home-section__label {
   margin: 0;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
   line-height: 1.4;
-  text-transform: uppercase;
+  text-transform: none;
 }
 .home-section__link {
   display: inline-flex;
@@ -180,14 +223,14 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 36px;
+  height: 42px;
   padding: 0 10px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: 14px;
   text-align: left;
   cursor: pointer;
   transition: background 0.12s ease;
@@ -214,7 +257,8 @@
 }
 
 .home-section__link:focus-visible,
-.home-recent__item:focus-visible {
+.home-recent__item:focus-visible,
+.home-starters__chip:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -232,14 +276,24 @@
 
 /* A short window: less air, so the list still fits under the composer. */
 @media (max-height: 720px) {
-  .home-hero {
-    padding: 28px 0 20px;
+  .main-panel--home > .chat-stage {
+    padding-top: 8px;
   }
-  .home-hero .baize-logo {
-    display: none;
+  .home-hero {
+    padding: 4px 0 12px;
+  }
+  .home-hero .baize-logo--md {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    font-size: 15px;
+    margin-bottom: 4px;
   }
   .home-start {
-    padding: 24px 20px 32px;
+    padding: 14px 20px 24px;
+  }
+  .home-starters {
+    margin-bottom: 14px;
   }
 }
 

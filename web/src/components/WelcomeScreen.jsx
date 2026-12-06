@@ -1,8 +1,14 @@
 import { useChatStore } from '../stores/chat-store.js'
+import { useComposerStore } from '../stores/composer-store.js'
 import { useSessionSwitcherStore } from '../stores/session-switcher-store.js'
 import BaizeLogo from './BaizeLogo.jsx'
-import { recentSessions } from '../lib/home.js'
-import { relativeTime } from '../lib/utils.js'
+import {
+  homeStarters,
+  recentHeading,
+  recentMeta,
+  recentSessions,
+} from '../lib/home.js'
+import { useCapabilitiesStore } from '../stores/capabilities-store.js'
 import { getUser } from '../lib/auth.js'
 
 function SessionIcon() {
@@ -25,8 +31,8 @@ function SessionIcon() {
 }
 
 /**
- * The home page, above the composer: what the box below is for. Someone
- * else's empty conversation has no composer under it, so it only says so.
+ * The home page, above the composer. Someone else's empty conversation has
+ * no composer under it, so it only says so.
  */
 export default function WelcomeScreen() {
   const readOnly = useChatStore(s => s.sessionReadOnly)
@@ -43,32 +49,54 @@ export default function WelcomeScreen() {
     <div className='home-hero'>
       <BaizeLogo size='md' />
       <h1 className='home-hero__title'>What should we work on?</h1>
-      <p className='home-hero__sub'>
-        Build in the cloud and preview complete projects in your browser.
-      </p>
     </div>
   )
 }
 
 /**
- * The home page, below the composer: the sessions to go back to. The block is
- * there even with none to list — the page is centred around it.
+ * The home page, below the composer: a few tasks to start from, then the
+ * sessions to go back to. A starter only fills the box.
  */
 export function HomeStart() {
   const switchSession = useChatStore(s => s.switchSession)
   const sessions = useChatStore(s => s.sessions)
   const currentSessionId = useChatStore(s => s.currentSessionId)
   const openSwitcher = useSessionSwitcherStore(s => s.setOpen)
+  const hasDraft = useComposerStore(s => s.hasDraft)
+  const fill = useComposerStore(s => s.fill)
+  const starters = useCapabilitiesStore(s => homeStarters(s.profile))
   const recent = recentSessions(sessions, { currentSessionId })
   const me = getUser()
 
   return (
     <div className='home-start'>
+      {/* Hidden, not removed, once there is a draft: the group is centred,
+          so dropping the row would shift the composer on the first keystroke. */}
+      {starters.length > 0 && (
+        <div
+          className={`home-starters${hasDraft ? ' home-starters--hidden' : ''}`}
+          role='group'
+          aria-label='Example tasks'
+          aria-hidden={hasDraft || undefined}
+        >
+          {starters.map(prompt => (
+            <button
+              key={prompt}
+              type='button'
+              tabIndex={hasDraft ? -1 : undefined}
+              className='home-starters__chip'
+              onClick={() => fill(prompt)}
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+      )}
       {recent.length > 0 && (
         <section className='home-section' aria-labelledby='home-recent-label'>
           <div className='home-section__head'>
             <h2 className='home-section__label' id='home-recent-label'>
-              Recent
+              {recentHeading(recent)}
             </h2>
             <button
               type='button'
@@ -84,26 +112,24 @@ export function HomeStart() {
             </button>
           </div>
           <ul className='home-recent'>
-            {recent.map(s => (
-              <li key={s.id}>
-                <button
-                  type='button'
-                  className='home-recent__item'
-                  onClick={() => switchSession(s.id)}
-                >
-                  <SessionIcon />
-                  <span className='home-recent__title'>
-                    {s.preview || 'New Chat'}
-                  </span>
-                  <span className='home-recent__meta'>
-                    {s.ownerEmail && s.ownerEmail !== me?.email
-                      ? `${s.ownerEmail} · `
-                      : ''}
-                    {relativeTime(s.createdAt)}
-                  </span>
-                </button>
-              </li>
-            ))}
+            {recent.map(s => {
+              const meta = recentMeta(s, { email: me?.email })
+              return (
+                <li key={s.id}>
+                  <button
+                    type='button'
+                    className='home-recent__item'
+                    onClick={() => switchSession(s.id)}
+                  >
+                    <SessionIcon />
+                    <span className='home-recent__title'>
+                      {s.preview || 'New Chat'}
+                    </span>
+                    {meta && <span className='home-recent__meta'>{meta}</span>}
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         </section>
       )}

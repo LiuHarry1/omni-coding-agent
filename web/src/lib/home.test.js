@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { HOME_RECENT_LIMIT, isHome, recentSessions } from './home.js'
+import {
+  CLOUD_HOME_STARTERS,
+  DESKTOP_HOME_STARTERS,
+  HOME_RECENT_LIMIT,
+  homeStarters,
+  isHome,
+  recentHeading,
+  recentMeta,
+  recentSessions,
+} from './home.js'
 
 describe('isHome', () => {
   const empty = {
@@ -56,5 +65,49 @@ describe('recentSessions', () => {
   it('is empty before the list has loaded', () => {
     expect(recentSessions(undefined)).toEqual([])
     expect(recentSessions([])).toEqual([])
+  })
+})
+
+describe('recent heading and meta', () => {
+  const now = new Date(2026, 11, 6, 21, 0).getTime()
+  const today = { id: 'a', createdAt: now - 4 * 3600_000 }
+  const older = { id: 'b', createdAt: now - 3 * 24 * 3600_000 }
+
+  it('calls a list from today Today and leaves the time off the row', () => {
+    expect(recentHeading([today], now)).toBe('Today')
+    expect(recentMeta(today, { now })).toBe('')
+  })
+
+  it('stays Recent and shows a time once a day has passed', () => {
+    expect(recentHeading([today, older], now)).toBe('Recent')
+    expect(recentMeta(today, { now })).toBe('')
+    expect(recentMeta(older, { now })).toBe('3d ago')
+  })
+
+  it("keeps someone else's name, with a time only on another day", () => {
+    expect(
+      recentMeta({ ...today, ownerEmail: 'lin@example.com' }, { now }),
+    ).toBe('lin@example.com')
+    expect(
+      recentMeta(
+        { ...older, ownerEmail: 'lin@example.com' },
+        { email: 'me@example.com', now },
+      ),
+    ).toBe('lin@example.com · 3d ago')
+    expect(
+      recentMeta(
+        { ...older, ownerEmail: 'me@example.com' },
+        { email: 'me@example.com', now },
+      ),
+    ).toBe('3d ago')
+  })
+})
+
+describe('home starters', () => {
+  it('follows the runtime', () => {
+    expect(homeStarters('desktop')).toEqual(DESKTOP_HOME_STARTERS)
+    expect(homeStarters(undefined)).toEqual(DESKTOP_HOME_STARTERS)
+    expect(homeStarters('cloud')).toEqual(CLOUD_HOME_STARTERS)
+    expect(CLOUD_HOME_STARTERS).not.toEqual(DESKTOP_HOME_STARTERS)
   })
 })

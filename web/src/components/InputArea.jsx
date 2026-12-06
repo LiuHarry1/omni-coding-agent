@@ -1,5 +1,14 @@
-import { useRef, useCallback, useState, useEffect, useMemo } from 'react'
+import {
+  useRef,
+  useCallback,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+} from 'react'
 import { useChatStore } from '../stores/chat-store.js'
+import { isHome } from '../lib/home.js'
+import { useComposerStore } from '../stores/composer-store.js'
 import { useWorkspaceContextStore } from '../stores/workspace-context-store.js'
 import { useSubagentTabsStore } from '../stores/subagent-tabs-store.js'
 import ModePicker from './ModePicker.jsx'
@@ -62,6 +71,10 @@ export default function InputArea() {
   const queuedMessages = useChatStore(s => s.queuedMessages)
   const restoredDraft = useChatStore(s => s.restoredDraft)
   const consumeRestoredDraft = useChatStore(s => s.consumeRestoredDraft)
+  const home = useChatStore(isHome)
+  const composerPending = useComposerStore(s => s.pending)
+  const consumeComposerPending = useComposerStore(s => s.consume)
+  const setComposerHasDraft = useComposerStore(s => s.setHasDraft)
   const workspace = useWorkspaceContextStore(s => s.cwd)
   const workspaceHandle = useWorkspaceContextStore(s => s.handle)
   const agentMode = useChatStore(s => s.agentMode)
@@ -470,6 +483,35 @@ export default function InputArea() {
     consumeRestoredDraft()
     textareaRef.current?.focus()
   }, [restoredDraft, consumeRestoredDraft])
+
+  // Home starters, and anything else that hands the box a sentence.
+  // Skipped while a fill is in flight, so an empty box doesn't clear the
+  // flag before the text lands.
+  useEffect(() => {
+    if (composerPending) return
+    setComposerHasDraft(inputValue.trim().length > 0)
+  }, [inputValue, composerPending, setComposerHasDraft])
+
+  useEffect(() => {
+    if (!composerPending) return
+    const text = composerPending
+    setInputValue(text)
+    setCursorPos(text.length)
+    consumeComposerPending()
+    const el = textareaRef.current
+    if (!el) return
+    el.focus()
+    el.setSelectionRange(text.length, text.length)
+  }, [composerPending, consumeComposerPending])
+
+  // Size the box to its committed text, and again when it moves between the
+  // home layout and the chat bar — a height measured on one is wrong on the other.
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    if (inputValue) el.style.height = Math.min(el.scrollHeight, 150) + 'px'
+  }, [inputValue, home])
 
   const handleKeyDown = useCallback(
     e => {
