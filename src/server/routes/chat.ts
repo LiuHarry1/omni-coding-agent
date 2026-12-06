@@ -33,11 +33,16 @@ import {
   appendModeChange,
   appendAgentChange,
   setInjectedMcpServers,
+  setInjectedInstructions,
 } from '../session.js'
 import {
   InjectedMcpError,
   validateInjectedMcpServers,
 } from '../../services/mcp/session-injection.js'
+import {
+  SessionInstructionsError,
+  validateSessionInstructions,
+} from '../../services/session-instructions.js'
 import type { Message, RunAgentFn } from '../../core/types.js'
 import { runChatTurn } from '../../turn/run-chat-turn.js'
 import { loadWorkspaceContributions } from '../../utils/workspace/load.js'
@@ -116,6 +121,7 @@ export async function handleChat(
     agentType,
     environmentId,
     mcpServers,
+    instructions,
   } = body as {
     message?: string
     workspace?: string
@@ -129,6 +135,8 @@ export async function handleChat(
     environmentId?: string
     /** Optional: session-scoped MCP servers; chatbot cloud workspaces only. */
     mcpServers?: unknown
+    /** Optional: session-scoped standing instructions; chatbot cloud workspaces only. */
+    instructions?: unknown
   }
   if (!message) {
     sendJSON(res, 400, { error: "Missing 'message' field" })
@@ -194,6 +202,19 @@ export async function handleChat(
         setInjectedMcpServers(session.id, session, servers)
       } catch (err) {
         if (!(err instanceof InjectedMcpError)) throw err
+        sendJSON(res, 400, { error: err.message, session_id: session.id })
+        return
+      }
+    }
+    if (instructions !== undefined) {
+      try {
+        const text = validateSessionInstructions(
+          instructions,
+          cloud.get(binding.workspaceId),
+        )
+        setInjectedInstructions(session.id, session, text)
+      } catch (err) {
+        if (!(err instanceof SessionInstructionsError)) throw err
         sendJSON(res, 400, { error: err.message, session_id: session.id })
         return
       }

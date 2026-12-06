@@ -7,6 +7,7 @@ import {
   createSession,
   forgetSession,
   getSession,
+  setInjectedInstructions,
   setInjectedMcpServers,
 } from './store.js'
 
@@ -91,6 +92,31 @@ describe('session transcript recovery', () => {
     forgetSession(sessionId)
     expect(
       getSession(sessionId, { agentHome: home })?.injectedMcpServers,
+    ).toBeUndefined()
+  })
+
+  it('restores the latest injected instructions, and their clearing', () => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'session-instructions-'))
+    const session = createSession({ agentHome: home, cwd: home })
+    sessionId = session.id
+    const transcript = getSessionTranscriptPath(sessionId)!
+    setInjectedInstructions(sessionId, session, 'Answer in German.')
+    setInjectedInstructions(sessionId, session, 'Answer in German.')
+    expect(
+      fs
+        .readFileSync(transcript, 'utf-8')
+        .split('\n')
+        .filter(line => line.includes('instructions_injected')),
+    ).toHaveLength(1)
+
+    forgetSession(sessionId)
+    const reloaded = getSession(sessionId, { agentHome: home })!
+    expect(reloaded.injectedInstructions).toBe('Answer in German.')
+
+    setInjectedInstructions(sessionId, reloaded, '')
+    forgetSession(sessionId)
+    expect(
+      getSession(sessionId, { agentHome: home })?.injectedInstructions,
     ).toBeUndefined()
   })
 })

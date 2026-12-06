@@ -46,6 +46,7 @@ import { mergeMCPServers } from '../utils/settings/manager.js'
 import { noopWireEmitter, type WireEmitter } from '../core/wire-emitter.js'
 import type { TurnProfiler } from '../utils/startupProfiler.js'
 import { getMCPManagerForServers } from '../services/mcp/lifecycle.js'
+import { renderSessionInstructions } from '../services/session-instructions.js'
 import {
   isMcpPromptSlash,
   resolveMcpPromptSlash,
@@ -391,7 +392,12 @@ export async function prepareChatTurn(
   }
 
   const projectRulesRaw = cloudSession
-    ? loadUserAgentRules()
+    ? [
+        loadUserAgentRules(),
+        renderSessionInstructions(session.injectedInstructions),
+      ]
+        .filter(s => s.trim())
+        .join('\n\n')
     : remote
       ? ''
       : loadAllAgentRules(cwd)

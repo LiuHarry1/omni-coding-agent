@@ -788,6 +788,11 @@ export interface Session {
    */
   injectedMcpServers?: Record<string, MCPServerHTTP>
   /**
+   * Standing instructions the caller attached to this session (chatbot cloud
+   * workspaces only). Appended after user rules in every run's system prompt.
+   */
+  injectedInstructions?: string
+  /**
    * Inline skills invoked this session. Not written as its
    * own jsonl event — durable copy is the post-compact `invoked_skills`
    * attachment, restored on getSession.

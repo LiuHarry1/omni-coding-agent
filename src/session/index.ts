@@ -18,6 +18,7 @@ export {
   appendModeChange,
   appendAgentChange,
   setInjectedMcpServers,
+  setInjectedInstructions,
   appendRewind,
   resyncDerivedSessionState,
   getSessionTranscriptPath,

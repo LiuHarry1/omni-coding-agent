@@ -720,6 +720,22 @@ export function setInjectedMcpServers(
   })
 }
 
+/** Persist the caller-attached instructions; an empty string clears them. */
+export function setInjectedInstructions(
+  sessionId: string,
+  session: Session,
+  instructions: string,
+): void {
+  const next = instructions.trim() || undefined
+  if (next === session.injectedInstructions) return
+  session.injectedInstructions = next
+  appendLine(sessionId, {
+    type: 'instructions_injected',
+    instructions: next ?? '',
+    timestamp: Date.now(),
+  })
+}
+
 export type SessionModeState = Pick<
   Session,
   | 'permissionMode'
@@ -879,6 +895,11 @@ function restoreFromDisk(id: string): Session {
         typeof servers === 'object' &&
         Object.keys(servers).length > 0
           ? servers
+          : undefined
+    } else if (line.type === 'instructions_injected') {
+      session.injectedInstructions =
+        typeof line.instructions === 'string' && line.instructions.trim()
+          ? line.instructions
           : undefined
     } else if (line.type === 'workspace_bound') {
       const w = line.workspace as

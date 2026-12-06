@@ -24,6 +24,7 @@ export {
   appendModeChange,
   appendAgentChange,
   setInjectedMcpServers,
+  setInjectedInstructions,
   getSessionTranscriptPath,
 } from '../session/index.js'
 
