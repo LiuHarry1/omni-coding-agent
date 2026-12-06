@@ -99,7 +99,7 @@ For complete instructions, see [docs/readme/browser.md](docs/readme/browser.md).
 
 ## Desktop Computer Use
 
-On macOS, **Desktop Computer Use** opens and operates native apps (TextEdit, Calculator, and others) through Cua Driver. Install the driver once, grant Accessibility and Screen Recording to **CuaDriver.app**, then pick that agent in the desktop app.
+On macOS, **Desktop Computer Use** opens and operates native apps (TextEdit, Calculator, and others) through Cua Driver. The desktop app embeds the driver and asks for Accessibility and Screen Recording on **Baize**. A separate install is only the fallback when the app has no bundled binary:
 
 ```bash
 /bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"

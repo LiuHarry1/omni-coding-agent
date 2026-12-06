@@ -53,6 +53,11 @@ module.exports = {
       to: 'ripgrep',
       filter: ['**/*'],
     },
+    {
+      from: 'dist/desktop-resources/cua-driver',
+      to: 'cua-driver',
+      filter: ['**/*'],
+    },
   ],
   asar: false,
   win: {

@@ -10,7 +10,7 @@ import {
   ipcMain,
   session as electronSession,
 } from 'electron'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as http from 'node:http'
 import * as path from 'node:path'
@@ -25,6 +25,11 @@ import {
   selectDesktopAgentPort,
   assertSafeDesktopDataRoot,
 } from './agent-launch.mjs'
+import {
+  CUA_HOST_BUNDLE_ID,
+  embeddedCuaSocketPath,
+  resolveCuaDriverBinary,
+} from './cua-embed.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, '..')
@@ -32,6 +37,7 @@ const APP_NAME = brand.name
 const SLUG = brand.slug || 'baize'
 const DEFAULT_PORT = 4567
 let agentProc = null
+let cuaProc = null
 let mainWindow = null
 let agentPort = DEFAULT_PORT
 let agentStopDone = false
@@ -79,9 +85,159 @@ function pipeAgentLogs(proc, extraHeader) {
   proc.on('close', () => logStream?.end())
 }
 
-function startAgent() {
+function desktopDataDir() {
+  return resolveDesktopDataRoot(app.getPath('home'), process.env)
+}
+
+function stopEmbeddedCua() {
+  const proc = cuaProc
+  cuaProc = null
+  if (!proc || proc.killed) return
+  try {
+    proc.kill('SIGTERM')
+  } catch {
+    // Process already gone.
+  }
+}
+
+function cuaChildEnv() {
+  return {
+    ...process.env,
+    CUA_DRIVER_EMBEDDED: '1',
+    CUA_DRIVER_HOST_BUNDLE_ID: CUA_HOST_BUNDLE_ID,
+  }
+}
+
+function waitForCuaSocket(socket, child, timeoutMs = 8_000) {
+  const started = Date.now()
+  let sawListening = false
+  const note = chunk => {
+    if (String(chunk).toLowerCase().includes('listening')) sawListening = true
+  }
+  child.stdout?.on('data', note)
+  child.stderr?.on('data', note)
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      if (child.exitCode != null) {
+        reject(new Error(`cua-driver serve exited (${child.exitCode})`))
+        return
+      }
+      if (sawListening || (socket && fs.existsSync(socket))) {
+        resolve()
+        return
+      }
+      if (Date.now() - started >= timeoutMs) {
+        reject(new Error('cua-driver serve did not open a socket'))
+        return
+      }
+      setTimeout(tick, 50)
+    }
+    tick()
+  })
+}
+
+function hostPermissionGranted(bin, socket) {
+  if (process.platform !== 'darwin') return true
+  const result = spawnSync(
+    bin,
+    ['call', '--socket', socket, 'check_permissions'],
+    {
+      encoding: 'utf8',
+      timeout: 8_000,
+      env: cuaChildEnv(),
+      windowsHide: true,
+    },
+  )
+  try {
+    const match = result.stdout?.match(/\{[\s\S]*\}/)
+    if (!match) return true
+    const status = JSON.parse(match[0])
+    return status.accessibility === true && status.screen_recording === true
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Start cua-driver as a direct child of this app. Embedded mode keeps
+ * Accessibility and Screen Recording on Baize instead of CuaDriver.app.
+ * Returns null when no binary is available; MCP then uses PATH.
+ */
+async function startEmbeddedCua(appDataDir) {
+  const bin = resolveCuaDriverBinary({
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    homeDir: app.getPath('home'),
+    env: process.env,
+  })
+  const socket = embeddedCuaSocketPath(appDataDir)
+  if (!bin || !socket) {
+    process.stderr.write(
+      '[desktop] cua-driver binary not found; MCP will look it up on PATH\n',
+    )
+    return null
+  }
+  if (process.platform !== 'win32') fs.rmSync(socket, { force: true })
+  const child = spawn(
+    bin,
+    [
+      'serve',
+      '--embedded',
+      '--socket',
+      socket,
+      '--host-bundle-id',
+      CUA_HOST_BUNDLE_ID,
+      '--no-permissions-gate',
+    ],
+    {
+      env: cuaChildEnv(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    },
+  )
+  const log = chunk => {
+    process.stderr.write(`[cua] ${chunk}`)
+  }
+  child.stdout?.on('data', log)
+  child.stderr?.on('data', log)
+  cuaProc = child
+  try {
+    await waitForCuaSocket(socket, child)
+  } catch (error) {
+    process.stderr.write(`[desktop] ${error.message}\n`)
+    stopEmbeddedCua()
+    return null
+  }
+  return {
+    bin,
+    socket,
+    needsPermission: !hostPermissionGranted(bin, socket),
+  }
+}
+
+function promptForCuaPermissions() {
+  if (process.platform === 'darwin') {
+    spawn(
+      'open',
+      [
+        'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+      ],
+      { stdio: 'ignore' },
+    )
+  }
+  return dialog.showMessageBox({
+    type: 'info',
+    buttons: ['OK'],
+    title: 'Allow Baize to control this Mac',
+    message: 'Turn on Accessibility and Screen Recording for Baize.',
+    detail:
+      'System Settings is open. Enable both for Baize, then quit Baize and open it again. Permission already given to CuaDriver does not apply.',
+  })
+}
+
+function startAgent(embed) {
   const appRoot = getAppRoot()
-  const appDataDir = resolveDesktopDataRoot(app.getPath('home'), process.env)
+  const appDataDir = desktopDataDir()
   const workspace = resolveDefaultDesktopWorkspace({
     packaged: app.isPackaged,
     homeDir: app.getPath('home'),
@@ -95,6 +251,9 @@ function startAgent() {
     resourcesPath: process.resourcesPath,
     workspace,
     appDataDir,
+    cuaDriver: embed
+      ? { bin: embed.bin, socket: embed.socket, bundleId: CUA_HOST_BUNDLE_ID }
+      : undefined,
   })
 
   const launch = resolveAgentLaunch(appRoot, SLUG, {
@@ -339,12 +498,14 @@ if (!gotLock) {
     }
 
     await ensureWebBuild()
-    startAgent()
+    const embed = await startEmbeddedCua(desktopDataDir())
+    startAgent(embed)
 
     try {
       await waitForDesktopAgent()
     } catch (err) {
       await stopAgent()
+      stopEmbeddedCua()
       dialog.showErrorBox(
         'Failed to start',
         `${err.message}\n\nSee log:\n${getAgentLogPath()}`,
@@ -354,6 +515,7 @@ if (!gotLock) {
     }
 
     createWindow()
+    if (embed?.needsPermission) void promptForCuaPermissions()
   })
 
   app.on('before-quit', event => {
@@ -361,6 +523,7 @@ if (!gotLock) {
     event.preventDefault()
     app.isQuitting = true
     void stopAgent().finally(() => {
+      stopEmbeddedCua()
       agentStopDone = true
       app.quit()
     })

@@ -1,9 +1,17 @@
 import * as http from 'http'
 import { describe, expect, it } from 'vitest'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
 import {
   buildAgentSpawnEnv,
   selectDesktopAgentPort,
 } from '../../../desktop/agent-launch.mjs'
+import {
+  resolveBundledCuaDriverPath,
+  resolveCuaDriverBinary,
+  resolveInstalledCuaDriverPath,
+} from '../../../desktop/cua-embed.mjs'
 import {
   createCapabilitiesRouter,
   parseDisabledFeatures,
@@ -201,6 +209,90 @@ describe('desktop agent environment', () => {
       HOST: '127.0.0.1',
       SERVE_STATIC: '1',
     })
+  })
+
+  it('adds the Cua installer directory to PATH for a Dock launch', () => {
+    const home = '/Users/example'
+    const dock = buildAgentSpawnEnv(
+      '/missing-app-root',
+      4567,
+      { HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+      { platform: 'darwin' },
+    ) as NodeJS.ProcessEnv
+    expect(dock.PATH).toBe(
+      '/Users/example/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+    )
+
+    const already = buildAgentSpawnEnv(
+      '/missing-app-root',
+      4567,
+      { HOME: home, PATH: '/Users/example/.local/bin:/usr/bin' },
+      { platform: 'linux' },
+    ) as NodeJS.ProcessEnv
+    expect(already.PATH).toBe('/Users/example/.local/bin:/usr/bin')
+
+    const windows = buildAgentSpawnEnv(
+      '/missing-app-root',
+      4567,
+      {
+        LOCALAPPDATA: 'C:\\Users\\example\\AppData\\Local',
+        PATH: 'C:\\Windows\\System32',
+      },
+      { platform: 'win32' },
+    ) as NodeJS.ProcessEnv
+    expect(windows.PATH).toBe(
+      'C:\\Users\\example\\AppData\\Local\\Programs\\Cua\\cua-driver\\bin;C:\\Windows\\System32',
+    )
+  })
+
+  it('tells the agent which embedded cua-driver daemon to use', () => {
+    const env = buildAgentSpawnEnv(
+      '/missing-app-root',
+      4567,
+      {},
+      {
+        cuaDriver: {
+          bin: '/Apps/Baize.app/Contents/Resources/cua-driver/cua-driver',
+          socket: '/tmp/baize-cua.sock',
+        },
+      },
+    ) as NodeJS.ProcessEnv
+    expect(env.CUA_DRIVER_BIN).toBe(
+      '/Apps/Baize.app/Contents/Resources/cua-driver/cua-driver',
+    )
+    expect(env.CUA_DRIVER_EMBEDDED_SOCKET).toBe('/tmp/baize-cua.sock')
+    expect(env.CUA_DRIVER_HOST_BUNDLE_ID).toBe('com.baize.desktop')
+  })
+
+  it('prefers the bundled cua-driver binary over a per-user install', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cua-embed-'))
+    const resources = path.join(root, 'Resources')
+    const bundled = path.join(resources, 'cua-driver', 'cua-driver')
+    const home = path.join(root, 'home')
+    fs.mkdirSync(path.dirname(bundled), { recursive: true })
+    fs.mkdirSync(path.join(home, '.local', 'bin'), { recursive: true })
+    fs.writeFileSync(bundled, '')
+    fs.writeFileSync(path.join(home, '.local', 'bin', 'cua-driver'), '')
+
+    expect(
+      resolveBundledCuaDriverPath({
+        packaged: true,
+        resourcesPath: resources,
+        platform: 'darwin',
+      }),
+    ).toBe(bundled)
+    expect(
+      resolveInstalledCuaDriverPath({ homeDir: home, platform: 'darwin' }),
+    ).toBe(path.join(home, '.local', 'bin', 'cua-driver'))
+    expect(
+      resolveCuaDriverBinary({
+        packaged: true,
+        resourcesPath: resources,
+        homeDir: home,
+        platform: 'darwin',
+      }),
+    ).toBe(bundled)
+    fs.rmSync(root, { recursive: true, force: true })
   })
 
   it('selects another loopback port when the preferred port is occupied', async () => {

@@ -48,7 +48,7 @@ description: >-
 ## Platform notes
 
 - **Windows:** Windows 11 Notepad, Calculator, and Settings are XAML apps. Launch by full path when a name is ambiguous (`launch_app` with `name: "notepad"` may open Notepad++; use `C:\Windows\System32\notepad.exe`). The driver needs an interactive desktop session.
-- **macOS:** Accessibility and Screen Recording must be granted to CuaDriver.app. A locked screen or sleeping display hides windows and actions are refused.
+- **macOS:** Accessibility and Screen Recording must be granted to Baize. The desktop app runs cua-driver embedded, so a grant on CuaDriver.app does not apply. A locked screen or sleeping display hides windows and actions are refused.
 - **Linux:** needs a graphical session; run `check_permissions` / `health_report` if windows or the accessibility tree come back empty.
 
 For anything not covered here, `get_guide` with a topic (`drag`, `menus`, `batching`, `permissions`) returns the driver's own guide.

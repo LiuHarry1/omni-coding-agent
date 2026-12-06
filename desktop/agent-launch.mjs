@@ -5,6 +5,39 @@ import * as fs from 'node:fs'
 import * as net from 'node:net'
 import * as path from 'node:path'
 
+/** `path.win32` / `path.posix` so a Dock-launch PATH fix is testable off-platform. */
+function pathsFor(platform) {
+  return platform === 'win32' ? path.win32 : path.posix
+}
+
+/**
+ * Directories the Cua installer uses. A Dock, Finder, or Start Menu launch
+ * does not include them, and MCP runs `command: "cua-driver"` against PATH.
+ */
+export function cuaDriverBinDirs(env, platform = process.platform) {
+  const paths = pathsFor(platform)
+  if (platform === 'win32') {
+    const profile = env.USERPROFILE?.trim()
+    const localAppData =
+      env.LOCALAPPDATA?.trim() ||
+      (profile ? paths.join(profile, 'AppData', 'Local') : '')
+    if (!localAppData) return []
+    return [paths.join(localAppData, 'Programs', 'Cua', 'cua-driver', 'bin')]
+  }
+  const home = env.HOME?.trim() || env.USERPROFILE?.trim()
+  if (!home) return []
+  return [paths.join(home, '.local', 'bin')]
+}
+
+function prependPathEntries(existing, entries, platform) {
+  const delimiter = pathsFor(platform).delimiter
+  const current = (existing ?? '').split(delimiter).filter(Boolean)
+  const seen = new Set(current)
+  const missing = entries.filter(entry => entry && !seen.has(entry))
+  if (missing.length === 0) return existing
+  return [...missing, ...current].join(delimiter)
+}
+
 export function agentNativePath(appRoot, slug) {
   const ext = process.platform === 'win32' ? '.exe' : ''
   return path.join(appRoot, 'dist', 'agent', `${slug}-agent${ext}`)
@@ -160,7 +193,14 @@ export function buildAgentSpawnEnv(
   appRoot,
   port,
   baseEnv = process.env,
-  { packaged = false, resourcesPath, workspace, appDataDir } = {},
+  {
+    packaged = false,
+    resourcesPath,
+    workspace,
+    appDataDir,
+    platform = process.platform,
+    cuaDriver,
+  } = {},
 ) {
   const env = {
     ...baseEnv,
@@ -171,6 +211,17 @@ export function buildAgentSpawnEnv(
     CLOUD_WORKSPACES: '',
     HOST: '127.0.0.1',
     SERVE_STATIC: '1',
+  }
+  const cuaBins = cuaDriverBinDirs(env, platform)
+  if (cuaBins.length > 0) {
+    const pathWithCua = prependPathEntries(env.PATH, cuaBins, platform)
+    if (pathWithCua) env.PATH = pathWithCua
+  }
+  if (cuaDriver?.bin && cuaDriver?.socket) {
+    env.CUA_DRIVER_BIN = cuaDriver.bin
+    env.CUA_DRIVER_EMBEDDED_SOCKET = cuaDriver.socket
+    env.CUA_DRIVER_HOST_BUNDLE_ID =
+      cuaDriver.bundleId || 'com.baize.desktop'
   }
   // The Electron shell is a desktop trust boundary. Deployment variables from
   // a cloud-dev shell or .env must never turn its child into a cloud runtime.

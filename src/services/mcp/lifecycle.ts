@@ -1,5 +1,6 @@
 import * as crypto from 'crypto'
 import * as path from 'path'
+import { applyEmbeddedCuaDriver } from './embedded-cua.js'
 import { MCPManager } from './manager.js'
 import { filterHttpMCPServers } from './policy.js'
 import type { MCPServerConfig } from '../../core/types.js'
@@ -65,9 +66,9 @@ export async function getMCPManagerForServers(
   servers: Record<string, MCPServerConfig>,
 ): Promise<MCPManager> {
   sweepIdleManagers()
-  let effectiveServers = servers
+  let effectiveServers = applyEmbeddedCuaDriver(servers)
   if (isCloudWorkspacesEnabled()) {
-    const filtered = filterHttpMCPServers(servers)
+    const filtered = filterHttpMCPServers(effectiveServers)
     effectiveServers = filtered.servers
     if (filtered.dropped.length > 0) {
       console.warn(
