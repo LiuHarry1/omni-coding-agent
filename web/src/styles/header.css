@@ -13,6 +13,61 @@
   box-sizing: border-box;
 }
 
+/* macOS hidden title bar: this row is the window chrome. Leave room for the
+   traffic lights only on the bar that actually sits at the left edge.
+   Drag is not inherited, so it has to be set on the row and its children. */
+html.desktop-darwin .header,
+html.desktop-darwin .header *,
+html.desktop-darwin .workspace-ide-header,
+html.desktop-darwin .workspace-ide-header * {
+  -webkit-app-region: drag;
+}
+
+html.desktop-darwin .main-panel:not(.with-ide) > .header,
+html.desktop-darwin .workspace-ide-header {
+  padding-left: 84px;
+}
+
+html.desktop-darwin.desktop-fullscreen .main-panel:not(.with-ide) > .header,
+html.desktop-darwin.desktop-fullscreen .workspace-ide-header {
+  padding-left: 12px;
+}
+
+html.desktop-darwin
+  .header
+  :is(
+    button,
+    a,
+    input,
+    textarea,
+    select,
+    .session-switcher,
+    .workspace-switcher-anchor,
+    .account-menu
+  ),
+html.desktop-darwin
+  .header
+  :is(
+    button,
+    a,
+    input,
+    textarea,
+    select,
+    .session-switcher,
+    .workspace-switcher-anchor,
+    .account-menu
+  )
+  *,
+html.desktop-darwin
+  .workspace-ide-header
+  :is(button, a, input, textarea, select),
+html.desktop-darwin
+  .workspace-ide-header
+  :is(button, a, input, textarea, select)
+  * {
+  -webkit-app-region: no-drag;
+}
+
 .header-left {
   display: flex;
   align-items: center;

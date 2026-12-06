@@ -9,6 +9,10 @@ import './styles/index.css'
 
 document.title = APP_NAME
 
+if (globalThis.desktop?.platform === 'darwin') {
+  document.documentElement.classList.add('desktop-darwin')
+}
+
 function installHighlightTheme(id, href, disabled) {
   const link = document.createElement('link')
   link.id = id

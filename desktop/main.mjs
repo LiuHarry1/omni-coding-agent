@@ -420,13 +420,31 @@ function waitForDesktopAgent(timeoutMs = 45_000) {
   })
 }
 
+function syncDesktopFullscreenClass() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const script = mainWindow.isFullScreen()
+    ? "document.documentElement.classList.add('desktop-fullscreen')"
+    : "document.documentElement.classList.remove('desktop-fullscreen')"
+  mainWindow.webContents.executeJavaScript(script).catch(() => {})
+}
+
 function createWindow() {
+  const mac = process.platform === 'darwin'
   mainWindow = new BrowserWindow({
     width: 1080,
     height: 800,
     minWidth: 500,
     minHeight: 560,
     title: APP_NAME,
+    // Match the dark header so the first frame is not a light system bar.
+    backgroundColor: '#161b22',
+    ...(mac
+      ? {
+          titleBarStyle: 'hidden',
+          // Center the traffic lights in the 44px app header.
+          trafficLightPosition: { x: 14, y: 15 },
+        }
+      : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -434,6 +452,12 @@ function createWindow() {
       sandbox: true,
     },
   })
+
+  if (mac) {
+    mainWindow.on('enter-full-screen', syncDesktopFullscreenClass)
+    mainWindow.on('leave-full-screen', syncDesktopFullscreenClass)
+    mainWindow.webContents.on('did-finish-load', syncDesktopFullscreenClass)
+  }
 
   mainWindow.loadURL(getAgentUrl())
 
