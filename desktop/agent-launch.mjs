@@ -29,6 +29,15 @@ export function cuaDriverBinDirs(env, platform = process.platform) {
   return [paths.join(home, '.local', 'bin')]
 }
 
+/**
+ * The key PATH lives under. Windows spells it `Path`, and a copy of
+ * process.env is a plain, case-sensitive object, so `env.PATH` misses it.
+ */
+function pathKey(env, platform) {
+  if (platform !== 'win32') return 'PATH'
+  return Object.keys(env).find(key => key.toUpperCase() === 'PATH') ?? 'Path'
+}
+
 function prependPathEntries(existing, entries, platform) {
   const delimiter = pathsFor(platform).delimiter
   const current = (existing ?? '').split(delimiter).filter(Boolean)
@@ -214,8 +223,9 @@ export function buildAgentSpawnEnv(
   }
   const cuaBins = cuaDriverBinDirs(env, platform)
   if (cuaBins.length > 0) {
-    const pathWithCua = prependPathEntries(env.PATH, cuaBins, platform)
-    if (pathWithCua) env.PATH = pathWithCua
+    const key = pathKey(env, platform)
+    const pathWithCua = prependPathEntries(env[key], cuaBins, platform)
+    if (pathWithCua) env[key] = pathWithCua
   }
   if (cuaDriver?.bin && cuaDriver?.socket) {
     env.CUA_DRIVER_BIN = cuaDriver.bin

@@ -243,6 +243,23 @@ describe('desktop agent environment', () => {
     expect(windows.PATH).toBe(
       'C:\\Users\\example\\AppData\\Local\\Programs\\Cua\\cua-driver\\bin;C:\\Windows\\System32',
     )
+
+    // Windows names it `Path`; a second `PATH` key would replace it in the child.
+    const explorer = buildAgentSpawnEnv(
+      '/missing-app-root',
+      4567,
+      {
+        LOCALAPPDATA: 'C:\\Users\\example\\AppData\\Local',
+        Path: 'C:\\Windows\\System32;C:\\Windows\\System32\\WindowsPowerShell\\v1.0',
+      },
+      { platform: 'win32' },
+    ) as NodeJS.ProcessEnv
+    expect(explorer.Path).toBe(
+      'C:\\Users\\example\\AppData\\Local\\Programs\\Cua\\cua-driver\\bin;C:\\Windows\\System32;C:\\Windows\\System32\\WindowsPowerShell\\v1.0',
+    )
+    expect(
+      Object.keys(explorer).filter(k => k.toUpperCase() === 'PATH'),
+    ).toEqual(['Path'])
   })
 
   it('tells the agent which embedded cua-driver daemon to use', () => {

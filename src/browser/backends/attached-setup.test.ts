@@ -24,7 +24,8 @@ const ui = vi.hoisted(() => ({
   openConsentPrompts: vi.fn(),
   acceptConsent: vi.fn(),
   dismissConsent: vi.fn(),
-  closeUiaBridge: vi.fn(),
+  launchBrowser: vi.fn(),
+  isBrowserRunning: vi.fn(),
 }))
 vi.mock('./chrome-setup/remote-debugging.js', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -33,7 +34,7 @@ vi.mock('./chrome-setup/remote-debugging.js', async importOriginal => ({
 
 import { createAttachedBackend, disconnectAttachedChrome } from './attached.js'
 import { CHROME, EDGE } from './chrome-setup/remote-debugging.js'
-import { UiaUnavailableError } from './chrome-setup/uia-bridge.js'
+import { UiaUnavailableError } from './chrome-setup/cua-bridge.js'
 
 const ENDPOINT = 'ws://127.0.0.1:9555/devtools/browser/id'
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
@@ -74,13 +75,16 @@ afterEach(async () => {
   profile = ''
 })
 
-function attach(browser: 'auto' | 'chrome' | 'edge' = 'auto') {
+function attach(
+  browser: 'auto' | 'chrome' | 'edge' = 'auto',
+  connectWaitMs = 5_000,
+) {
   profile = fs.mkdtempSync(path.join(os.tmpdir(), 'attach-setup-'))
   return createAttachedBackend({
     autoSetup: true,
     browser,
     userDataDir: profile,
-    connectWaitMs: 5_000,
+    connectWaitMs,
   })
 }
 
@@ -112,20 +116,56 @@ describe('first connection with auto setup', () => {
     expect(cdp.connectOverCDP).toHaveBeenCalledWith(ENDPOINT, expect.anything())
   })
 
-  it('names both browsers when neither is running', async () => {
+  it('opens Chrome when no browser window is open, then attaches', async () => {
+    ready()
+    let launched = false
+    ui.launchBrowser.mockImplementation(async () => (launched = true))
+    ui.findChromeTarget.mockImplementation(async product =>
+      launched && product === CHROME
+        ? target()
+        : product === EDGE
+          ? 'no-window'
+          : null,
+    )
+    const backend = await attach()
+    expect(backend.kind).toBe('attached')
+    expect(ui.launchBrowser).toHaveBeenCalledTimes(1)
+    expect(ui.launchBrowser.mock.calls[0][0]).toBe(CHROME)
+  })
+
+  it('opens Edge when Chrome is not installed', async () => {
+    ready()
+    ui.launchBrowser.mockImplementation(async product => product === EDGE)
+    ui.findChromeTarget.mockImplementation(async product =>
+      ui.launchBrowser.mock.calls.length === 2 && product === EDGE
+        ? target(EDGE)
+        : null,
+    )
+    await attach()
+    expect(ui.launchBrowser.mock.calls.map(c => c[0])).toEqual([CHROME, EDGE])
+  })
+
+  it('names both browsers when neither can be opened', async () => {
     ui.findChromeTarget.mockResolvedValue(null)
+    ui.launchBrowser.mockResolvedValue(false)
     await expect(attach()).rejects.toThrow(
-      'Google Chrome or Microsoft Edge is not running',
+      'Google Chrome or Microsoft Edge is not running and could not be opened',
     )
   })
 
-  it('asks for a window when the browser shows only its profile picker', async () => {
-    ui.findChromeTarget.mockImplementation(async product =>
-      product === CHROME ? 'no-window' : null,
-    )
-    await expect(attach()).rejects.toThrow(
-      'Google Chrome is running but has no browser window open',
-    )
+  it('asks for the profile when the opened browser shows no window', async () => {
+    vi.useFakeTimers()
+    try {
+      ui.findChromeTarget.mockResolvedValue('no-window')
+      ui.launchBrowser.mockResolvedValue(true)
+      const result = attach('chrome', 60_000).catch((err: Error) => err)
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(String(await result)).toContain(
+        'Google Chrome was opened, but no browser window appeared',
+      )
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('turns remote debugging on, then closes the setup page', async () => {
@@ -199,8 +239,21 @@ describe('first connection with auto setup', () => {
     expect(cdp.connectOverCDP).toHaveBeenCalledTimes(2)
   })
 
+  it('asks the user to open the browser when UI Automation cannot run and it is closed', async () => {
+    ready()
+    ui.findChromeTarget.mockResolvedValue(null)
+    ui.launchBrowser.mockRejectedValue(
+      new UiaUnavailableError('no embedded cua-driver daemon'),
+    )
+    ui.isBrowserRunning.mockResolvedValue(false)
+    await expect(attach('chrome')).rejects.toThrow(
+      "The user's Google Chrome is not running",
+    )
+  })
+
   it('asks the user instead when UI Automation cannot run', async () => {
     ready()
+    ui.isBrowserRunning.mockResolvedValue(true)
     ui.findChromeTarget.mockRejectedValue(
       new UiaUnavailableError('ConstrainedLanguage mode'),
     )

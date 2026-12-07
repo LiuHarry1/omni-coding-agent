@@ -12,8 +12,8 @@
  * closes the tabs it opened and nothing else -- never the user's browser.
  *
  * With `autoSetup` (Windows), the first connection turns remote debugging on
- * and answers Chrome's "Allow remote debugging?" prompt through UI Automation,
- * as cua-driver does; see `chrome-setup/remote-debugging.ts`.
+ * and answers Chrome's "Allow remote debugging?" prompt through the embedded
+ * cua-driver daemon; see `chrome-setup/remote-debugging.ts`.
  */
 
 import * as fs from 'fs'
@@ -28,15 +28,16 @@ import {
   CHROME,
   EDGE,
   type AttachProduct,
-  closeUiaBridge,
   dismissConsent,
   enableRemoteDebugging,
   findChromeTarget,
+  isBrowserRunning,
+  launchBrowser,
   openConsentPrompts,
   type ChromeTarget,
   type SetupHandle,
 } from './chrome-setup/remote-debugging.js'
-import { UiaUnavailableError } from './chrome-setup/uia-bridge.js'
+import { UiaUnavailableError } from './chrome-setup/cua-bridge.js'
 import { createContextBackend } from './isolated.js'
 
 /**
@@ -56,13 +57,17 @@ const CONSENT_PENDING_MS = 10 * 60_000
 /** How long auto setup keeps pressing Allow before it gives the prompt up. */
 const AUTO_CONSENT_MS = 120_000
 
+/** A cold profile can take a while to show its first window. */
+const LAUNCH_WINDOW_TIMEOUT_MS = 30_000
+
 /** A connection still pending this long is waiting on the consent prompt. */
 const CONSENT_PROMPT_DELAY_MS = 500
 
 export function browserNotRunningMessage(names: string[]): string {
   const list = names.join(' or ')
   return (
-    `The user's ${list} is not running. Ask the user to open ${list}, then retry. ` +
+    `The user's ${list} is not running and could not be opened automatically (it may not be installed). ` +
+    `Ask the user to open ${list}, then retry. ` +
     'To use a browser the agent launches instead, set browser.mode to "isolated".\n' +
     `Recovery action: stop and ask the user to open ${list}; browser tools cannot fix this`
   )
@@ -71,8 +76,8 @@ export function browserNotRunningMessage(names: string[]): string {
 export function noBrowserWindowMessage(names: string[]): string {
   const list = names.join(' or ')
   return (
-    `The user's ${list} is running but has no browser window open (it may be showing only its profile picker). ` +
-    `Ask the user to open a ${list} window, then retry.\n` +
+    `The user's ${list} was opened, but no browser window appeared (it may be showing only its profile picker). ` +
+    `Ask the user to pick their profile or open a ${list} window, then retry.\n` +
     `Recovery action: stop and ask the user to open a ${list} window; browser tools cannot fix this`
   )
 }
@@ -308,8 +313,8 @@ async function waitForEndpoint(
 type AttachCandidates = ReturnType<typeof attachCandidates>
 
 /**
- * Find the user's running browser (the first candidate that is open), turn
- * remote debugging on if needed, attach. Where UI Automation cannot run
+ * Find the user's running browser (the first candidate that is open, else
+ * open the first installed one), turn remote debugging on if needed, attach. Where UI Automation cannot run
  * (a locked-down machine), the user enables it and clicks Allow instead.
  */
 async function openWithSetup(candidates: AttachCandidates): Promise<Browser> {
@@ -321,7 +326,7 @@ async function openWithSetup(candidates: AttachCandidates): Promise<Browser> {
   }
 }
 
-function openManually(
+async function openManually(
   candidates: AttachCandidates,
   reason: UiaUnavailableError,
 ): Promise<Browser> {
@@ -334,34 +339,77 @@ function openManually(
     }
     return connect(endpoint)
   }
+  const running = await Promise.all(
+    candidates.map(c =>
+      isBrowserRunning(c.product, c.userDataDir, c.defaultDir).catch(
+        () => true,
+      ),
+    ),
+  )
+  if (!running.some(Boolean)) {
+    throw new BrowserError(
+      browserNotRunningMessage(
+        candidates.map(c => c.product.setup.productName),
+      ),
+    )
+  }
   throw new BrowserError(
     `Automatic remote-debugging setup is unavailable on this machine (${reason.message}).\n` +
       remoteDebuggingOffMessage(candidates.map(c => c.product)),
   )
 }
 
-async function setupAndConnect(candidates: AttachCandidates): Promise<Browser> {
-  let target: ChromeTarget | null = null
-  let userDataDir = ''
-  const windowless: string[] = []
+type Located = { target: ChromeTarget; userDataDir: string }
+
+/** The first candidate showing a normal browser window. */
+async function findRunning(
+  candidates: AttachCandidates,
+): Promise<Located | null> {
   for (const c of candidates) {
     const found = await findChromeTarget(c.product, c.userDataDir, c.defaultDir)
-    if (found === 'no-window') windowless.push(c.product.setup.productName)
-    else if (found) {
-      target = found
-      userDataDir = c.userDataDir
-      break
+    if (found && found !== 'no-window') {
+      return { target: found, userDataDir: c.userDataDir }
     }
   }
-  if (!target) {
-    throw new BrowserError(
-      windowless.length > 0
-        ? noBrowserWindowMessage(windowless)
-        : browserNotRunningMessage(
-            candidates.map(c => c.product.setup.productName),
-          ),
-    )
+  return null
+}
+
+/**
+ * Open the first installed candidate's own profile and wait for its window.
+ * A browser running only in the background (Edge startup boost) opens a
+ * window the same way. Throws when nothing could be opened.
+ */
+async function launchAndFind(candidates: AttachCandidates): Promise<Located> {
+  for (const c of candidates) {
+    if (!(await launchBrowser(c.product, c.userDataDir, c.defaultDir))) {
+      continue
+    }
+    const deadline = Date.now() + LAUNCH_WINDOW_TIMEOUT_MS
+    for (;;) {
+      await new Promise(resolve => setTimeout(resolve, 1_000))
+      const found = await findChromeTarget(
+        c.product,
+        c.userDataDir,
+        c.defaultDir,
+      )
+      if (found && found !== 'no-window') {
+        return { target: found, userDataDir: c.userDataDir }
+      }
+      if (Date.now() >= deadline) {
+        throw new BrowserError(
+          noBrowserWindowMessage([c.product.setup.productName]),
+        )
+      }
+    }
   }
+  throw new BrowserError(
+    browserNotRunningMessage(candidates.map(c => c.product.setup.productName)),
+  )
+}
+
+async function setupAndConnect(candidates: AttachCandidates): Promise<Browser> {
+  const { target, userDataDir } =
+    (await findRunning(candidates)) ?? (await launchAndFind(candidates))
   let endpoint = await activePortEndpoint(userDataDir, target.pid)
   let setup: SetupHandle | null = null
   if (!endpoint) {
@@ -446,6 +494,5 @@ export function isAttachedBackendConnected(backend: BrowserBackend): boolean {
 export async function disconnectAttachedChrome(): Promise<void> {
   const current = shared
   shared = null
-  closeUiaBridge()
   await current?.browser.close().catch(() => {})
 }

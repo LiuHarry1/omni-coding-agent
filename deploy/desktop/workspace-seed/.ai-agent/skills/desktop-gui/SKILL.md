@@ -17,7 +17,7 @@ description: >-
 
 ## Acting
 
-- Act by `element_token` from a fresh `get_window_state` with a narrow `query`. Take screenshots or `zoom` only when the accessibility tree cannot answer. Keep snapshots small (no `full_output`).
+- Act by `element_token` from a fresh `get_window_state` with a narrow `query`. Look at the image only when the accessibility tree cannot answer: `get_window_state` returns the window screenshot, `get_desktop_state` the whole display, and `zoom` a region at full resolution. There is no separate `screenshot` tool. Keep snapshots small (no `full_output`).
 - Send the steps you already know in one `run_steps` call with `observe: {}` instead of one call plus one read per step.
 - Pass only the arguments you need; never fill optional fields with defaults or empty strings. `screenshot_quality` only with `screenshot_format: "jpeg"`. For `click` / typing use either `target: {kind,pid,window_id}` or `pid` + `window_id` + `scope`, never both; no empty `capture_id`.
 - On `stale_element_token` or a schema error, fix the arguments and retry once; never repeat the same failing call.

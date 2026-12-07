@@ -19,11 +19,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-secondary);
+  padding: 0 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  background: var(--bg-primary);
   flex-shrink: 0;
-  height: 44px; /* matches chat header */
+  height: 48px; /* matches chat header */
   box-sizing: border-box;
 }
 

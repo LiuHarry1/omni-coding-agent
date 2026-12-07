@@ -428,8 +428,15 @@ function syncDesktopFullscreenClass() {
   mainWindow.webContents.executeJavaScript(script).catch(() => {})
 }
 
+/** Window-control colors per app theme; `color` is the header's --bg-primary. */
+const TITLE_BAR_OVERLAY = {
+  dark: { color: '#0d1117', symbolColor: '#e6edf3' },
+  light: { color: '#ffffff', symbolColor: '#1f2328' },
+}
+
 function createWindow() {
   const mac = process.platform === 'darwin'
+  const win = process.platform === 'win32'
   mainWindow = new BrowserWindow({
     width: 1080,
     height: 800,
@@ -437,12 +444,19 @@ function createWindow() {
     minHeight: 560,
     title: APP_NAME,
     // Match the dark header so the first frame is not a light system bar.
-    backgroundColor: '#161b22',
+    backgroundColor: '#0d1117',
     ...(mac
       ? {
           titleBarStyle: 'hidden',
-          // Center the traffic lights in the 44px app header.
-          trafficLightPosition: { x: 14, y: 15 },
+          // Center the traffic lights in the 48px app header.
+          trafficLightPosition: { x: 16, y: 17 },
+        }
+      : {}),
+    ...(win
+      ? {
+          titleBarStyle: 'hidden',
+          // 47px keeps the header's 1px bottom border visible.
+          titleBarOverlay: { ...TITLE_BAR_OVERLAY.dark, height: 47 },
         }
       : {}),
     webPreferences: {
@@ -452,6 +466,10 @@ function createWindow() {
       sandbox: true,
     },
   })
+
+  // The header is the title bar; the default File/Edit/View/Window menu
+  // would sit on top of it (and bind Ctrl+W to closing the app).
+  if (!mac) mainWindow.removeMenu()
 
   if (mac) {
     mainWindow.on('enter-full-screen', syncDesktopFullscreenClass)
@@ -574,6 +592,14 @@ ipcMain.handle('pick-workspace', async () => {
 })
 
 ipcMain.handle('get-agent-url', () => getAgentUrl())
+
+ipcMain.handle('set-title-bar-theme', (_event, theme) => {
+  if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed())
+    return
+  mainWindow.setTitleBarOverlay(
+    TITLE_BAR_OVERLAY[theme === 'light' ? 'light' : 'dark'],
+  )
+})
 
 ipcMain.handle('factory-reset', async (_event, confirmation) => {
   if (confirmation !== 'RESET') {

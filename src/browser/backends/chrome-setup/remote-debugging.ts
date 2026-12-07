@@ -1,12 +1,13 @@
 /**
  * The first CDP connection to the user's running Chrome or Edge on Windows,
- * ported from cua-driver (MIT, Copyright (c) 2026 Cua AI, Inc.):
+ * ported from cua-driver (MIT, Copyright (c) 2026 Cua AI, Inc.). Every UI
+ * action goes through the embedded cua-driver daemon (`cua-bridge.ts`).
  *
  *  - `enableRemoteDebugging` (`browser_setup_ui.rs` set_remote_debugging):
  *    open a tab, commit the product's inspect page through the native
- *    address field, and toggle "Allow remote debugging for this browser
- *    instance". `closeForSuccess` closes that tab once attached; `abort`
- *    turns the switch back off and closes it.
+ *    address field, and press "Allow remote debugging for this browser
+ *    instance". `closeForSuccess` closes that tab once attached. cua-driver's
+ *    own `browser_prepare` cannot prove the page while other tabs are open.
  *  - `acceptConsent` (`browser_consent_ui.rs` handle): press the structural
  *    Allow action of the "Allow remote debugging?" prompt, skipping prompts
  *    that were already open before our connection was dialed.
@@ -24,35 +25,61 @@ import {
   EDGE_SETUP,
   consentActionsInWindow,
   exactNativeNewTabButton,
-  exactSetupCheckbox,
+  hasNativeAddressField,
+  isBrowserWindow,
   nativeTabCount,
+  selectedTabCloseButton,
+  setupCheckbox,
   setupPageProven,
   uniqueNativeActionable,
   type SetupDescriptor,
 } from './chromium-ui.js'
-import { UiaBridge, UiaUnavailableError, type UiaNode } from './uia-bridge.js'
+import {
+  UiaUnavailableError,
+  bringToFront,
+  click,
+  launchApp,
+  listWindows,
+  pressKey,
+  setValue,
+  windowState,
+} from './cua-bridge.js'
 
 const run = promisify(execFile)
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /** Cold profiles can spend several seconds rendering the internal page. */
-const SETUP_READY_TIMEOUT_MS = 12_000
+const SETUP_READY_TIMEOUT_MS = 15_000
+
+/**
+ * Browser chrome without most of the page. The walk reaches the page before
+ * the tab strip, so an unbounded read of a busy page loses the tabs.
+ */
+const BROWSER_WINDOW_READ = { maxElements: 1_000, maxDepth: 12 }
+/** The setup page's checkbox sits inside web content; the page is small. */
+const SETUP_WINDOW_READ = { maxElements: 3_000 }
+/** A consent prompt is a handful of rows; a browser window overflows this. */
+const PROMPT_WINDOW_READ = { maxElements: 60 }
 
 /** A Chromium browser whose own profile can be attached. */
 export interface AttachProduct {
   id: 'chrome' | 'edge'
   exe: string
+  /** Install directory below a program-files root or `%LOCALAPPDATA%`. */
+  installDir: string[]
   setup: SetupDescriptor
 }
 
 export const CHROME: AttachProduct = {
   id: 'chrome',
   exe: 'chrome.exe',
+  installDir: ['Google', 'Chrome', 'Application'],
   setup: CHROME_SETUP,
 }
 export const EDGE: AttachProduct = {
   id: 'edge',
   exe: 'msedge.exe',
+  installDir: ['Microsoft', 'Edge', 'Application'],
   setup: EDGE_SETUP,
 }
 
@@ -62,51 +89,60 @@ export interface ChromeTarget {
   hwnd: number
 }
 
-let bridge: UiaBridge | null = null
-function uia(): UiaBridge {
-  bridge ??= new UiaBridge()
-  return bridge
-}
-
-export function closeUiaBridge(): void {
-  bridge?.close()
-  bridge = null
+/** The product's executable from its per-machine or per-user install. */
+export function installedBrowserPath(
+  product: AttachProduct,
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (file: string) => boolean = fs.existsSync,
+): string | null {
+  const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA]
+  for (const root of roots) {
+    if (!root) continue
+    const file = path.win32.join(root, ...product.installDir, product.exe)
+    if (exists(file)) return file
+  }
+  return null
 }
 
 /**
- * Snapshots taken by one flow. `release` frees only this flow's elements, so
- * flows never invalidate each other's ids.
+ * Open a normal window of the user's own browser profile, as a shortcut
+ * would: no debugging flags, so the profile and its sign-ins are untouched.
+ * Returns false when the browser is not installed.
  */
-function track() {
-  const ids: number[] = []
-  return {
-    async snapshot(hwnd: number, scope: 'native' | 'full'): Promise<UiaNode[]> {
-      const nodes = await uia().snapshot(hwnd, scope)
-      for (const n of nodes) ids.push(n.id)
-      return nodes
-    },
-    /** A window that vanished mid-read reads as empty. */
-    async read(hwnd: number): Promise<UiaNode[]> {
-      try {
-        return await this.snapshot(hwnd, 'native')
-      } catch (err) {
-        if (err instanceof UiaUnavailableError) throw err
-        return []
-      }
-    },
-    release: () =>
-      uia()
-        .release(ids.splice(0))
-        .catch(() => {}),
+export async function launchBrowser(
+  product: AttachProduct,
+  userDataDir: string,
+  defaultDir: string,
+): Promise<boolean> {
+  const exe = installedBrowserPath(product)
+  if (!exe) return false
+  const flag = `--user-data-dir=${userDataDir}`
+  const args = samePath(userDataDir, defaultDir)
+    ? []
+    : [/\s/.test(flag) ? `"${flag}"` : flag]
+  await launchApp(exe, args)
+  return true
+}
+
+/** A window that vanished mid-read reads as `null`. */
+async function readWindow(
+  pid: number,
+  windowId: number,
+  limits: Parameters<typeof windowState>[2],
+) {
+  try {
+    return await windowState(pid, windowId, limits)
+  } catch (err) {
+    if (err instanceof UiaUnavailableError) throw err
+    return null
   }
 }
-type Tracked = ReturnType<typeof track>
 
-async function browserWindows(pid: number) {
-  return (await uia().windows()).filter(
-    w => w.pid === pid && w.className === 'Chrome_WidgetWin_1',
-  )
-}
+/**
+ * Browser windows already read as not-a-prompt. Scans repeat every few
+ * hundred milliseconds, and a browser window's tree is the expensive read.
+ */
+const knownBrowserWindows = new Set<number>()
 
 // ---- Which Chrome --------------------------------------------------------
 
@@ -210,10 +246,24 @@ async function browserPids(
   return pids
 }
 
+/** Whether `product` runs `userDataDir`, with or without a window. */
+export async function isBrowserRunning(
+  product: AttachProduct,
+  userDataDir: string,
+  defaultDir: string,
+): Promise<boolean> {
+  return (await browserPids(product.exe, userDataDir, defaultDir)).length > 0
+}
+
 /**
  * The topmost normal browser window (tab strip plus address field) of the
- * `product` running `userDataDir`. `null` when it is not running;
- * `'no-window'` when it runs without one (only its profile picker, say).
+ * `product` running `userDataDir`, preferring one that is not minimized.
+ * `null` when it is not running; `'no-window'` when it runs without one
+ * (only its profile picker, say).
+ *
+ * A page too large for the read hides the tab strip. Such a window still
+ * shows its address field and is returned as a last resort, so setup reports
+ * the problem instead of the caller opening another browser window.
  */
 export async function findChromeTarget(
   product: AttachProduct,
@@ -222,28 +272,24 @@ export async function findChromeTarget(
 ): Promise<ChromeTarget | 'no-window' | null> {
   const pids = await browserPids(product.exe, userDataDir, defaultDir)
   if (pids.length === 0) return null
-  const ui = track()
-  try {
-    for (const w of await uia().windows()) {
-      if (!pids.includes(w.pid) || w.className !== 'Chrome_WidgetWin_1')
-        continue
-      const nodes = await ui.read(w.hwnd)
-      if (
-        nativeTabCount(nodes) > 0 &&
-        nodes.some(
-          n =>
-            !n.inWebContent &&
-            n.controlType === 'Edit' &&
-            n.actions.includes('set_value'),
-        )
-      ) {
-        return { product, pid: w.pid, hwnd: w.hwnd }
+  let partial: ChromeTarget | null = null
+  for (const pid of pids) {
+    const windows = await listWindows(pid)
+    windows.sort((a, b) => Number(a.minimized) - Number(b.minimized))
+    for (const w of windows) {
+      const state = await readWindow(pid, w.window_id, BROWSER_WINDOW_READ)
+      if (!state) continue
+      if (isBrowserWindow(state)) {
+        knownBrowserWindows.add(w.window_id)
+        return { product, pid, hwnd: w.window_id }
+      }
+      if (state.truncated && hasNativeAddressField(state)) {
+        partial ??= { product, pid, hwnd: w.window_id }
       }
     }
-    return 'no-window'
-  } finally {
-    await ui.release()
   }
+  if (partial) knownBrowserWindows.add(partial.hwnd)
+  return partial ?? 'no-window'
 }
 
 // ---- Which endpoint ------------------------------------------------------
@@ -312,177 +358,123 @@ export async function activePortEndpoint(
 
 export interface SetupHandle {
   openedSetupPage: boolean
-  /** This flow turned the switch on (it was off before). */
+  /** This flow pressed the switch. */
   enabledRemoteDebugging: boolean
   /** Close the temporary setup tab after a successful attach. */
   closeForSuccess(): Promise<void>
-  /** Turn the switch back off if this flow turned it on, close the tab, rethrow. */
+  /** Close the tab and rethrow `error`. */
   abort(error: unknown): Promise<never>
 }
 
-async function stableNativeTabCount(
-  ui: Tracked,
-  hwnd: number,
-): Promise<number> {
-  const deadline = Date.now() + 3_000
-  let previous = -1
+async function waitFor<T>(
+  what: string,
+  timeoutMs: number,
+  probe: () => Promise<T | null>,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs
   for (;;) {
-    await sleep(100)
-    const current = nativeTabCount(await ui.read(hwnd))
-    if (current > 0 && current === previous) return current
-    previous = current
-    if (Date.now() >= deadline) {
-      throw new BrowserError(
-        'the Chrome window did not expose a stable native tab topology',
-      )
-    }
+    const found = await probe()
+    if (found !== null) return found
+    if (Date.now() >= deadline) throw new BrowserError(what)
+    await sleep(200)
   }
+}
+
+/** Chromium drops invokes sent while a restored window is still animating. */
+const RESTORE_SETTLE_MS = 750
+
+async function restoreWindow(pid: number, hwnd: number): Promise<void> {
+  await bringToFront(pid, hwnd)
+  await waitFor(
+    'the browser window did not restore from minimized',
+    5_000,
+    async () => {
+      const w = (await listWindows(pid)).find(w => w.window_id === hwnd)
+      return w && !w.minimized ? w : null
+    },
+  )
+  await sleep(RESTORE_SETTLE_MS)
 }
 
 /**
- * Commit the address field's value with Enter. The window is fronted only for
- * the key and the prior foreground window comes back right after.
+ * Called while the browser publishes no endpoint. The switch is pressed only
+ * when the checkbox does not already read as checked: an endpoint that was
+ * not detected yet must not be turned back off. The endpoint the caller
+ * waits for afterwards is what proves the press.
  */
-async function confirmSetupNavigation(
-  hwnd: number,
-  addressField: number,
-): Promise<void> {
-  const bridge = uia()
-  const { fronted } = await bridge.front(hwnd)
-  if (!fronted) {
-    throw new BrowserError(
-      'Windows refused to bring the Chrome window to the foreground',
-    )
-  }
-  if (!(await bridge.focus(addressField))) {
-    throw new BrowserError(
-      'the address-and-search field did not acquire keyboard focus',
-    )
-  }
-  const { restored } = await bridge.key(hwnd, 'enter')
-  if (!restored) {
-    throw new BrowserError(
-      'the setup navigation completed, but Windows refused to restore the prior foreground window',
-    )
-  }
-}
-
 export async function enableRemoteDebugging(
   target: ChromeTarget,
 ): Promise<SetupHandle> {
   const d = target.product.setup
-  const bridge = uia()
-  const ui = track()
-  const { hwnd } = target
-  const wasMinimized = await bridge.restore(hwnd)
+  const { pid, hwnd } = target
+  const read = () => windowState(pid, hwnd, BROWSER_WINDOW_READ)
   let openedSetupPage = false
-  // Set before the toggle is pressed: a press that fails half-way may still
-  // have turned the switch on, and rollback checks its state anyway.
   let enabledRemoteDebugging = false
 
-  const closeSetupPage = async (): Promise<boolean> => {
-    if (!openedSetupPage) return false
-    if (!setupPageProven(await ui.read(hwnd), d)) return false
-    await bridge.key(hwnd, 'w', 'ctrl')
+  const own = (await listWindows(pid)).find(w => w.window_id === hwnd)
+  if (own?.minimized) await restoreWindow(pid, hwnd)
+
+  const closeSetupPage = async () => {
+    if (!openedSetupPage) return
+    const state = await read()
+    const close = setupPageProven(state, d)
+      ? selectedTabCloseButton(state)
+      : null
+    if (close) await click(close.element_token)
     openedSetupPage = false
-    return true
-  }
-  const finish = async () => {
-    await ui.release()
-    if (wasMinimized) await bridge.minimize(hwnd).catch(() => {})
   }
   const abort = async (error: unknown): Promise<never> => {
-    try {
-      if (enabledRemoteDebugging) {
-        const full = await ui.snapshot(hwnd, 'full')
-        const checkbox = exactSetupCheckbox(full, d)
-        if (
-          checkbox !== null &&
-          (await bridge.toggleState(checkbox)) === 'On'
-        ) {
-          await bridge.toggle(checkbox)
-          enabledRemoteDebugging = false
-        }
-      }
-      await closeSetupPage()
-    } catch {
-      // Report the original failure; cleanup is best effort.
-    } finally {
-      await finish()
-    }
+    await closeSetupPage().catch(() => {})
     throw error
   }
 
   try {
-    const native = await ui.snapshot(hwnd, 'native')
-    // Only the setup page's own checkbox needs renderer nodes; any other page
-    // is left unread so a stalled renderer cannot stall setup.
-    if (!setupPageProven(native, d)) {
-      const before = await stableNativeTabCount(ui, hwnd)
-      const tabs = await ui.snapshot(hwnd, 'native')
-      const newTab = exactNativeNewTabButton(tabs)
+    const initial = await read()
+    if (!setupPageProven(initial, d)) {
+      const before = nativeTabCount(initial)
+      const newTab = exactNativeNewTabButton(initial)
       if (newTab === null) {
         throw new BrowserError(
           `the ${d.productName} window has no structural native new-tab action`,
         )
       }
-      await bridge.invoke(newTab)
+      await click(newTab.element_token)
       openedSetupPage = true
 
-      const deadline = Date.now() + 3_000
-      let created = await ui.snapshot(hwnd, 'native')
-      while (nativeTabCount(created) !== before + 1) {
-        if (Date.now() >= deadline) {
-          throw new BrowserError(
-            `${d.productName} did not expose exactly one newly created tab`,
-          )
-        }
-        await sleep(100)
-        created = await ui.snapshot(hwnd, 'native')
-      }
-      const addressField = uniqueNativeActionable(created, 'Edit', 'set_value')
-      if (addressField === null) {
+      const created = await waitFor(
+        `${d.productName} did not expose exactly one newly created tab`,
+        8_000,
+        async () => {
+          const state = await read()
+          return nativeTabCount(state) === before + 1 ? state : null
+        },
+      )
+      const field = uniqueNativeActionable(created, 'Edit', 'set_value')
+      if (field === null) {
         throw new BrowserError(
           `the ${d.productName} window has no unique native editable address field`,
         )
       }
-      await bridge.setValue(addressField, d.setupUrl)
-      const refreshed = await ui.snapshot(hwnd, 'native')
-      const field = uniqueNativeActionable(refreshed, 'Edit', 'set_value')
-      const holdsUrl = refreshed.some(
-        n => n.id === field && n.value?.trim().toLowerCase() === d.setupUrl,
-      )
-      if (field === null || !holdsUrl) {
+      await setValue(field.element_token, d.setupUrl)
+      const refreshed = await read()
+      const held = uniqueNativeActionable(refreshed, 'Edit', 'set_value')
+      if (held?.value?.trim().toLowerCase() !== d.setupUrl) {
         throw new BrowserError(
           'the native address field did not retain the exact setup URL',
         )
       }
-      await confirmSetupNavigation(hwnd, field)
+      await pressKey(held.element_token, 'return')
     }
 
-    const deadline = Date.now() + SETUP_READY_TIMEOUT_MS
-    for (;;) {
-      const full = await ui.snapshot(hwnd, 'full')
-      const checkbox = exactSetupCheckbox(full, d)
-      if (checkbox !== null) {
-        const state = await bridge.toggleState(checkbox)
-        if (state === 'Indeterminate') {
-          throw new BrowserError(
-            'the remote-debugging checkbox had an indeterminate state',
-          )
-        }
-        if (state === 'On') break
-        if (!enabledRemoteDebugging) {
-          enabledRemoteDebugging = true
-          await bridge.toggle(checkbox)
-        }
-      }
-      if (Date.now() >= deadline) {
-        throw new BrowserError(
-          `the ${d.productName} remote-debugging setup page did not become ready`,
-        )
-      }
-      await sleep(100)
+    const checkbox = await waitFor(
+      `the ${d.productName} remote-debugging setup page did not become ready`,
+      SETUP_READY_TIMEOUT_MS,
+      async () =>
+        setupCheckbox(await windowState(pid, hwnd, SETUP_WINDOW_READ), d),
+    )
+    if (checkbox.selected !== true) {
+      await click(checkbox.element_token)
+      enabledRemoteDebugging = true
     }
   } catch (error) {
     return abort(error)
@@ -491,13 +483,7 @@ export async function enableRemoteDebugging(
   return {
     openedSetupPage,
     enabledRemoteDebugging,
-    async closeForSuccess() {
-      try {
-        await closeSetupPage()
-      } finally {
-        await finish()
-      }
-    },
+    closeForSuccess: closeSetupPage,
     abort,
   }
 }
@@ -515,20 +501,39 @@ export interface ConsentScan {
   stop?: () => boolean
 }
 
+/** Consent prompts of `target`'s browser on screen now, with their actions. */
+async function consentPrompts(
+  target: ChromeTarget,
+  ignore?: ReadonlySet<number>,
+) {
+  const prompts: Array<{
+    windowId: number
+    actions: { allow: string; cancel: string }
+  }> = []
+  const windows = await listWindows(target.pid)
+  // Windows reuses the handles of closed windows, and a reused one may be a prompt.
+  const open = new Set(windows.map(w => w.window_id))
+  for (const id of knownBrowserWindows) {
+    if (!open.has(id)) knownBrowserWindows.delete(id)
+  }
+  for (const w of windows) {
+    if (ignore?.has(w.window_id) || knownBrowserWindows.has(w.window_id))
+      continue
+    const state = await readWindow(target.pid, w.window_id, PROMPT_WINDOW_READ)
+    if (!state) continue
+    const actions = consentActionsInWindow(state)
+    if (actions) prompts.push({ windowId: w.window_id, actions })
+    else if (state.truncated || isBrowserWindow(state))
+      knownBrowserWindows.add(w.window_id)
+  }
+  return prompts
+}
+
 /** Windows of `target`'s browser that show a consent prompt right now. */
 export async function openConsentPrompts(
   target: ChromeTarget,
 ): Promise<Set<number>> {
-  const ui = track()
-  try {
-    const open = new Set<number>()
-    for (const w of await browserWindows(target.pid)) {
-      if (consentActionsInWindow(await ui.read(w.hwnd))) open.add(w.hwnd)
-    }
-    return open
-  } finally {
-    await ui.release()
-  }
+  return new Set((await consentPrompts(target)).map(p => p.windowId))
 }
 
 /**
@@ -551,55 +556,39 @@ export async function dismissConsent(
   return pressConsent(target, 'cancel', 2_000, scan)
 }
 
+/**
+ * Chrome can ignore a background UIA Invoke on its prompt, so a real click
+ * with a brief foreground swap follows; a press counts only once the prompt
+ * window is gone.
+ */
 async function pressConsent(
   target: ChromeTarget,
   which: 'allow' | 'cancel',
   timeoutMs: number,
   { ignore, stop }: ConsentScan,
 ): Promise<boolean> {
-  const ui = track()
   const deadline = Date.now() + timeoutMs
-  try {
-    for (;;) {
-      if (stop?.()) return false
-      for (const w of await browserWindows(target.pid)) {
-        if (ignore?.has(w.hwnd)) continue
-        const actions = consentActionsInWindow(await ui.read(w.hwnd))
-        if (!actions) continue
-        await uia().invoke(actions[which])
-        if (await promptClosed(ui, w.hwnd)) return true
-        if (await pressWithKeyboard(ui, w.hwnd, actions[which])) return true
+  for (;;) {
+    if (stop?.()) return false
+    for (const prompt of await consentPrompts(target, ignore)) {
+      for (const delivery of ['background', 'foreground'] as const) {
+        await click(prompt.actions[which], delivery).catch(err => {
+          if (err instanceof UiaUnavailableError) throw err
+        })
+        if (await promptClosed(target.pid, prompt.windowId)) return true
+        if (stop?.()) return false
       }
-      if (Date.now() >= deadline) return false
-      await sleep(100)
     }
-  } finally {
-    await ui.release()
+    if (Date.now() >= deadline) return false
+    await sleep(250)
   }
 }
 
-/**
- * Chrome can ignore a UIA Invoke on its prompt, so it falls back to a real
- * Enter on the button once keyboard focus is proven on it. The prompt is
- * fronted only for the key; the prior foreground window comes back after.
- */
-async function pressWithKeyboard(
-  ui: Tracked,
-  hwnd: number,
-  button: number,
-): Promise<boolean> {
-  const bridge = uia()
-  const { fronted } = await bridge.front(hwnd)
-  if (!fronted || !(await bridge.focus(button))) return false
-  await bridge.key(hwnd, 'enter')
-  return promptClosed(ui, hwnd)
-}
-
-/** A press counts only once the prompt is gone. */
-async function promptClosed(ui: Tracked, hwnd: number): Promise<boolean> {
-  for (let i = 0; i < 10; i++) {
-    await sleep(100)
-    if (!consentActionsInWindow(await ui.read(hwnd))) return true
+async function promptClosed(pid: number, windowId: number): Promise<boolean> {
+  for (let i = 0; i < 4; i++) {
+    await sleep(250)
+    const windows = await listWindows(pid).catch(() => null)
+    if (windows && !windows.some(w => w.window_id === windowId)) return true
   }
   return false
 }

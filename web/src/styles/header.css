@@ -1,26 +1,47 @@
 /* ── Header ────────────────────────────────── */
 /* Left-packed toolbar: brand · sessions · workspace · remote */
 .header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-secondary);
+  gap: 16px;
+  padding: 0 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  background: var(--bg-primary);
   flex-shrink: 0;
-  height: 44px;
+  height: 48px;
   box-sizing: border-box;
 }
 
-/* macOS hidden title bar: this row is the window chrome. Leave room for the
-   traffic lights only on the bar that actually sits at the left edge.
+/* Desktop hidden title bar: this row is the window chrome. Leave room for the
+   macOS traffic lights only on the bar that actually sits at the left edge,
+   and for the Windows window controls on the bar at the right edge.
    Drag is not inherited, so it has to be set on the row and its children. */
-html.desktop-darwin .header,
-html.desktop-darwin .header *,
-html.desktop-darwin .workspace-ide-header,
-html.desktop-darwin .workspace-ide-header * {
+:is(html.desktop-darwin, html.desktop-win32) .header,
+:is(html.desktop-darwin, html.desktop-win32) .header *,
+:is(html.desktop-darwin, html.desktop-win32) .workspace-ide-header,
+:is(html.desktop-darwin, html.desktop-win32) .workspace-ide-header * {
   -webkit-app-region: drag;
+}
+
+html.desktop-win32 .main-panel > .header {
+  --window-controls-width: calc(
+    100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)
+  );
+  padding-right: calc(var(--window-controls-width) + 16px);
+}
+
+html.desktop-win32 .main-panel > .header::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: calc(var(--window-controls-width) + 8px);
+  width: 1px;
+  height: 18px;
+  transform: translateY(-50%);
+  background: var(--border);
+  pointer-events: none;
 }
 
 html.desktop-darwin .main-panel:not(.with-ide) > .header,
@@ -30,10 +51,10 @@ html.desktop-darwin .workspace-ide-header {
 
 html.desktop-darwin.desktop-fullscreen .main-panel:not(.with-ide) > .header,
 html.desktop-darwin.desktop-fullscreen .workspace-ide-header {
-  padding-left: 12px;
+  padding-left: 14px;
 }
 
-html.desktop-darwin
+:is(html.desktop-darwin, html.desktop-win32)
   .header
   :is(
     button,
@@ -45,7 +66,7 @@ html.desktop-darwin
     .workspace-switcher-anchor,
     .account-menu
   ),
-html.desktop-darwin
+:is(html.desktop-darwin, html.desktop-win32)
   .header
   :is(
     button,
@@ -58,10 +79,10 @@ html.desktop-darwin
     .account-menu
   )
   *,
-html.desktop-darwin
+:is(html.desktop-darwin, html.desktop-win32)
   .workspace-ide-header
   :is(button, a, input, textarea, select),
-html.desktop-darwin
+:is(html.desktop-darwin, html.desktop-win32)
   .workspace-ide-header
   :is(button, a, input, textarea, select)
   * {
@@ -71,7 +92,7 @@ html.desktop-darwin
 .header-left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   flex: 1;
 }
@@ -80,15 +101,15 @@ html.desktop-darwin
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
 .header-sep {
   width: 1px;
-  height: 16px;
+  height: 18px;
   background: var(--border);
-  margin: 0 4px;
+  margin: 0 10px;
   flex-shrink: 0;
 }
 
@@ -96,6 +117,7 @@ html.desktop-darwin
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-left: 4px;
   flex-shrink: 0;
 }
 
@@ -111,7 +133,7 @@ html.desktop-darwin
   border: 1px solid transparent;
   color: var(--text-muted);
   padding: 6px;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -143,38 +165,29 @@ html.desktop-darwin
   gap: 6px;
   height: 30px;
   padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--accent) 8%, var(--bg-secondary));
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 560;
   letter-spacing: -0.01em;
   cursor: pointer;
   transition:
     border-color 140ms ease,
     background 140ms ease,
-    color 140ms ease,
-    transform 140ms ease;
+    color 140ms ease;
+}
+
+.ai-extensions-trigger svg {
+  color: var(--accent);
 }
 
 .ai-extensions-trigger:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 13%, var(--bg-secondary));
-  transform: translateY(-1px);
-}
-
-.ai-extensions-trigger {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background:
-    linear-gradient(
-      105deg,
-      color-mix(in srgb, var(--accent) 13%, transparent),
-      transparent
-    ),
-    var(--bg-secondary);
+  color: var(--text-primary);
+  border-color: var(--border);
+  background: var(--bg-tertiary);
 }
 
 .session-badge {
@@ -202,11 +215,11 @@ html.desktop-darwin
   gap: 6px;
   min-width: 0;
   max-width: 220px;
-  height: 28px;
-  padding: 0 8px 0 8px;
+  height: 30px;
+  padding: 0 10px;
   background: var(--bg-tertiary);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
   color: var(--text-secondary);
   font-family: var(--font-sans);
   font-weight: 560;
@@ -221,14 +234,14 @@ html.desktop-darwin
 .workspace-chip:hover,
 .workspace-chip.open {
   color: var(--text-primary);
-  border-color: var(--text-muted);
+  border-color: var(--border);
   background: var(--bg-primary);
 }
 .workspace-chip--readonly {
   cursor: default;
 }
 .workspace-chip--readonly:hover {
-  border-color: var(--border);
+  border-color: transparent;
   background: var(--bg-tertiary);
   color: var(--text-secondary);
 }
@@ -258,6 +271,7 @@ html.desktop-darwin
 .workspace-switcher-anchor {
   position: relative;
   min-width: 0;
+  margin-left: 8px;
   display: flex;
   align-items: center;
 }
@@ -629,6 +643,13 @@ html.desktop-darwin
   background: var(--bg-primary);
 }
 
+@media (max-width: 900px) {
+  .ai-extensions-trigger span,
+  .account-name {
+    display: none;
+  }
+}
+
 @media (max-width: 768px) {
   .workspace-chip--manager {
     max-width: 132px;
@@ -636,7 +657,7 @@ html.desktop-darwin
 
   .workspace-quick-switcher {
     position: fixed;
-    top: 50px;
+    top: 54px;
     right: 10px;
     left: 10px;
     width: auto;
@@ -647,22 +668,16 @@ html.desktop-darwin
   .workspace-chip--manager {
     max-width: 92px;
   }
-
-  .ai-extensions-trigger span {
-    display: none;
-  }
 }
 
 /* ── Account menu ─────────────────────────── */
 .header-action-sep {
-  width: 1px;
-  height: 20px;
-  margin: 0 5px;
-  background: var(--border);
+  display: none;
 }
 
 .account-menu {
   position: relative;
+  margin-left: 8px;
 }
 
 .account-trigger {
@@ -671,9 +686,9 @@ html.desktop-darwin
   gap: 7px;
   height: 30px;
   max-width: 180px;
-  padding: 0 8px 0 5px;
+  padding: 0 8px 0 4px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-sans);

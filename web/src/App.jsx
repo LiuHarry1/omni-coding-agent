@@ -43,6 +43,7 @@ export default function App() {
 
   useEffect(() => {
     syncHljs()
+    void globalThis.desktop?.setTitleBarTheme?.(theme)
   }, [theme])
 
   useEffect(() => {

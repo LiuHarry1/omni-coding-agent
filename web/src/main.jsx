@@ -12,6 +12,9 @@ document.title = APP_NAME
 if (globalThis.desktop?.platform === 'darwin') {
   document.documentElement.classList.add('desktop-darwin')
 }
+if (globalThis.desktop?.platform === 'win32') {
+  document.documentElement.classList.add('desktop-win32')
+}
 
 function installHighlightTheme(id, href, disabled) {
   const link = document.createElement('link')

@@ -12,15 +12,15 @@
 }
 .session-icon-count {
   position: absolute;
-  top: -3px;
-  right: -3px;
-  min-width: 14px;
-  height: 14px;
+  top: -1px;
+  right: -2px;
+  min-width: 13px;
+  height: 13px;
   padding: 0 3px;
   background: var(--bg-tertiary);
   color: var(--text-secondary);
-  border: 1px solid var(--border-light);
-  font-size: 9.5px;
+  border: 1px solid var(--bg-primary);
+  font-size: 9px;
   font-weight: 600;
   font-family: var(--font-sans);
   border-radius: 7px;

@@ -1,16 +1,17 @@
 /**
- * Pure matchers over a UI Automation snapshot of a Chromium window, ported
- * from cua-driver (MIT, Copyright (c) 2026 Cua AI, Inc.):
+ * Pure matchers over a cua-driver snapshot of a Chromium window, ported from
+ * cua-driver (MIT, Copyright (c) 2026 Cua AI, Inc.):
  * `platform-windows/src/browser_setup_ui.rs` and `browser_consent_ui.rs`.
  *
- * Chromium's native UI is localized, so names are never matched. Elements are
- * bound by control type, supported action, native-vs-renderer boundary,
- * uniqueness, and geometry. A matcher returns `null` when its surface is not
- * there and throws when the tree is ambiguous, so callers never act on a guess.
+ * Chromium's native UI is localized, so names are never matched against
+ * fixed text. Elements are bound by role, supported action, native-vs-renderer
+ * boundary, uniqueness, and geometry. A matcher returns `null` when its
+ * surface is not there and throws when the tree is ambiguous, so callers never
+ * act on a guess.
  */
 
 import { BrowserError } from '../../types.js'
-import type { UiaNode } from './uia-bridge.js'
+import type { CuaElement, CuaFrame, CuaWindowState } from './cua-bridge.js'
 
 export interface SetupDescriptor {
   productName: string
@@ -27,119 +28,177 @@ export const EDGE_SETUP: SetupDescriptor = {
   setupUrl: 'edge://inspect/#remote-debugging',
 }
 
-const CHROMIUM_DIALOG_BUTTON_CLASS = 'MdTextButton'
+type Rect = [number, number, number, number]
 
-function sameUrl(value: string | null, url: string): boolean {
-  return value?.trim().toLowerCase() === url.toLowerCase()
+function rectOf(frame: CuaFrame | undefined): Rect | null {
+  if (!frame || frame.w <= 0 || frame.h <= 0) return null
+  return [frame.x, frame.y, frame.x + frame.w, frame.y + frame.h]
 }
 
-function isActionable(node: UiaNode, action: string): boolean {
-  return node.actions.includes(action) && node.enabled !== false
+function isNative(e: CuaElement): boolean {
+  return !e.in_web_content
+}
+
+function isActionable(e: CuaElement, action: string): boolean {
+  return (e.actions ?? []).includes(action) && e.enabled !== false
 }
 
 /**
- * The committed active tab is the setup page: the one native address field
- * holds its URL and exactly one native document is that page. Chrome also
- * lists background tabs' documents in the native tree, so counting every
- * document (as cua-driver does) would never prove a page here.
+ * The toolbar's editable address field. Chromium lists it before the page,
+ * so it survives a read the page truncates; the tab strip comes after.
  */
-export function setupPageProven(nodes: UiaNode[], d: SetupDescriptor): boolean {
-  const addressFields = nodes.filter(
-    n =>
-      !n.inWebContent &&
-      n.controlType === 'Edit' &&
-      n.actions.includes('set_value') &&
-      sameUrl(n.value, d.setupUrl),
+export function hasNativeAddressField(state: CuaWindowState): boolean {
+  return state.elements.some(
+    e => isNative(e) && e.role === 'Edit' && isActionable(e, 'set_value'),
   )
-  const setupDocuments = nodes.filter(
-    n =>
-      !n.inWebContent &&
-      n.controlType === 'Document' &&
-      sameUrl(n.value, d.setupUrl),
-  )
-  return addressFields.length === 1 && setupDocuments.length === 1
 }
 
-/** The page's one remote-debugging checkbox, once the setup page is proven. */
-export function exactSetupCheckbox(
-  nodes: UiaNode[],
-  d: SetupDescriptor,
-): number | null {
-  if (!setupPageProven(nodes, d)) return null
-  const boxes = nodes.filter(
-    n =>
-      n.inWebContent &&
-      n.controlType === 'CheckBox' &&
-      isActionable(n, 'toggle'),
+/** A normal browser window: a native tab strip and an editable address field. */
+export function isBrowserWindow(state: CuaWindowState): boolean {
+  return nativeTabs(state).length > 0 && hasNativeAddressField(state)
+}
+
+function sameUrl(value: string | undefined, url: string): boolean {
+  return value?.trim().toLowerCase() === url.toLowerCase()
+}
+
+/** Native tabs, deduplicated by geometry (UIA can repeat rows). */
+function nativeTabs(state: CuaWindowState): CuaElement[] {
+  const seen = new Set<string>()
+  return state.elements.filter(e => {
+    const rect = rectOf(e.frame)
+    if (!isNative(e) || e.role !== 'TabItem' || !rect) return false
+    const key = rect.join(',')
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+export function nativeTabCount(state: CuaWindowState): number {
+  return nativeTabs(state).length
+}
+
+/**
+ * The one native control of `role` with `action`. Chromium reports no
+ * keyboard focus through cua-driver, so several matches are ambiguous.
+ */
+export function uniqueNativeActionable(
+  state: CuaWindowState,
+  role: string,
+  action: string,
+): CuaElement | null {
+  const matches = state.elements.filter(
+    e => isNative(e) && e.role === role && isActionable(e, action),
   )
-  if (boxes.length > 1) {
+  if (matches.length > 1) {
+    throw new BrowserError(
+      `multiple native ${role} controls expose the exact ${action} action`,
+    )
+  }
+  return matches[0] ?? null
+}
+
+/**
+ * The selected tab is the setup page: the native address field holds its URL
+ * and a native document is that page. Background tabs' documents are listed
+ * too, so the address field is what binds the page to the selected tab.
+ */
+export function setupPageProven(
+  state: CuaWindowState,
+  d: SetupDescriptor,
+): boolean {
+  const field = uniqueNativeActionable(state, 'Edit', 'set_value')
+  return (
+    field !== null &&
+    sameUrl(field.value, d.setupUrl) &&
+    nativeTabs(state).some(t => t.selected) &&
+    state.elements.some(
+      e => isNative(e) && e.role === 'Document' && sameUrl(e.value, d.setupUrl),
+    )
+  )
+}
+
+/** The document an element belongs to, through `parent_index`. */
+function documentOf(
+  e: CuaElement,
+  byIndex: Map<number, CuaElement>,
+): CuaElement | null {
+  let current: CuaElement | undefined = e
+  for (let hops = 0; current && hops < 50; hops++) {
+    if (current.role === 'Document') return current
+    current =
+      current.parent_index === undefined
+        ? undefined
+        : byIndex.get(current.parent_index)
+  }
+  return null
+}
+
+/**
+ * The page's one remote-debugging checkbox, once the setup page is proven.
+ * Chromium can list the same page twice at different offsets, so checkboxes
+ * are compared by their position inside their own document.
+ */
+export function setupCheckbox(
+  state: CuaWindowState,
+  d: SetupDescriptor,
+): CuaElement | null {
+  if (!setupPageProven(state, d)) return null
+  const byIndex = new Map<number, CuaElement>()
+  for (const e of state.elements) {
+    if (e.element_index !== undefined) byIndex.set(e.element_index, e)
+  }
+  const distinct = new Map<string, CuaElement>()
+  for (const e of state.elements) {
+    const rect = rectOf(e.frame)
+    if (
+      !e.in_web_content ||
+      e.role !== 'CheckBox' ||
+      !isActionable(e, 'toggle') ||
+      !rect
+    ) {
+      continue
+    }
+    const doc = documentOf(e, byIndex)
+    if (doc && !sameUrl(doc.value, d.setupUrl)) continue
+    const origin = rectOf(doc?.frame) ?? [0, 0, 0, 0]
+    const key = [
+      e.label ?? '',
+      rect[0] - origin[0],
+      rect[1] - origin[1],
+      rect[2] - rect[0],
+      rect[3] - rect[1],
+    ].join('|')
+    if (!distinct.has(key)) distinct.set(key, e)
+  }
+  if (distinct.size > 1) {
     throw new BrowserError(
       'multiple web CheckBox controls expose the exact toggle action on the setup page',
     )
   }
-  return boxes[0]?.id ?? null
-}
-
-/**
- * The one native control of `controlType` with `action`. When several match,
- * keyboard focus must single one out.
- */
-export function uniqueNativeActionable(
-  nodes: UiaNode[],
-  controlType: string,
-  action: string,
-): number | null {
-  const matches = nodes.filter(
-    n =>
-      !n.inWebContent &&
-      n.controlType === controlType &&
-      isActionable(n, action),
-  )
-  if (matches.length <= 1) return matches[0]?.id ?? null
-  const focused = matches.filter(n => n.focused)
-  if (focused.length === 1) return focused[0].id
-  throw new BrowserError(
-    `multiple native ${controlType} controls expose the exact ${action} action, ` +
-      'and keyboard focus did not identify exactly one',
-  )
-}
-
-function hasArea(
-  rect: UiaNode['rect'],
-): rect is [number, number, number, number] {
-  return !!rect && rect[0] < rect[2] && rect[1] < rect[3]
-}
-
-/** Native tabs, deduplicated by geometry (UIA can repeat rows). */
-export function nativeTabCount(nodes: UiaNode[]): number {
-  const rects = new Set<string>()
-  for (const n of nodes) {
-    if (!n.inWebContent && n.controlType === 'TabItem' && hasArea(n.rect)) {
-      rects.add(n.rect.join(','))
-    }
-  }
-  return rects.size
+  return [...distinct.values()][0] ?? null
 }
 
 /** The new-tab button: the strict successor of the last tab in the tab row. */
-export function exactNativeNewTabButton(nodes: UiaNode[]): number | null {
+export function exactNativeNewTabButton(
+  state: CuaWindowState,
+): CuaElement | null {
+  const rows = state.elements
   let lastTab = -1
-  nodes.forEach((n, index) => {
-    if (!n.inWebContent && n.controlType === 'TabItem' && hasArea(n.rect))
-      lastTab = index
+  rows.forEach((e, index) => {
+    if (isNative(e) && e.role === 'TabItem' && rectOf(e.frame)) lastTab = index
   })
   if (lastTab < 0) return null
-  const tab = nodes[lastTab]
-  const successor = nodes.slice(lastTab + 1).find(n => n.depth <= tab.depth)
+  const tab = rows[lastTab]
+  const successor = rows.slice(lastTab + 1).find(e => e.depth <= tab.depth)
   if (!successor) return null
-  const overlapsRow =
-    hasArea(tab.rect) &&
-    hasArea(successor.rect) &&
-    tab.rect[1] < successor.rect[3] &&
-    successor.rect[1] < tab.rect[3]
+  const tabRect = rectOf(tab.frame)!
+  const rect = rectOf(successor.frame)
+  const overlapsRow = !!rect && tabRect[1] < rect[3] && rect[1] < tabRect[3]
   if (
-    successor.inWebContent ||
-    successor.controlType !== 'Button' ||
+    !isNative(successor) ||
+    successor.role !== 'Button' ||
     !isActionable(successor, 'invoke') ||
     !overlapsRow
   ) {
@@ -147,110 +206,36 @@ export function exactNativeNewTabButton(nodes: UiaNode[]): number | null {
       'the native tab strip did not expose one exact structural new-tab action',
     )
   }
-  return successor.id
+  return successor
+}
+
+/** The close button inside the selected tab. */
+export function selectedTabCloseButton(
+  state: CuaWindowState,
+): CuaElement | null {
+  const selected = nativeTabs(state).filter(t => t.selected)
+  if (selected.length !== 1 || selected[0].element_index === undefined) {
+    return null
+  }
+  const closes = state.elements.filter(
+    e =>
+      isNative(e) &&
+      e.role === 'Button' &&
+      isActionable(e, 'invoke') &&
+      e.parent_index === selected[0].element_index,
+  )
+  return closes.length === 1 ? closes[0] : null
 }
 
 // ---- Consent prompt ("Allow remote debugging?") ----------------------------
 
-function nodeName(n: UiaNode): string | null {
-  const name = n.name?.trim()
-  return name ? name : null
-}
-
-function isTrustedPromptNode(n: UiaNode): boolean {
-  return !n.inWebContent && n.controlType !== 'Document'
-}
-
-function subtreeEnd(nodes: UiaNode[], root: number): number {
-  const depth = nodes[root].depth
-  for (let i = root + 1; i < nodes.length; i++) {
-    if (nodes[i].depth <= depth) return i
-  }
-  return nodes.length
-}
-
-function hasMatchingPaneAncestor(
-  nodes: UiaNode[],
-  windowIndex: number,
-  name: string,
-): boolean {
-  let descendantDepth = nodes[windowIndex].depth
-  for (let i = windowIndex - 1; i >= 0; i--) {
-    const ancestor = nodes[i]
-    if (ancestor.depth >= descendantDepth) continue
-    descendantDepth = ancestor.depth
-    if (
-      isTrustedPromptNode(ancestor) &&
-      ancestor.controlType === 'Pane' &&
-      nodeName(ancestor) === name
-    ) {
-      return true
-    }
-  }
-  return false
-}
-
-/**
- * A pane-rooted prompt: a trusted native `Text` inside the pane repeats the
- * pane's own name, and the pane wraps no other native window.
- */
-function hasPaneRootedTitleBinding(
-  nodes: UiaNode[],
-  paneIndex: number,
-  name: string,
-): boolean {
-  const descendants = nodes.slice(paneIndex + 1, subtreeEnd(nodes, paneIndex))
-  const hasTitle = descendants.some(
-    n =>
-      isTrustedPromptNode(n) &&
-      n.controlType === 'Text' &&
-      nodeName(n) === name,
-  )
-  const hasNestedWindow = descendants.some(
-    n => isTrustedPromptNode(n) && n.controlType === 'Window',
-  )
-  return hasTitle && !hasNestedWindow
-}
-
-/** [start, end) ranges of native prompt surfaces bound to their own title. */
-export function nativePromptSurfaces(
-  nodes: UiaNode[],
-): Array<[number, number]> {
-  const surfaces: Array<[number, number]> = []
-  nodes.forEach((root, index) => {
-    if (!isTrustedPromptNode(root) || root.depth === 0) return
-    const name = nodeName(root)
-    if (!name) return
-    const end = subtreeEnd(nodes, index)
-    if (root.controlType === 'Window') {
-      if (!hasMatchingPaneAncestor(nodes, index, name)) return
-      const titled = nodes
-        .slice(index + 1, end)
-        .some(
-          n =>
-            isTrustedPromptNode(n) &&
-            n.controlType === 'Text' &&
-            nodeName(n) === name,
-        )
-      if (titled) surfaces.push([index, end])
-    } else if (root.controlType === 'Pane' && root.depth > 1) {
-      if (hasPaneRootedTitleBinding(nodes, index, name))
-        surfaces.push([index, end])
-    }
-  })
-  return surfaces
-}
-
 interface ConsentButton {
-  id: number
-  rect: [number, number, number, number]
-  focused: boolean
+  id: string
+  rect: Rect
+  focused?: boolean
 }
 
-function edgeGap(
-  a: ConsentButton['rect'],
-  b: ConsentButton['rect'],
-): number | null {
+function edgeGap(a: Rect, b: Rect): number | null {
   if (a[1] !== b[1] || a[3] !== b[3]) return null
   if (a[2] <= b[0]) return b[0] - a[2]
   if (b[2] <= a[0]) return a[0] - b[2]
@@ -261,12 +246,12 @@ function edgeGap(
  * Chromium builds this modal from one separated extra action plus the
  * standard OK/Cancel pair. Names are localized and RTL mirrors the row, but
  * adjacency and separation are stable: the standard button next to the extra
- * action is Allow, the other is Cancel, and focus (when the browser is active)
- * must sit on Cancel.
+ * action is Allow, the other is Cancel, and focus (when known) must sit on
+ * Cancel.
  */
 export function selectLanguageIndependentActions(candidates: ConsentButton[]): {
-  allow: number
-  cancel: number
+  allow: string
+  cancel: string
 } {
   if (candidates.length !== 3) {
     throw new BrowserError(
@@ -333,69 +318,35 @@ export function selectLanguageIndependentActions(candidates: ConsentButton[]): {
   return { allow: candidates[allow].id, cancel: candidates[cancel].id }
 }
 
-function dialogButtons(
-  nodes: UiaNode[],
-  [start, end]: [number, number],
-): ConsentButton[] {
-  const buttons: ConsentButton[] = []
-  for (const n of nodes.slice(start + 1, end)) {
-    if (
-      !isTrustedPromptNode(n) ||
-      n.controlType !== 'Button' ||
-      !isActionable(n, 'invoke') ||
-      n.className !== CHROMIUM_DIALOG_BUTTON_CLASS ||
-      !hasArea(n.rect)
-    ) {
-      continue
-    }
-    const rect = n.rect
-    if (buttons.some(b => b.rect.join(',') === rect.join(','))) continue
-    buttons.push({ id: n.id, rect, focused: n.focused })
-  }
-  return buttons
-}
-
 /**
- * Consent actions in one top-level window's snapshot. The matcher expects a
- * prompt nested below a browser window, as cua-driver walks it. A window
- * without a tab strip is the prompt's own top-level window, so its tree is
- * read as if hung below a browser root; a browser window keeps the guard
- * that its own root is never taken for a prompt.
+ * Allow and Cancel tokens when this top-level window is the consent prompt,
+ * else `null`. Chromium shows the prompt as its own window: a complete, fully
+ * native tree whose title is repeated by a native text row, with exactly
+ * three dialog buttons. Translate, password and infobar bubbles fail the
+ * button shape; a browser window fails on its tab strip.
  */
 export function consentActionsInWindow(
-  nodes: UiaNode[],
-): { allow: number; cancel: number } | null {
-  if (nativeTabCount(nodes) > 0) return exactConsentActions(nodes)
-  return exactConsentActions(nodes.map(n => ({ ...n, depth: n.depth + 2 })))
-}
+  state: CuaWindowState,
+): { allow: string; cancel: string } | null {
+  if (state.truncated) return null
+  const rows = [...state.elements, ...(state.observations ?? [])]
+  if (state.elements.some(e => !isNative(e) || e.role === 'TabItem')) {
+    return null
+  }
+  if (rows.some(r => r.role === 'Document')) return null
+  const title = state.window_title?.trim()
+  if (!title) return null
+  const titled = rows.some(r => r.role === 'Text' && r.label?.trim() === title)
+  if (!titled) return null
 
-/**
- * Allow and Cancel of the one native consent prompt, or `null` when none is
- * open. Surfaces without exactly three Chromium buttons (translate, password,
- * or the "controlled by automated software" infobar) are not consent prompts.
- */
-export function exactConsentActions(
-  nodes: UiaNode[],
-): { allow: number; cancel: number } | null {
-  const matches: Array<{
-    actions: { allow: number; cancel: number }
-    key: string
-  }> = []
-  for (const surface of nativePromptSurfaces(nodes)) {
-    const buttons = dialogButtons(nodes, surface)
-    if (buttons.length !== 3) continue
-    const actions = selectLanguageIndependentActions(buttons)
-    const rectOf = (id: number) =>
-      buttons.find(b => b.id === id)!.rect.join(',')
-    // One prompt can bind twice in a walk (a nested surface); its title and
-    // exact button geometry identify it.
-    const key = `${nodeName(nodes[surface[0]])}|${rectOf(actions.allow)}|${rectOf(actions.cancel)}`
-    if (!matches.some(m => m.key === key)) matches.push({ actions, key })
+  const buttons: ConsentButton[] = []
+  for (const e of state.elements) {
+    if (e.role !== 'Button' || !isActionable(e, 'invoke')) continue
+    const rect = rectOf(e.frame)
+    if (!rect) continue
+    if (buttons.some(b => b.rect.join(',') === rect.join(','))) continue
+    buttons.push({ id: e.element_token, rect })
   }
-  if (matches.length > 1) {
-    throw new BrowserError(
-      'multiple bound native Chromium consent prompts exposed structural allow actions',
-    )
-  }
-  return matches[0]?.actions ?? null
+  if (buttons.length !== 3) return null
+  return selectLanguageIndependentActions(buttons)
 }
