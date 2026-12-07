@@ -22,6 +22,9 @@ function isFile(candidate) {
   }
 }
 
+/**
+ * @param {{ packaged?: boolean, resourcesPath?: string, platform?: NodeJS.Platform }} [options]
+ */
 export function resolveBundledCuaDriverPath({
   packaged = false,
   resourcesPath,
@@ -33,6 +36,9 @@ export function resolveBundledCuaDriverPath({
   return isFile(candidate) ? candidate : null
 }
 
+/**
+ * @param {{ homeDir?: string, env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform }} [options]
+ */
 export function resolveInstalledCuaDriverPath({
   homeDir,
   env = process.env,
@@ -61,6 +67,15 @@ export function resolveInstalledCuaDriverPath({
   return isFile(candidate) ? candidate : null
 }
 
+/**
+ * @param {{
+ *   packaged?: boolean,
+ *   resourcesPath?: string,
+ *   homeDir?: string,
+ *   env?: NodeJS.ProcessEnv,
+ *   platform?: NodeJS.Platform,
+ * }} [options]
+ */
 export function resolveCuaDriverBinary(options = {}) {
   return (
     resolveBundledCuaDriverPath(options) ||

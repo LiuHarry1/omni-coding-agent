@@ -198,6 +198,19 @@ export function assertSafeDesktopDataRoot(target, homeDir) {
   return root
 }
 
+/**
+ * @param {string} appRoot
+ * @param {number} port
+ * @param {NodeJS.ProcessEnv} [baseEnv]
+ * @param {{
+ *   packaged?: boolean,
+ *   resourcesPath?: string,
+ *   workspace?: string,
+ *   appDataDir?: string,
+ *   platform?: NodeJS.Platform,
+ *   cuaDriver?: { bin?: string, socket?: string, bundleId?: string },
+ * }} [options]
+ */
 export function buildAgentSpawnEnv(
   appRoot,
   port,
