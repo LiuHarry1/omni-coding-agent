@@ -11,9 +11,10 @@
  * the user's own tabs are never listed, driven, or closed. Disposing a backend
  * closes the tabs it opened and nothing else -- never the user's browser.
  *
- * With `autoSetup` (Windows), the first connection turns remote debugging on
- * and answers Chrome's "Allow remote debugging?" prompt through the embedded
- * cua-driver daemon; see `chrome-setup/remote-debugging.ts`.
+ * When remote debugging is off, the first connection opens the browser's
+ * remote-debugging page (default browser first) and waits for the user to
+ * tick "Allow remote debugging for this browser instance", then for them to
+ * click Allow in the "Allow remote debugging?" prompt.
  */
 
 import * as fs from 'fs'
@@ -23,21 +24,13 @@ import type { Browser } from 'playwright-core'
 import { chromium } from 'playwright-core'
 import { BrowserError, type BrowserBackend } from '../types.js'
 import {
-  acceptConsent,
-  activePortEndpoint,
   CHROME,
   EDGE,
+  defaultBrowserProduct,
+  isEndpointListening,
+  openSetupPage,
   type AttachProduct,
-  dismissConsent,
-  enableRemoteDebugging,
-  findChromeTarget,
-  isBrowserRunning,
-  launchBrowser,
-  openConsentPrompts,
-  type ChromeTarget,
-  type SetupHandle,
-} from './chrome-setup/remote-debugging.js'
-import { UiaUnavailableError } from './chrome-setup/cua-bridge.js'
+} from './attach-launch.js'
 import { createContextBackend } from './isolated.js'
 
 /**
@@ -48,20 +41,15 @@ const CONNECT_WAIT_MS = 45_000
 
 /**
  * How long a connection stays pending on Chrome's "Allow remote debugging?"
- * prompt. Chrome opens a new prompt for every connection attempt and leaves
- * unanswered ones on screen, so a call that stops waiting keeps the attempt
- * alive for the next call instead of starting another.
+ * prompt, and how long an opened setup page waits for its checkbox. Chrome
+ * opens a new prompt for every connection attempt and leaves unanswered ones
+ * on screen, so a call that stops waiting keeps the attempt alive for the
+ * next call instead of starting another.
  */
 const CONSENT_PENDING_MS = 10 * 60_000
 
-/** How long auto setup keeps pressing Allow before it gives the prompt up. */
-const AUTO_CONSENT_MS = 120_000
-
-/** A cold profile can take a while to show its first window. */
-const LAUNCH_WINDOW_TIMEOUT_MS = 30_000
-
-/** A connection still pending this long is waiting on the consent prompt. */
-const CONSENT_PROMPT_DELAY_MS = 500
+/** How often an opened setup page is checked for its endpoint. */
+const SETUP_POLL_MS = 500
 
 export function browserNotRunningMessage(names: string[]): string {
   const list = names.join(' or ')
@@ -73,26 +61,27 @@ export function browserNotRunningMessage(names: string[]): string {
   )
 }
 
-export function noBrowserWindowMessage(names: string[]): string {
-  const list = names.join(' or ')
-  return (
-    `The user's ${list} was opened, but no browser window appeared (it may be showing only its profile picker). ` +
-    `Ask the user to pick their profile or open a ${list} window, then retry.\n` +
-    `Recovery action: stop and ask the user to open a ${list} window; browser tools cannot fix this`
-  )
-}
-
 export const AWAITING_ALLOW_MESSAGE =
   'The browser (Chrome or Edge) is asking the user to allow remote debugging ("Allow remote debugging?"). ' +
   'Ask the user to click Allow in that browser prompt, then retry this browser call once. ' +
   'The connection keeps waiting for them, so do not retry in a loop.\n' +
   'Recovery action: stop and ask the user to click Allow in the browser'
 
+export function awaitingSetupMessage(product: AttachProduct): string {
+  return (
+    `${product.productName} has its remote debugging page (${product.setupUrl}) open. ` +
+    'Ask the user to tick "Allow remote debugging for this browser instance" on that page, ' +
+    'then click Allow when the browser asks "Allow remote debugging?", then retry this browser call once. ' +
+    'The connection keeps waiting for them, so do not retry in a loop.\n' +
+    'Recovery action: stop and ask the user to tick the box and click Allow in the browser'
+  )
+}
+
 export function remoteDebuggingOffMessage(
   products: AttachProduct[] = [CHROME],
 ): string {
-  const names = products.map(p => p.setup.productName).join(' or ')
-  const pages = products.map(p => p.setup.setupUrl).join(' or ')
+  const names = products.map(p => p.productName).join(' or ')
+  const pages = products.map(p => p.setupUrl).join(' or ')
   return (
     `The user's ${names} is not open for remote debugging. Ask the user to open ` +
     `${pages} in that browser (version 144 or newer) and tick ` +
@@ -127,24 +116,48 @@ export function defaultChromeUserDataDir(
 }
 
 export function defaultEdgeUserDataDir(
+  platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir(),
 ): string {
-  const local = env.LOCALAPPDATA ?? path.win32.join(home, 'AppData', 'Local')
-  return path.win32.join(local, 'Microsoft', 'Edge', 'User Data')
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA ?? path.win32.join(home, 'AppData', 'Local')
+    return path.win32.join(local, 'Microsoft', 'Edge', 'User Data')
+  }
+  if (platform === 'darwin') {
+    return path.posix.join(
+      home,
+      'Library',
+      'Application Support',
+      'Microsoft Edge',
+    )
+  }
+  const config = env.XDG_CONFIG_HOME ?? path.posix.join(home, '.config')
+  return path.posix.join(config, 'microsoft-edge')
 }
 
 export type AttachBrowserChoice = 'auto' | 'chrome' | 'edge'
 
-/** Which browsers auto setup tries, in order, with each one's profile. */
-function attachCandidates(
+type AttachCandidate = {
+  product: AttachProduct
+  userDataDir: string
+  defaultDir: string
+}
+
+/**
+ * Which browsers to try, in order, with each one's profile. `auto` puts the
+ * user's default browser first when it is Chrome or Edge.
+ */
+async function attachCandidates(
   choice: AttachBrowserChoice,
   userDataDir: string | undefined,
-): Array<{ product: AttachProduct; userDataDir: string; defaultDir: string }> {
+): Promise<AttachCandidate[]> {
   const chrome = { product: CHROME, defaultDir: defaultChromeUserDataDir() }
   const edge = { product: EDGE, defaultDir: defaultEdgeUserDataDir() }
-  const picked =
-    choice === 'chrome' ? [chrome] : choice === 'edge' ? [edge] : [chrome, edge]
+  let picked = [chrome, edge]
+  if (choice === 'chrome') picked = [chrome]
+  else if (choice === 'edge') picked = [edge]
+  else if ((await defaultBrowserProduct()) === EDGE) picked = [edge, chrome]
   return picked.map(c => ({ ...c, userDataDir: userDataDir ?? c.defaultDir }))
 }
 
@@ -174,13 +187,43 @@ export function readAttachEndpoint(
   return endpoint
 }
 
+/** The first candidate whose `DevToolsActivePort` names a live endpoint. */
+async function findLiveEndpoint(
+  candidates: AttachCandidate[],
+): Promise<string | null> {
+  for (const c of candidates) {
+    let endpoint: string
+    try {
+      endpoint = readAttachEndpoint(c.userDataDir, c.product)
+    } catch {
+      continue
+    }
+    if (await isEndpointListening(endpoint)) return endpoint
+  }
+  return null
+}
+
+/** What a caller that stops waiting tells the model; changes as setup moves on. */
+type AttemptStatus = { message: string }
+
+type Attempt = {
+  key: string
+  browser: Promise<Browser>
+  status: AttemptStatus
+}
+
 let shared: { key: string; browser: Browser } | null = null
-let connecting: { key: string; browser: Promise<Browser> } | null = null
+let connecting: Attempt | null = null
 const browserOf = new WeakMap<BrowserBackend, Browser>()
 
+/**
+ * Share one connection per endpoint. `open` resolves with the browser and the
+ * endpoint it connected to, which becomes the shared key: a setup attempt
+ * starts without one.
+ */
 async function sharedBrowser(
   key: string,
-  open: () => Promise<Browser>,
+  open: (status: AttemptStatus) => Promise<{ browser: Browser; key: string }>,
   waitMs: number,
 ): Promise<Browser> {
   if (shared?.key === key && shared.browser.isConnected()) {
@@ -192,9 +235,10 @@ async function sharedBrowser(
     // open a second prompt.
     void shared?.browser.close().catch(() => {})
     shared = null
-    const attempt = open()
-      .then(browser => {
-        shared = { key, browser }
+    const status: AttemptStatus = { message: AWAITING_ALLOW_MESSAGE }
+    const attempt: Promise<Browser> = open(status)
+      .then(({ browser, key: connectedKey }) => {
+        shared = { key: connectedKey, browser }
         browser.on('disconnected', () => {
           if (shared?.browser === browser) shared = null
         })
@@ -205,17 +249,21 @@ async function sharedBrowser(
       })
     // Nobody may be waiting when the attempt settles.
     attempt.catch(() => {})
-    connecting = { key, browser: attempt }
+    connecting = { key, browser: attempt, status }
   }
+  return waitFor(connecting, waitMs)
+}
+
+async function waitFor(attempt: Attempt, waitMs: number): Promise<Browser> {
   let timer: NodeJS.Timeout | undefined
   const waited = new Promise<never>((_, reject) => {
     timer = setTimeout(
-      () => reject(new BrowserError(AWAITING_ALLOW_MESSAGE)),
+      () => reject(new BrowserError(attempt.status.message)),
       waitMs,
     )
   })
   try {
-    return await Promise.race([connecting.browser, waited])
+    return await Promise.race([attempt.browser, waited])
   } finally {
     clearTimeout(timer)
   }
@@ -244,231 +292,79 @@ async function connect(endpoint: string): Promise<Browser> {
 }
 
 /**
- * Connect and answer Chrome's consent prompt for this exact connection.
- * Chrome on Windows can reject the handshake that was pending while its
- * prompt was open, so after an accepted prompt one fresh dial is allowed.
+ * Remote debugging is off everywhere: open the first installed candidate's
+ * remote-debugging page once, wait for any candidate to publish a live
+ * endpoint (the user ticked the box), then connect and wait for Allow.
  */
-async function connectWithConsent(
-  endpoint: string,
-  target: ChromeTarget,
-): Promise<Browser> {
-  for (let attempt = 1; ; attempt++) {
-    // Without UI Automation the user answers the prompt; keep waiting for them.
-    let manual = false
-    const ignore = await openConsentPrompts(target).catch(err => {
-      if (!(err instanceof UiaUnavailableError)) throw err
-      manual = true
-      return new Set<number>()
-    })
-    let settled = false
-    const pending = chromium.connectOverCDP(endpoint, {
-      timeout: AUTO_CONSENT_MS + 10_000,
-    })
-    pending.then(
-      () => (settled = true),
-      () => (settled = true),
-    )
-    await Promise.race([
-      pending.catch(() => {}),
-      new Promise(resolve => setTimeout(resolve, CONSENT_PROMPT_DELAY_MS)),
-    ])
-    const scan = { ignore, stop: () => settled }
-    let accepted = false
-    const deadline = Date.now() + AUTO_CONSENT_MS
-    while (!manual && !settled && !accepted && Date.now() < deadline) {
-      try {
-        accepted = await acceptConsent(target, 4_000, scan)
-      } catch (err) {
-        if (err instanceof UiaUnavailableError) manual = true
-        // An ambiguous tree can clear up; do not spin on it.
-        else await new Promise(resolve => setTimeout(resolve, 250))
-      }
-    }
-    if (!manual && !settled && !accepted) {
-      await dismissConsent(target, scan).catch(() => false)
-    }
-    try {
-      return await pending
-    } catch (err) {
-      if (accepted && attempt === 1) continue
-      if (!manual) await dismissConsent(target, { ignore }).catch(() => false)
-      throw attachFailed(endpoint, err)
-    }
-  }
-}
-
-async function waitForEndpoint(
-  userDataDir: string,
-  pid: number,
-  timeoutMs: number,
-): Promise<string | null> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const endpoint = await activePortEndpoint(userDataDir, pid)
-    if (endpoint || Date.now() >= deadline) return endpoint
-    await new Promise(resolve => setTimeout(resolve, 200))
-  }
-}
-
-type AttachCandidates = ReturnType<typeof attachCandidates>
-
-/**
- * Find the user's running browser (the first candidate that is open, else
- * open the first installed one), turn remote debugging on if needed, attach. Where UI Automation cannot run
- * (a locked-down machine), the user enables it and clicks Allow instead.
- */
-async function openWithSetup(candidates: AttachCandidates): Promise<Browser> {
-  try {
-    return await setupAndConnect(candidates)
-  } catch (err) {
-    if (!(err instanceof UiaUnavailableError)) throw err
-    return openManually(candidates, err)
-  }
-}
-
-async function openManually(
-  candidates: AttachCandidates,
-  reason: UiaUnavailableError,
-): Promise<Browser> {
-  for (const c of candidates) {
-    let endpoint: string
-    try {
-      endpoint = readAttachEndpoint(c.userDataDir, c.product)
-    } catch {
-      continue
-    }
-    return connect(endpoint)
-  }
-  const running = await Promise.all(
-    candidates.map(c =>
-      isBrowserRunning(c.product, c.userDataDir, c.defaultDir).catch(
-        () => true,
-      ),
-    ),
+async function setupAndConnect(
+  candidates: AttachCandidate[],
+  status: AttemptStatus,
+): Promise<{ browser: Browser; key: string }> {
+  const opened = candidates.find(c =>
+    openSetupPage(c.product, c.userDataDir, c.defaultDir),
   )
-  if (!running.some(Boolean)) {
+  if (!opened) {
     throw new BrowserError(
-      browserNotRunningMessage(
-        candidates.map(c => c.product.setup.productName),
-      ),
+      browserNotRunningMessage(candidates.map(c => c.product.productName)),
     )
   }
-  throw new BrowserError(
-    `Automatic remote-debugging setup is unavailable on this machine (${reason.message}).\n` +
-      remoteDebuggingOffMessage(candidates.map(c => c.product)),
+  status.message = awaitingSetupMessage(opened.product)
+  const deadline = Date.now() + CONSENT_PENDING_MS
+  for (;;) {
+    const endpoint = await findLiveEndpoint(candidates)
+    if (endpoint) {
+      status.message = AWAITING_ALLOW_MESSAGE
+      return { browser: await connect(endpoint), key: endpoint }
+    }
+    if (Date.now() >= deadline) {
+      throw new BrowserError(remoteDebuggingOffMessage([opened.product]))
+    }
+    await new Promise(resolve => setTimeout(resolve, SETUP_POLL_MS))
+  }
+}
+
+async function attachedBrowser(
+  candidates: AttachCandidate[],
+  waitMs: number,
+): Promise<Browser> {
+  const setupKey = `setup:${candidates.map(c => c.userDataDir).join('|')}`
+  // The user may tick the box between calls; the pending setup attempt
+  // connects on its own, so joining it avoids a second Allow prompt.
+  if (connecting?.key === setupKey) return waitFor(connecting, waitMs)
+  const endpoint = await findLiveEndpoint(candidates)
+  if (endpoint) {
+    return sharedBrowser(
+      endpoint,
+      async () => ({ browser: await connect(endpoint), key: endpoint }),
+      waitMs,
+    )
+  }
+  return sharedBrowser(
+    setupKey,
+    status => setupAndConnect(candidates, status),
+    waitMs,
   )
-}
-
-type Located = { target: ChromeTarget; userDataDir: string }
-
-/** The first candidate showing a normal browser window. */
-async function findRunning(
-  candidates: AttachCandidates,
-): Promise<Located | null> {
-  for (const c of candidates) {
-    const found = await findChromeTarget(c.product, c.userDataDir, c.defaultDir)
-    if (found && found !== 'no-window') {
-      return { target: found, userDataDir: c.userDataDir }
-    }
-  }
-  return null
-}
-
-/**
- * Open the first installed candidate's own profile and wait for its window.
- * A browser running only in the background (Edge startup boost) opens a
- * window the same way. Throws when nothing could be opened.
- */
-async function launchAndFind(candidates: AttachCandidates): Promise<Located> {
-  for (const c of candidates) {
-    if (!(await launchBrowser(c.product, c.userDataDir, c.defaultDir))) {
-      continue
-    }
-    const deadline = Date.now() + LAUNCH_WINDOW_TIMEOUT_MS
-    for (;;) {
-      await new Promise(resolve => setTimeout(resolve, 1_000))
-      const found = await findChromeTarget(
-        c.product,
-        c.userDataDir,
-        c.defaultDir,
-      )
-      if (found && found !== 'no-window') {
-        return { target: found, userDataDir: c.userDataDir }
-      }
-      if (Date.now() >= deadline) {
-        throw new BrowserError(
-          noBrowserWindowMessage([c.product.setup.productName]),
-        )
-      }
-    }
-  }
-  throw new BrowserError(
-    browserNotRunningMessage(candidates.map(c => c.product.setup.productName)),
-  )
-}
-
-async function setupAndConnect(candidates: AttachCandidates): Promise<Browser> {
-  const { target, userDataDir } =
-    (await findRunning(candidates)) ?? (await launchAndFind(candidates))
-  let endpoint = await activePortEndpoint(userDataDir, target.pid)
-  let setup: SetupHandle | null = null
-  if (!endpoint) {
-    setup = await enableRemoteDebugging(target)
-    endpoint = await waitForEndpoint(userDataDir, target.pid, 6_000)
-    if (!endpoint) {
-      return setup.abort(
-        new BrowserError(
-          `Remote debugging was switched on, but ${target.product.setup.productName} did not publish its endpoint.\n` +
-            'Recovery action: stop and ask the user to enable remote debugging; browser tools cannot fix this',
-        ),
-      )
-    }
-  }
-  let browser: Browser
-  try {
-    browser = await connectWithConsent(endpoint, target)
-  } catch (err) {
-    if (setup) return setup.abort(err)
-    throw err
-  }
-  await setup?.closeForSuccess().catch(() => {})
-  return browser
 }
 
 export interface AttachedBackendOptions {
   userDataDir?: string
   /** How long this call waits; the attempt itself stays pending longer. */
   connectWaitMs?: number
-  /**
-   * Windows: switch remote debugging on and press Allow in the browser's
-   * consent prompt through UI Automation instead of asking the user to.
-   */
-  autoSetup?: boolean
-  /** Which browser to attach; `auto` prefers Chrome and falls back to Edge. */
+  /** Which browser to attach; `auto` prefers the default browser, then Chrome, then Edge. */
   browser?: AttachBrowserChoice
 }
 
 export async function createAttachedBackend(
   opts: AttachedBackendOptions = {},
 ): Promise<BrowserBackend> {
-  const choice = opts.browser ?? 'auto'
-  const waitMs = opts.connectWaitMs ?? CONNECT_WAIT_MS
-  let browser: Browser
-  if (opts.autoSetup && process.platform === 'win32') {
-    const candidates = attachCandidates(choice, opts.userDataDir)
-    browser = await sharedBrowser(
-      `auto:${candidates.map(c => c.userDataDir).join('|')}`,
-      () => openWithSetup(candidates),
-      waitMs,
-    )
-  } else {
-    const product = choice === 'edge' ? EDGE : CHROME
-    const userDataDir =
-      opts.userDataDir ??
-      (product === EDGE ? defaultEdgeUserDataDir() : defaultChromeUserDataDir())
-    const endpoint = readAttachEndpoint(userDataDir, product)
-    browser = await sharedBrowser(endpoint, () => connect(endpoint), waitMs)
-  }
+  const candidates = await attachCandidates(
+    opts.browser ?? 'auto',
+    opts.userDataDir,
+  )
+  const browser = await attachedBrowser(
+    candidates,
+    opts.connectWaitMs ?? CONNECT_WAIT_MS,
+  )
   const context = browser.contexts()[0]
   if (!context) {
     throw new BrowserError(

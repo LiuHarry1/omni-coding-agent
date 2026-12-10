@@ -198,8 +198,8 @@ export interface BrowserConfig {
    * Which browser the tools drive.
    *   attach    — the user's own running Chrome or Edge over its built-in
    *               remote debugging, no extension; pages load with their real
-   *               logged-in sessions. On Windows the agent enables it and
-   *               answers the Allow prompt itself (default)
+   *               logged-in sessions. The agent opens the remote-debugging
+   *               page; the user ticks its checkbox and clicks Allow (default)
    *   isolated  — a Chrome the agent launches, with its own profile
    *   extension — the user's own Chrome via the bridge extension, so pages load
    *               with their real logged-in sessions; asks for access when it
@@ -214,13 +214,8 @@ export interface BrowserConfig {
    */
   attachUserDataDir?: string
   /**
-   * Attach mode on Windows: turn remote debugging on and press Allow in
-   * Chrome's "Allow remote debugging?" prompt automatically. Default: true.
-   */
-  attachAutoSetup?: boolean
-  /**
    * Attach mode: which of the user's browsers to attach. `auto` (default)
-   * prefers a running Chrome and falls back to a running Edge.
+   * prefers the user's default browser, then Chrome, then Edge.
    */
   attachBrowser?: 'auto' | 'chrome' | 'edge'
   /**

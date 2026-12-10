@@ -423,7 +423,6 @@ async function start(cwd: string, key: string): Promise<Live> {
   if (resolveBrowserMode(config.mode) === 'attach') {
     const backend = await createAttachedBackend({
       userDataDir: config.attachUserDataDir,
-      autoSetup: config.attachAutoSetup !== false,
       browser: config.attachBrowser,
     })
     return {

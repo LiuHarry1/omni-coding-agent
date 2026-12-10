@@ -2,10 +2,10 @@
  * Conformance suite against the attach backend: the user's own running Chrome
  * over its built-in remote debugging.
  *
- * Needs Chrome 144+ running. On Windows auto setup ticks "Allow remote
- * debugging for this browser instance" and clicks Allow; elsewhere tick it at
- * chrome://inspect/#remote-debugging and click Allow by hand. The suite opens
- * and closes its own tabs; the user's tabs are never listed or touched.
+ * Needs Chrome 144+. The backend opens chrome://inspect/#remote-debugging when
+ * remote debugging is off; tick "Allow remote debugging for this browser
+ * instance" there and click Allow by hand. The suite opens and closes its own
+ * tabs; the user's tabs are never listed or touched.
  *
  * Run: npx tsx src/tests/test-browser-attach-live.ts
  * Edge: set ATTACH_BROWSER=edge (default: auto, Chrome first).
@@ -26,11 +26,12 @@ async function main() {
   const server = await startFixtureServer()
   try {
     // Wait for Allow here, so the suite's tool timeouts never include it.
-    console.log(`connecting to ${browser}; auto setup answers the Allow prompt`)
+    console.log(
+      `connecting to ${browser}; tick the remote debugging box and click Allow`,
+    )
     const started = Date.now()
     const warm = await createAttachedBackend({
       connectWaitMs: 180_000,
-      autoSetup: true,
       browser,
     })
     console.log(`attached in ${Date.now() - started} ms`)
@@ -39,7 +40,7 @@ async function main() {
       label: 'attach',
       baseUrl: server.url,
       sessionId: 'browser-attach-live-test',
-      backendFactory: () => createAttachedBackend({ autoSetup: true, browser }),
+      backendFactory: () => createAttachedBackend({ browser }),
     })
     console.log('\nall attach-backend tests passed')
   } finally {

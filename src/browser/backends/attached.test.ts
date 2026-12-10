@@ -9,6 +9,12 @@ const cdp = vi.hoisted(() => ({
     vi.fn<(endpoint: string, opts?: unknown) => Promise<unknown>>(),
 }))
 vi.mock('playwright-core', () => ({ chromium: cdp }))
+vi.mock('./attach-launch.js', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  defaultBrowserProduct: async () => null,
+  isEndpointListening: async () => true,
+  openSetupPage: () => true,
+}))
 
 import {
   AWAITING_ALLOW_MESSAGE,

@@ -36,7 +36,7 @@ ${reuse}Tabs you open here carry the user's cookies and logins. \`browser_tabs\`
         : 'If the user or a skill named a URL, `browser_navigate` there as the first browser call — it opens a new tab.'
     }
 
-Connecting is normally automatic. If a browser error says the browser is not running or remote debugging is off, relay its instructions to the user and stop; do not retry. If it is waiting for the user to allow remote debugging, ask them to click Allow in the browser, then retry once.
+The first connection may need the user. If a browser error says the browser is not running or remote debugging is off, relay its instructions to the user and stop; do not retry. If it says the remote debugging page is open or the browser is waiting for Allow, ask the user to tick "Allow remote debugging for this browser instance" if asked and click Allow, then retry once.
 
 If captcha, 2FA, or payment appears, \`browser_lock\` action \`unlock\`, let them finish, then \`lock\`.`
   }
