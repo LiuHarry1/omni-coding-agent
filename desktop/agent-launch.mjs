@@ -60,19 +60,27 @@ export function runtimeNodeModulesPath(appRoot) {
   return path.join(appRoot, 'dist', 'agent', 'runtime', 'node_modules')
 }
 
+/** Same rule as scripts/stage-cua-driver.cjs, which is not packaged. */
+function computerUseRequested(env) {
+  const value = env.BAIZE_COMPUTER_USE?.trim().toLowerCase()
+  return value === '1' || value === 'true'
+}
+
 /**
- * Packaged: resources/workspace-seed next to the app.
- * Dev: repo deploy/desktop/workspace-seed.
+ * Packaged: resources/workspace-seed next to the app (picked at pack time).
+ * Dev: repo deploy/desktop-computer-use/workspace-seed with
+ * BAIZE_COMPUTER_USE=1, otherwise deploy/desktop/workspace-seed.
  */
 export function resolveWorkspaceSeedDir(
   appRoot,
-  { packaged = false, resourcesPath } = {},
+  { packaged = false, resourcesPath, env = process.env } = {},
 ) {
   if (packaged && resourcesPath) {
     const packed = path.join(resourcesPath, 'workspace-seed')
     if (fs.existsSync(packed)) return packed
   }
-  const dev = path.join(appRoot, 'deploy', 'desktop', 'workspace-seed')
+  const variant = computerUseRequested(env) ? 'desktop-computer-use' : 'desktop'
+  const dev = path.join(appRoot, 'deploy', variant, 'workspace-seed')
   if (fs.existsSync(dev)) return dev
   return null
 }
@@ -234,13 +242,22 @@ export function buildAgentSpawnEnv(
     HOST: '127.0.0.1',
     SERVE_STATIC: '1',
   }
-  const cuaBins = cuaDriverBinDirs(env, platform)
-  if (cuaBins.length > 0) {
-    const key = pathKey(env, platform)
-    const pathWithCua = prependPathEntries(env[key], cuaBins, platform)
-    if (pathWithCua) env[key] = pathWithCua
+  const embedded = Boolean(cuaDriver?.bin && cuaDriver?.socket)
+  // A packaged app without its bundled daemon was packed without computer
+  // use; a per-user Cua install or an inherited variable must not enable it.
+  if (packaged && !embedded) {
+    delete env.CUA_DRIVER_BIN
+    delete env.CUA_DRIVER_EMBEDDED_SOCKET
+    delete env.CUA_DRIVER_HOST_BUNDLE_ID
+  } else {
+    const cuaBins = cuaDriverBinDirs(env, platform)
+    if (cuaBins.length > 0) {
+      const key = pathKey(env, platform)
+      const pathWithCua = prependPathEntries(env[key], cuaBins, platform)
+      if (pathWithCua) env[key] = pathWithCua
+    }
   }
-  if (cuaDriver?.bin && cuaDriver?.socket) {
+  if (embedded) {
     env.CUA_DRIVER_BIN = cuaDriver.bin
     env.CUA_DRIVER_EMBEDDED_SOCKET = cuaDriver.socket
     env.CUA_DRIVER_HOST_BUNDLE_ID = cuaDriver.bundleId || 'com.baize.desktop'
@@ -263,7 +280,11 @@ export function buildAgentSpawnEnv(
   if (appDataDir) {
     env.AI_AGENT_DATA_DIR = appDataDir
   }
-  const seedDir = resolveWorkspaceSeedDir(appRoot, { packaged, resourcesPath })
+  const seedDir = resolveWorkspaceSeedDir(appRoot, {
+    packaged,
+    resourcesPath,
+    env: baseEnv,
+  })
   if (seedDir && env.WORKSPACE_SEED_DIR == null) {
     env.WORKSPACE_SEED_DIR = seedDir
   }

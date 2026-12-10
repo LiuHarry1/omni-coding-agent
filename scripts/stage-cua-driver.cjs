@@ -1,9 +1,11 @@
 /**
- * Copy a cua-driver binary into dist/desktop-resources/cua-driver for Electron.
+ * Stage dist/desktop-resources/cua-driver for Electron.
  *
- * The desktop pack scripts run this before electron-builder. A missing binary
- * still creates the directory so packaging can continue; the app then falls
- * back to the per-user install path.
+ * The desktop pack scripts run this before electron-builder. Computer use is
+ * a pack-time choice: only with BAIZE_COMPUTER_USE=1 is a cua-driver binary
+ * copied in, and a packaged app without one never starts cua-driver.
+ * Otherwise the directory is emptied, so a binary from an earlier
+ * computer-use pack cannot leak into this one.
  *
  *   node scripts/stage-cua-driver.cjs [--target darwin-arm64|darwin-x64|win32-x64|linux-x64]
  *
@@ -35,13 +37,12 @@ function parseArgs(argv = process.argv.slice(2)) {
   return target
 }
 
-function defaultSource(target) {
-  if (process.env.CUA_DRIVER_BIN?.trim())
-    return process.env.CUA_DRIVER_BIN.trim()
+function defaultSource(target, env = process.env) {
+  if (env.CUA_DRIVER_BIN?.trim()) return env.CUA_DRIVER_BIN.trim()
   const platform = target.split('-')[0]
   if (platform !== process.platform) return null
   if (platform === 'win32') {
-    const local = process.env.LOCALAPPDATA
+    const local = env.LOCALAPPDATA
     if (!local) return null
     return path.join(
       local,
@@ -66,34 +67,61 @@ function thinDarwin(source, destination, arch) {
   return result.status === 0
 }
 
-function stage(target) {
-  fs.mkdirSync(stageRoot, { recursive: true })
+function computerUseRequested(env = process.env) {
+  const value = env.BAIZE_COMPUTER_USE?.trim().toLowerCase()
+  return value === '1' || value === 'true'
+}
+
+function stage(target, { env = process.env, dir = stageRoot } = {}) {
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(dir, { recursive: true })
+  if (!computerUseRequested(env)) {
+    fs.writeFileSync(
+      path.join(dir, 'manifest.json'),
+      JSON.stringify({ present: false, target, computerUse: false }, null, 2) +
+        '\n',
+    )
+    console.log(
+      '[stage-cua-driver] computer use off: cua-driver not bundled (set BAIZE_COMPUTER_USE=1 to bundle it)',
+    )
+    return false
+  }
   const platform = target.split('-')[0]
   const arch = target.split('-')[1]
   const executable = platform === 'win32' ? 'cua-driver.exe' : 'cua-driver'
-  const destination = path.join(stageRoot, executable)
-  const source = defaultSource(target)
+  const destination = path.join(dir, executable)
+  const source = defaultSource(target, env)
   if (!source || !fs.existsSync(source)) {
-    fs.writeFileSync(
-      path.join(stageRoot, 'manifest.json'),
-      JSON.stringify({ present: false, target }, null, 2) + '\n',
+    throw new Error(
+      `BAIZE_COMPUTER_USE is set but no cua-driver binary was found for ${target}` +
+        (source ? ` at ${source}` : '') +
+        '; install cua-driver or set CUA_DRIVER_BIN',
     )
-    console.warn(
-      `[stage-cua-driver] no binary for ${target}; desktop will use the per-user install if one exists`,
-    )
-    return
   }
-  fs.rmSync(destination, { force: true })
   const thinned = platform === 'darwin' && thinDarwin(source, destination, arch)
   if (!thinned) fs.copyFileSync(source, destination)
   fs.chmodSync(destination, 0o755)
   fs.writeFileSync(
-    path.join(stageRoot, 'manifest.json'),
-    JSON.stringify({ present: true, target, source, thinned }, null, 2) + '\n',
+    path.join(dir, 'manifest.json'),
+    JSON.stringify(
+      { present: true, target, source, thinned, computerUse: true },
+      null,
+      2,
+    ) + '\n',
   )
   console.log(
     `[stage-cua-driver] ${thinned ? 'thinned' : 'copied'} ${source} -> ${destination}`,
   )
+  return true
 }
 
-stage(parseArgs())
+module.exports = { computerUseRequested, parseArgs, stage, stageRoot }
+
+if (require.main === module) {
+  try {
+    stage(parseArgs())
+  } catch (error) {
+    console.error(`[stage-cua-driver] ${error.message || error}`)
+    process.exit(1)
+  }
+}

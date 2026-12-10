@@ -1,0 +1,81 @@
+{
+  "models": {
+    "large": {
+      "provider": "anthropic",
+      "baseURL": "http://localhost:4141/v1",
+      "model": "claude-opus-5.5"
+    },
+    "medium": {
+      "provider": "anthropic",
+      "baseURL": "http://localhost:4141/v1",
+      "model": "claude-opus-5.5"
+    },
+    "small": {
+      "provider": "anthropic",
+      "baseURL": "http://localhost:4141/v1",
+      "model": "claude-sonnet-5.5"
+    }
+  },
+  "compaction": {
+    "enabled": true,
+    "contextWindow": 200000,
+    "microCompactKeepRecent": 5,
+    "maxFilesToRestore": 5,
+    "maxTokensPerFile": 5000,
+    "fileBudget": 50000,
+    "timeBasedMicroEnabled": true,
+    "timeBasedMicroGapMinutes": 5
+  },
+  "sessionMemory": {
+    "enabled": true,
+    "minimumTokensToInit": 10000,
+    "minimumTokensBetweenUpdate": 20000,
+    "toolCallsBetweenUpdates": 15,
+    "cacheSafe": true,
+    "modelTier": "small",
+    "compactMinTokens": 10000,
+    "compactMaxTokens": 40000,
+    "compactMinTextMessages": 5
+  },
+  "autoMemory": {
+    "enabled": true,
+    "prefetchEnabled": true,
+    "cacheSafe": true,
+    "modelTier": "small",
+    "prefetchModelTier": "small"
+  },
+  "agents": {
+    "picker": {
+      "modes": ["agent"],
+      "primaries": ["assistant", "browser"]
+    },
+    "default": {
+      "mode": "agent",
+      "agentType": "assistant"
+    }
+  },
+  "browser": {
+    "mode": "attach",
+    "relayPort": 8766,
+    "enabled": true
+  },
+  "permissions": {
+    "defaultMode": "bypassPermissions"
+  },
+  "mcpServers": {
+  },
+  "disabledTools": [
+    "cua-driver_get_browser_state",
+    "cua-driver_browser_prepare",
+    "cua-driver_browser_navigate",
+    "cua-driver_browser_motion_policy",
+    "cua-driver_browser_click",
+    "cua-driver_browser_type",
+    "cua-driver_browser_select",
+    "cua-driver_browser_dialog",
+    "cua-driver_browser_set_input_files",
+    "cua-driver_browser_download",
+    "cua-driver_browser_pointer",
+    "cua-driver_install_extension"
+  ]
+}

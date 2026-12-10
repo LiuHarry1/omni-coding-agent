@@ -28,6 +28,7 @@ import {
 import {
   CUA_HOST_BUNDLE_ID,
   embeddedCuaSocketPath,
+  resolveBundledCuaDriverPath,
   resolveCuaDriverBinary,
 } from './cua-embed.mjs'
 
@@ -161,9 +162,22 @@ function hostPermissionGranted(bin, socket) {
 /**
  * Start cua-driver as a direct child of this app. Embedded mode keeps
  * Accessibility and Screen Recording on Baize instead of CuaDriver.app.
- * Returns null when no binary is available; MCP then uses PATH.
+ * A packaged app uses only its bundled binary: computer use is chosen at pack
+ * time, so a per-user Cua install must not turn it on. Returns null when no
+ * binary is available.
  */
 async function startEmbeddedCua(appDataDir) {
+  if (app.isPackaged) {
+    if (
+      !resolveBundledCuaDriverPath({
+        packaged: true,
+        resourcesPath: process.resourcesPath,
+      })
+    ) {
+      process.stderr.write('[desktop] computer use not bundled\n')
+      return null
+    }
+  }
   const bin = resolveCuaDriverBinary({
     packaged: app.isPackaged,
     resourcesPath: process.resourcesPath,

@@ -281,6 +281,42 @@ describe('desktop agent environment', () => {
     expect(env.CUA_DRIVER_HOST_BUNDLE_ID).toBe('com.baize.desktop')
   })
 
+  it('keeps cua-driver out of a packaged app packed without computer use', () => {
+    const inherited = {
+      LOCALAPPDATA: 'C:\\Users\\example\\AppData\\Local',
+      Path: 'C:\\Windows\\System32',
+      CUA_DRIVER_BIN: 'C:\\stale\\cua-driver.exe',
+      CUA_DRIVER_EMBEDDED_SOCKET: '\\\\.\\pipe\\stale',
+      CUA_DRIVER_HOST_BUNDLE_ID: 'com.stale',
+    }
+    const env = buildAgentSpawnEnv('/missing-app-root', 4567, inherited, {
+      packaged: true,
+      platform: 'win32',
+    }) as NodeJS.ProcessEnv
+    expect(env.Path).toBe('C:\\Windows\\System32')
+    expect(env.CUA_DRIVER_BIN).toBeUndefined()
+    expect(env.CUA_DRIVER_EMBEDDED_SOCKET).toBeUndefined()
+    expect(env.CUA_DRIVER_HOST_BUNDLE_ID).toBeUndefined()
+
+    const withCua = buildAgentSpawnEnv('/missing-app-root', 4567, inherited, {
+      packaged: true,
+      platform: 'win32',
+      cuaDriver: {
+        bin: 'C:\\Baize\\resources\\cua-driver\\cua-driver.exe',
+        socket: '\\\\.\\pipe\\baize-cua-driver',
+      },
+    }) as NodeJS.ProcessEnv
+    expect(withCua.Path).toBe(
+      'C:\\Users\\example\\AppData\\Local\\Programs\\Cua\\cua-driver\\bin;C:\\Windows\\System32',
+    )
+    expect(withCua.CUA_DRIVER_BIN).toBe(
+      'C:\\Baize\\resources\\cua-driver\\cua-driver.exe',
+    )
+    expect(withCua.CUA_DRIVER_EMBEDDED_SOCKET).toBe(
+      '\\\\.\\pipe\\baize-cua-driver',
+    )
+  })
+
   it('prefers the bundled cua-driver binary over a per-user install', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cua-embed-'))
     const resources = path.join(root, 'Resources')

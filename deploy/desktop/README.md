@@ -34,7 +34,7 @@
 }
 ```
 
-页面上出现 Work Assistant 和 Browser Automation，新会话默认 Work Assistant；后端是 `permissionMode=agent` + `agentType=assistant|browser`。Work Assistant 的 `browser_*` 依赖 `browser.enabled: true`，`cua-driver_*` 依赖 `mcpServers.cua-driver`。
+页面上出现 Work Assistant 和 Browser Automation，新会话默认 Work Assistant；后端是 `permissionMode=agent` + `agentType=assistant|browser`。Work Assistant 的 `browser_*` 依赖 `browser.enabled: true`，`cua-driver_*` 依赖 `mcpServers.cua-driver`，且只在带电脑操作的安装包里可用（见下文“电脑操作（cua-driver）”）。
 
 ### 改成全功能 coding
 
@@ -100,6 +100,44 @@ npm run check:ripgrep -- --target darwin-arm64
 ```
 
 发行资源同时包含上游的 `LICENSE-MIT` 和 `UNLICENSE`。
+
+### 电脑操作（cua-driver）
+
+是否带电脑操作在打包时决定。`scripts/stage-cua-driver.cjs` 只有在设置了
+`BAIZE_COMPUTER_USE=1` 时才把 cua-driver 放进 `resources/cua-driver`；
+否则清空该目录。安装包里没有 cua-driver 时，桌面版不会启动 daemon，
+macOS 上也不会请求辅助功能和屏幕录制权限，并且不会使用用户自己安装的
+Cua（`%LOCALAPPDATA%\Programs\Cua` 或 `~/.local/bin`）。浏览器自动化不依赖
+cua-driver，两种安装包都能用。
+
+```powershell
+npm run desktop:pack:win                              # 默认：不带 cua-driver
+$env:BAIZE_COMPUTER_USE=1; npm run desktop:pack:win   # 带 cua-driver
+```
+
+```bash
+BAIZE_COMPUTER_USE=1 npm run desktop:pack:mac:arm64
+```
+
+设置了 `BAIZE_COMPUTER_USE=1` 但找不到 cua-driver 二进制时打包会失败；
+可用 `CUA_DRIVER_BIN` 指定来源。开发态（`npm run desktop:start`）不受影响，
+仍会使用本机安装的 cua-driver。
+
+两种安装包使用不同的 seed：带电脑操作时打包
+[`../desktop-computer-use/workspace-seed`](../desktop-computer-use/workspace-seed)，
+默认打包本目录的 `workspace-seed`。开发态同样按 `BAIZE_COMPUTER_USE` 选择。
+
+本目录的 seed 需手动去掉电脑操作相关内容（`workspace-seed/.ai-agent/`）：
+
+1. 删掉 `settings.local.json` 里的 `mcpServers.cua-driver`。
+2. 删掉 `agents/assistant.md` 和 `skills/desktop-gui/`。
+3. 在 `settings.json` 和 `settings.local.json` 里把 `agents.default.agentType`
+   改为 `browser`，并从 `agents.picker.primaries` 去掉 `assistant`。
+4. `settings.json` 里 `disabledTools` 中的 `cua-driver_*` 条目无害，可留可删。
+
+seed 只拷进新工作区；已经初始化过的工作区仍保留旧的 `assistant.md` 和
+MCP 配置。安装包不带 cua-driver 时，该 MCP 启动失败，agent 照常运行，只是没有
+`cua-driver_*` 工具。
 
 ## 验收清单
 

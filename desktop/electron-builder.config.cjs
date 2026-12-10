@@ -7,6 +7,13 @@
  */
 
 const brand = require('../brand.json')
+const { computerUseRequested } = require('../scripts/stage-cua-driver.cjs')
+
+// A computer-use pack ships the seed that wires up cua-driver; see
+// deploy/desktop/README.md.
+const workspaceSeed = computerUseRequested()
+  ? 'deploy/desktop-computer-use/workspace-seed'
+  : 'deploy/desktop/workspace-seed'
 
 // GitHub electron releases often stall in CN (got request timeout). Override with ELECTRON_MIRROR.
 const electronMirror =
@@ -39,7 +46,7 @@ module.exports = {
   ],
   extraResources: [
     {
-      from: 'deploy/desktop/workspace-seed',
+      from: workspaceSeed,
       to: 'workspace-seed',
       filter: ['**/*'],
     },
