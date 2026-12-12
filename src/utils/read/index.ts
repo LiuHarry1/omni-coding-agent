@@ -9,6 +9,7 @@ import {
   PDF_MAX_PAGES_PER_READ,
 } from '../../constants/api_limits.js'
 import type { Message, UserContentPart } from '../../core/types.js'
+import { createMetaUserMessage } from '../../core/message-factory.js'
 import { resolvePath } from '../../tools/utils.js'
 import { coerceSanitizedProjectsPath } from '../../session/paths.js'
 import {
@@ -142,7 +143,7 @@ async function buildPdfDocumentFollowUp(
       filename: path.basename(output.file.filePath),
     },
   ]
-  return { role: 'user', content: parts, isMeta: true }
+  return createMetaUserMessage(parts)
 }
 
 export async function readFileCore(
@@ -340,7 +341,7 @@ export async function buildImageFollowUp(
       mediaType: output.file.mediaType,
     },
   ]
-  return { role: 'user', content: parts, isMeta: true }
+  return createMetaUserMessage(parts)
 }
 
 /** Format Read output as tool result string (for agent tool execute / LLM path). */

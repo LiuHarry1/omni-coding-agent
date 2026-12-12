@@ -3,7 +3,7 @@
  * (Claude Code `utils/attachments.ts` getQueuedCommandAttachments and
  * `utils/messages.ts` wrapCommandText).
  */
-import { randomUUID } from 'crypto'
+import { createAttachmentMessage } from '../../core/message-factory.js'
 import type { AttachmentMessage, Message } from '../../core/types.js'
 import { isAttachmentMessage } from '../../core/types.js'
 import {
@@ -49,13 +49,7 @@ export function takeQueuedCommands(
     hasBetweenTurnProcessing() ? 'next' : 'later',
   )
   const messages = getQueuedCommandAttachments(commands).map(
-    (attachment): AttachmentMessage => ({
-      type: 'attachment',
-      attachment,
-      uuid: randomUUID(),
-      timestamp: new Date().toISOString(),
-      isMeta: true,
-    }),
+    createAttachmentMessage,
   )
   if (commands.length > 0) removeFromQueue(sessionId, commands)
   return { commands, messages }

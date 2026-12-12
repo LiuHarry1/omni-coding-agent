@@ -15,6 +15,7 @@
 
 import { tool } from 'ai'
 import { z } from 'zod'
+import { createMetaUserMessage } from '../../core/message-factory.js'
 import type {
   AgentDefinition,
   ToolContext,
@@ -172,9 +173,7 @@ export function createSkillTool(
                 body: uiBody(combined),
                 body_chars: combined.length,
               },
-              newMessages: [
-                { role: 'user' as const, content: combined, isMeta: true },
-              ],
+              newMessages: [createMetaUserMessage(combined)],
             }
           }
 

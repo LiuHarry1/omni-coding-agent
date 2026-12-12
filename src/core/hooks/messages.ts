@@ -1,16 +1,6 @@
-import { randomUUID } from 'crypto'
-import type { Attachment, AttachmentMessage } from '../types.js'
+import { createAttachmentMessage } from '../message-factory.js'
+import type { AttachmentMessage } from '../types.js'
 import type { AggregatedHookResult } from './types.js'
-
-function attachmentMessage(attachment: Attachment): AttachmentMessage {
-  return {
-    type: 'attachment',
-    attachment,
-    uuid: randomUUID(),
-    timestamp: new Date().toISOString(),
-    isMeta: true,
-  }
-}
 
 export function hookStoppedMessage(result: AggregatedHookResult): string {
   return result.stopReason || 'Execution stopped by hook'
@@ -34,7 +24,7 @@ export function hookResultMessages(
   if (options.blockingErrors) {
     for (const blockingError of result.blockingErrors) {
       messages.push(
-        attachmentMessage({
+        createAttachmentMessage({
           type: 'hook_blocking_error',
           hookName: result.hookName,
           blockingError,
@@ -45,7 +35,7 @@ export function hookResultMessages(
   if (options.outputs) {
     for (const content of result.outputs) {
       messages.push(
-        attachmentMessage({
+        createAttachmentMessage({
           type: 'hook_success',
           hookName: result.hookName,
           content,
@@ -55,7 +45,7 @@ export function hookResultMessages(
   }
   if (result.additionalContexts.length > 0) {
     messages.push(
-      attachmentMessage({
+      createAttachmentMessage({
         type: 'hook_additional_context',
         hookName: result.hookName,
         content: result.additionalContexts,
@@ -64,7 +54,7 @@ export function hookResultMessages(
   }
   if (result.preventContinuation) {
     messages.push(
-      attachmentMessage({
+      createAttachmentMessage({
         type: 'hook_stopped_continuation',
         hookName: result.hookName,
         message: hookStoppedMessage(result),

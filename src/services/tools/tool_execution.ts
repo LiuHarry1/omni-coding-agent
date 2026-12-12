@@ -12,6 +12,7 @@ import type {
   ToolResultContentBlockParam,
 } from '../../core/types.js'
 import type { WireEmitter } from '../../core/wire-emitter.js'
+import { createToolMessage } from '../../core/message-factory.js'
 import { formatToolError } from '../../core/agent/toolErrors.js'
 import { defaultRegistry } from '../../core/tool-registry.js'
 import {
@@ -302,22 +303,21 @@ export async function executeOneTool(
 export function buildToolMessage(
   results: readonly ExecutedToolResult[],
 ): ToolMessage {
-  return {
-    role: 'tool',
-    content: results.map(tr => ({
-      type: 'tool-result' as const,
+  return createToolMessage(
+    results.map(tr => ({
+      type: 'tool-result',
       toolCallId: tr.toolCallId,
       toolName: tr.toolName,
       output: tr.resultBlocks
         ? {
-            type: 'content' as const,
+            type: 'content',
             value: blocksToToolResultOutputParts(tr.resultBlocks),
           }
-        : { type: 'text' as const, value: tr.result },
+        : { type: 'text', value: tr.result },
       ...(tr.toolUseResult !== undefined
         ? { toolUseResult: tr.toolUseResult }
         : {}),
       ...(tr.isError ? { isError: true } : {}),
     })),
-  }
+  )
 }

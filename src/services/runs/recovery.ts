@@ -1,5 +1,9 @@
 import { randomUUID } from 'crypto'
 import { EventBus } from '../../core/event-bus.js'
+import {
+  createAssistantMessage,
+  createToolMessage,
+} from '../../core/message-factory.js'
 import { parseCloudEnvironmentId } from '../../execution/providers/cloud/cloud-provider.js'
 import type {
   AssistantContentPart,
@@ -214,11 +218,7 @@ export function repairUncheckpointedRunEvents(
         input: call.input,
       }),
     )
-    const assistant: Message = {
-      role: 'assistant',
-      uuid: randomUUID(),
-      content,
-    }
+    const assistant = createAssistantMessage(content, { uuid: randomUUID() })
     messages.push(assistant)
     appendMessage(state.sessionId, assistant)
     for (const [toolCallId] of missingCalls) existingCalls.add(toolCallId)
@@ -251,11 +251,9 @@ export function repairUncheckpointedRunEvents(
     }
   }
   if (recoveredResults.length > 0) {
-    const toolMessage: Message = {
-      role: 'tool',
+    const toolMessage = createToolMessage(recoveredResults, {
       uuid: randomUUID(),
-      content: recoveredResults,
-    }
+    })
     messages.push(toolMessage)
     appendMessage(state.sessionId, toolMessage)
   }
@@ -319,11 +317,11 @@ export function repairUnknownToolOutcomes(
       toolMessageUuid = next.uuid
     } else {
       toolMessageUuid = randomUUID()
-      messages.splice(i + 1, 0, {
-        role: 'tool',
-        uuid: toolMessageUuid,
-        content: results,
-      })
+      messages.splice(
+        i + 1,
+        0,
+        createToolMessage(results, { uuid: toolMessageUuid }),
+      )
       i++
     }
     appendUnknownToolResults(

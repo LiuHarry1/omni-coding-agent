@@ -103,6 +103,8 @@ describe('durable run semantic recovery', () => {
       ) {
         throw new Error('unknown result was not replayed')
       }
+      expect(tool.uuid).toEqual(expect.any(String))
+      expect(restoredTool.uuid).toBe(tool.uuid)
       expect(restoredTool.content[0]?.toolUseResult).toEqual({
         status: 'unknown',
         reason: 'worker_lost',
@@ -148,7 +150,11 @@ describe('durable run semantic recovery', () => {
         unknown: 1,
         throughSeq: 1,
       })
-      expect(messages).toHaveLength(2)
+      expect(messages).toMatchObject([
+        { role: 'assistant', uuid: expect.any(String) },
+        { role: 'tool', uuid: expect.any(String) },
+      ])
+      expect(messages[0]).not.toHaveProperty('timestamp')
       const tool = messages[1]
       if (!tool || !isRoleMessage(tool) || tool.role !== 'tool') {
         throw new Error('unknown event result was not reconstructed')
@@ -159,7 +165,9 @@ describe('durable run semantic recovery', () => {
       })
 
       forgetSession(sessionId)
-      expect(getSession(sessionId, { agentHome })?.messages).toHaveLength(2)
+      expect(
+        getSession(sessionId, { agentHome })?.messages.map(m => m.uuid),
+      ).toEqual(messages.map(m => m.uuid))
     }))
 
   it('scans a non-terminal sidecar and resumes it with a new attempt', async () =>

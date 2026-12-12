@@ -1,7 +1,8 @@
 /**
  * Plan mode attachments.
  */
-import type { Message, ToolUseContext, UserMessage } from '../../core/types.js'
+import type { Message, ToolUseContext } from '../../core/types.js'
+import { createMetaUserMessage } from '../../core/message-factory.js'
 import { isAttachmentMessage } from '../../core/types.js'
 import type { Attachment } from './types.js'
 import {
@@ -187,10 +188,6 @@ export function getAskModeExitAttachment(
   return []
 }
 
-function attachmentToMessage(text: string): UserMessage {
-  return { role: 'user', content: text, isMeta: true }
-}
-
 /** Follow-up messages injected after ExitPlanMode approval (after tool result). */
 export function buildPlanApprovedFollowUps(
   planFilePath: string,
@@ -200,12 +197,12 @@ export function buildPlanApprovedFollowUps(
     ? ` The plan file is located at ${planFilePath} if you need to reference it.`
     : ''
   return [
-    attachmentToMessage(`<system-reminder>
+    createMetaUserMessage(`<system-reminder>
 ## Exited Plan Mode
 
 You have exited plan mode. You can now make edits, run tools, and take actions.${planReference}
 </system-reminder>`),
-    attachmentToMessage(`<system-reminder>
+    createMetaUserMessage(`<system-reminder>
 ## Plan Approved — Begin Implementation Now
 
 The user clicked **Build** and approved your plan. You are in Agent mode with full tool access.

@@ -12,6 +12,8 @@ import type {
   TodoItem,
 } from '../../core/types.js'
 import { isRoleMessage } from '../../core/types.js'
+import { createUserMessage } from '../../core/message-factory.js'
+import { prepareMessagesForApi } from '../../core/agent/prepareMessagesForApi.js'
 import {
   runForkedAgent,
   type CacheSafeParams,
@@ -33,17 +35,6 @@ import {
   sliceMessagesToKeep,
   type KeepIndexConfig,
 } from '../session-memory/keepIndex.js'
-import {
-  ensureToolResultPairing,
-  inlineReasoningAsText,
-  projectMessagesForApi,
-  regroupToolResults,
-} from '../../core/agent/messageSanitize.js'
-import {
-  expandAttachmentMessagesForAPI,
-  mergeAdjacentUserMessages,
-  smooshSystemReminderSiblings,
-} from '../../utils/messages.js'
 
 export type { CompactEnrichment } from './post-compact-attachments.js'
 
@@ -555,7 +546,7 @@ async function generateSummaryFallback(
   system: string,
 ): Promise<string> {
   const conversation = stripMediaForSummary(
-    prepareSummaryMessages(messages, provider),
+    prepareMessagesForApi(messages, provider),
   )
   const result = await generateText({
     model: provider.chatModel(model),
@@ -563,34 +554,12 @@ async function generateSummaryFallback(
     maxOutputTokens: COMPACT_MAX_OUTPUT_TOKENS,
     messages: [
       ...conversation,
-      {
-        role: 'user',
-        content:
-          'Compact the complete agent conversation above into the requested structured summary.',
-      },
+      createUserMessage(
+        'Compact the complete agent conversation above into the requested structured summary.',
+      ),
     ],
   })
   return result.text
-}
-
-function prepareSummaryMessages(
-  messages: Message[],
-  provider: IProvider,
-): RoleMessage[] {
-  return projectMessagesForApi(
-    ensureToolResultPairing(
-      smooshSystemReminderSiblings(
-        mergeAdjacentUserMessages(
-          regroupToolResults(
-            expandAttachmentMessagesForAPI(
-              inlineReasoningAsText(messages, provider),
-            ),
-          ),
-        ),
-      ),
-    ),
-    provider,
-  )
 }
 
 // ── Post-compact message construction ───────────────────
@@ -613,11 +582,7 @@ function buildPostCompactMessages(
     recentMessagesPreserved,
   })
   return [
-    ensureMessageUuid({
-      role: 'user',
-      content,
-      isCompactSummary: true,
-    }),
+    ensureMessageUuid(createUserMessage(content, { isCompactSummary: true })),
   ]
 }
 

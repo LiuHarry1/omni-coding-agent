@@ -12,6 +12,11 @@ import type {
   UserMessage,
 } from '../core/types.js'
 import { isAttachmentMessage, isRoleMessage } from '../core/types.js'
+import {
+  createMetaUserMessage,
+  createToolMessage,
+  createUserMessage,
+} from '../core/message-factory.js'
 import type { Attachment } from './attachments/types.js'
 import { attachmentToMessages } from './attachments/attachment-to-messages.js'
 import {
@@ -55,10 +60,6 @@ export function wrapMessagesInSystemReminder(
     })
     return { ...msg, content: wrappedContent }
   })
-}
-
-function metaUserMessage(content: string): UserMessage {
-  return { role: 'user', content, isMeta: true }
 }
 
 function severitySymbol(severity: Diagnostic['severity']): string {
@@ -113,7 +114,7 @@ function getPlanModeInstructions(
           planExists: attachment.planExists,
         })
       : sparsePlanReminder(attachment.planFilePath)
-  return wrapMessagesInSystemReminder([metaUserMessage(content)])
+  return wrapMessagesInSystemReminder([createMetaUserMessage(content)])
 }
 
 function normalizeAttachmentForAPI(attachment: Attachment): UserMessage[] {
@@ -131,7 +132,7 @@ function normalizeAttachmentForAPI(attachment: Attachment): UserMessage[] {
       if (attachment.files.length === 0) return []
       const diagnosticSummary = formatDiagnosticsSummary(attachment.files)
       return wrapMessagesInSystemReminder([
-        metaUserMessage(
+        createMetaUserMessage(
           `<new-diagnostics>The following new diagnostic issues were detected:\n\n${diagnosticSummary}</new-diagnostics>`,
         ),
       ])
@@ -142,7 +143,7 @@ function normalizeAttachmentForAPI(attachment: Attachment): UserMessage[] {
 
     case 'plan_mode_reentry':
       return wrapMessagesInSystemReminder([
-        metaUserMessage(`## Re-entering Plan Mode
+        createMetaUserMessage(`## Re-entering Plan Mode
 
 You are returning to plan mode after having previously exited it. A plan file exists at ${attachment.planFilePath} from your previous planning session.
 
@@ -159,12 +160,12 @@ Treat this as a fresh planning session. Do not assume the existing plan is relev
 
     case 'ask_mode':
       return wrapMessagesInSystemReminder([
-        metaUserMessage(askModeInstructions()),
+        createMetaUserMessage(askModeInstructions()),
       ])
 
     case 'ask_mode_exit':
       return wrapMessagesInSystemReminder([
-        metaUserMessage(ASK_MODE_EXIT_INSTRUCTIONS),
+        createMetaUserMessage(ASK_MODE_EXIT_INSTRUCTIONS),
       ])
 
     case 'plan_mode_exit': {
@@ -172,7 +173,7 @@ Treat this as a fresh planning session. Do not assume the existing plan is relev
         ? ` The plan file is located at ${attachment.planFilePath} if you need to reference it.`
         : ''
       return wrapMessagesInSystemReminder([
-        metaUserMessage(`## Exited Plan Mode
+        createMetaUserMessage(`## Exited Plan Mode
 
 You have exited plan mode. You can now make edits, run tools, and take actions.${planReference}`),
       ])
@@ -181,7 +182,7 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
     case 'skill_listing': {
       if (!attachment.content) return []
       return wrapMessagesInSystemReminder([
-        metaUserMessage(
+        createMetaUserMessage(
           `The following skills are available for use with the Skill tool:\n\n${attachment.content}`,
         ),
       ])
@@ -196,7 +197,7 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
         )
         .join('\n\n---\n\n')
       return wrapMessagesInSystemReminder([
-        metaUserMessage(
+        createMetaUserMessage(
           `The following skills were invoked in this session. Continue to follow these guidelines:\n\n${skillsContent}`,
         ),
       ])
@@ -216,7 +217,9 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
         )
       }
       if (parts.length === 0) return []
-      return wrapMessagesInSystemReminder([metaUserMessage(parts.join('\n\n'))])
+      return wrapMessagesInSystemReminder([
+        createMetaUserMessage(parts.join('\n\n')),
+      ])
     }
 
     case 'deferred_tools_delta': {
@@ -232,24 +235,28 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
         )
       }
       if (parts.length === 0) return []
-      return wrapMessagesInSystemReminder([metaUserMessage(parts.join('\n\n'))])
+      return wrapMessagesInSystemReminder([
+        createMetaUserMessage(parts.join('\n\n')),
+      ])
     }
 
     case 'agent_mention': {
       return wrapMessagesInSystemReminder([
-        metaUserMessage(
+        createMetaUserMessage(
           `The user has expressed a desire to invoke the agent "${attachment.agentType}". Please invoke the agent appropriately, passing in the required context to it.`,
         ),
       ])
     }
 
     case 'task_notification': {
-      return wrapMessagesInSystemReminder([metaUserMessage(attachment.rawXml)])
+      return wrapMessagesInSystemReminder([
+        createMetaUserMessage(attachment.rawXml),
+      ])
     }
 
     case 'queued_command': {
       return wrapMessagesInSystemReminder([
-        metaUserMessage(
+        createMetaUserMessage(
           wrapCommandText(attachment.prompt, queuedCommandOrigin(attachment)),
         ),
       ])
@@ -258,7 +265,7 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
     case 'conditional_rules': {
       return wrapMessagesInSystemReminder(
         attachment.rules.map(rule =>
-          metaUserMessage(
+          createMetaUserMessage(
             `Conditional instructions from ${rule.path} ` +
               `(matched paths: ${rule.patterns.join(', ')}):\n\n${rule.content}`,
           ),
@@ -269,14 +276,14 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
     case 'relevant_memories': {
       return wrapMessagesInSystemReminder(
         attachment.memories.map(m =>
-          metaUserMessage(`${m.header}\n\n${m.content}`),
+          createMetaUserMessage(`${m.header}\n\n${m.content}`),
         ),
       )
     }
 
     case 'edited_text_file':
       return wrapMessagesInSystemReminder([
-        metaUserMessage(
+        createMetaUserMessage(
           `Note: ${attachment.filename} was modified, either by the user or by a linter. This change was intentional, so make sure to take it into account as you proceed (ie. don't revert it unless the user asks you to). Don't tell the user this, since they are already aware. Here are the relevant changes (shown with line numbers):\n${attachment.snippet}`,
         ),
       ])
@@ -290,13 +297,13 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
       if (todoItems.length > 0) {
         message += `\n\nHere are the existing contents of your todo list:\n\n[${todoItems}]`
       }
-      return wrapMessagesInSystemReminder([metaUserMessage(message)])
+      return wrapMessagesInSystemReminder([createMetaUserMessage(message)])
     }
 
     // Wording of the hook messages follows Claude Code.
     case 'hook_blocking_error':
       return wrapMessagesInSystemReminder([
-        metaUserMessage(
+        createMetaUserMessage(
           `${attachment.hookName} hook blocking error from command: "${attachment.blockingError.command}": ${attachment.blockingError.blockingError}`,
         ),
       ])
@@ -304,7 +311,7 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
     case 'hook_success':
       if (attachment.content === '') return []
       return wrapMessagesInSystemReminder([
-        metaUserMessage(
+        createMetaUserMessage(
           `${attachment.hookName} hook success: ${attachment.content}`,
         ),
       ])
@@ -312,7 +319,7 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
     case 'hook_additional_context':
       if (attachment.content.length === 0) return []
       return wrapMessagesInSystemReminder([
-        metaUserMessage(
+        createMetaUserMessage(
           `${attachment.hookName} hook additional context: ${attachment.content.join('\n')}`,
         ),
       ])
@@ -323,7 +330,7 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
 
     case 'hook_stopped_continuation':
       return wrapMessagesInSystemReminder([
-        metaUserMessage(
+        createMetaUserMessage(
           `${attachment.hookName} hook stopped continuation: ${attachment.message}`,
         ),
       ])
@@ -438,11 +445,9 @@ function mergeUserMessagesAndToolResults(
     normalizeUserContent(a.content),
     normalizeUserContent(b.content),
   )
-  return {
-    role: 'user',
-    content: denormalizeUserContent(merged),
+  return createUserMessage(denormalizeUserContent(merged), {
     isMeta: a.isMeta && b.isMeta ? true : undefined,
-  }
+  })
 }
 
 /**
@@ -536,7 +541,7 @@ function smooshSrIntoToolMessage(
       ? appendTextToToolResult(part, extraText)
       : part,
   )
-  return { role: 'tool', content }
+  return createToolMessage(content)
 }
 
 /**

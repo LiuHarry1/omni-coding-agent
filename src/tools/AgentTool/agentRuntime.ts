@@ -8,7 +8,8 @@
  * Nothing is restricted beyond what session MCP already is: with cloud
  * workspaces on, only HTTP(S) servers connect.
  */
-import { randomUUID } from 'crypto'
+import { createMetaUserMessage } from '../../core/message-factory.js'
+import { ensureMessageUuid } from '../../services/session-memory/messageUuid.js'
 import type {
   AgentDefinition,
   AnyTool,
@@ -94,12 +95,13 @@ export async function preloadSkillMessages(
     }
     try {
       const { combined } = await expandSkillBody(skill, '', cwd)
-      messages.push({
-        role: 'user',
-        content: `<skill name="${name}">\n${combined}\n</skill>`,
-        isMeta: true,
-        uuid: randomUUID(),
-      })
+      messages.push(
+        ensureMessageUuid(
+          createMetaUserMessage(
+            `<skill name="${name}">\n${combined}\n</skill>`,
+          ),
+        ),
+      )
     } catch (err) {
       console.warn(
         `[agents] skill '${name}' could not be loaded: ${err instanceof Error ? err.message : String(err)}`,

@@ -14,6 +14,9 @@ import { query } from '../query.js'
 import { createQueryHarness } from '../query-test-harness.js'
 import type { IProvider } from '../../services/llm/types.js'
 import { registerSessionLocation } from '../../session/paths.js'
+import { sessionToUIMessages } from '../../server/session-ui.js'
+import { definition as writeFile } from '../../tools/FileWriteTool/FileWriteTool.js'
+import { instantiateTool } from '../tool-definition.js'
 import type { Message } from '../types.js'
 import { noopWireEmitter } from '../wire-emitter.js'
 import { MAX_REQUEST_RETRIES } from '../../services/llm/with-retry.js'
@@ -490,6 +493,99 @@ describe.skipIf(process.platform === 'win32')(
       )
       return { ...step, ran }
     }
+
+    it('keeps one formatter attachment in history, one reminder in the next request and no extra bubble', async () => {
+      const hooks = createHookRunner({
+        cwd: dir,
+        sessionId: 'formatter',
+        hooks: {
+          PostToolUse: [
+            {
+              matcher: 'Write',
+              hooks: [
+                hookCommand(
+                  'format',
+                  `require('fs').writeFileSync(input.tool_input.file_path, 'const port = 8080;\\n')`,
+                ),
+              ],
+            },
+          ],
+        },
+      })
+      const Write = instantiateTool(writeFile, dir, {
+        eventBus: new EventBus(),
+        wire: noopWireEmitter,
+      })
+      let first = true
+      const { args, requests } = stepArgs(() => {
+        if (!first) return textStream('Done.')
+        first = false
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'stream-start', warnings: [] },
+              {
+                type: 'tool-call',
+                toolCallId: 'write-1',
+                toolName: 'Write',
+                input: JSON.stringify({
+                  file_path: 'config.ts',
+                  content: 'const port=8080',
+                }),
+              },
+              {
+                type: 'finish',
+                finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+                usage,
+              },
+            ] as never,
+          }),
+        }
+      })
+      const h = createQueryHarness({
+        provider: args.provider,
+        tools: { Write },
+        cwd: dir,
+        hooks,
+        getToolDefinition: name => (name === 'Write' ? writeFile : undefined),
+      })
+      h.deps.runStep.mockImplementation(runStep)
+      const { messages } = await query(h.options)
+
+      expect(messages).toMatchObject([
+        { role: 'user', uuid: 'user-1' },
+        { role: 'assistant' },
+        {
+          role: 'tool',
+          content: [{ toolName: 'Write', toolCallId: 'write-1' }],
+        },
+        {
+          type: 'attachment',
+          uuid: expect.any(String),
+          timestamp: expect.any(String),
+          isMeta: true,
+          attachment: {
+            type: 'hook_additional_context',
+            hookName: 'PostToolUse:Write',
+          },
+        },
+        { role: 'assistant' },
+      ])
+      expect(requests).toHaveLength(2)
+      const prompt = JSON.stringify(requests[1]!.prompt)
+      expect(
+        prompt.match(/PostToolUse:Write hook additional context/g),
+      ).toHaveLength(1)
+      expect(prompt).toContain('<system-reminder>')
+      expect(prompt).not.toContain('toolUseResult')
+      expect(sessionToUIMessages(messages)).toMatchObject([
+        { type: 'user', messageId: 'user-1' },
+        {
+          type: 'assistant',
+          parts: [{ type: 'tool_call' }, { type: 'text', content: 'Done.' }],
+        },
+      ])
+    })
 
     it('lets a PreToolUse command stop one call and not the others', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

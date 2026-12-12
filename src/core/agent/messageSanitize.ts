@@ -6,6 +6,11 @@ import type {
   UserContentPart,
 } from '../types.js'
 import { isAttachmentMessage, isRoleMessage } from '../types.js'
+import {
+  createAssistantMessage,
+  createMetaUserMessage,
+  createToolMessage,
+} from '../message-factory.js'
 import type { IProvider } from '../../services/llm/types.js'
 import { toolResultOutputToText } from '../../utils/tool-result-content.js'
 import { reviveBuffersInMessages } from '../../session/json-serialize.js'
@@ -59,7 +64,7 @@ function relocateToolResultImages(messages: RoleMessage[]): RoleMessage[] {
 
     out.push({ ...m, content })
     if (relocated.length > 0) {
-      out.push({ role: 'user', content: relocated, isMeta: true })
+      out.push(createMetaUserMessage(relocated))
     }
   }
 
@@ -247,7 +252,7 @@ export function inlineReasoningAsText(
       }
 
       if (newContent.length === 0) return null
-      return { role: 'assistant', content: newContent }
+      return createAssistantMessage(newContent)
     })
     .filter((m): m is Message => m !== null)
 }
@@ -339,7 +344,7 @@ export function regroupToolResults(messages: Message[]): Message[] {
       }
     }
     if (collected.length > 0) {
-      out.push({ role: 'tool', content: collected })
+      out.push(createToolMessage(collected))
     }
   }
 
@@ -426,7 +431,7 @@ export function ensureToolResultPairing(messages: Message[]): Message[] {
           // Empty content would leave the API with two non-tool messages
           // in a row (or worse, an empty tool block) — neither is valid.
           // Drop the message entirely when nothing's left.
-          if (kept.length > 0) out.push({ role: 'tool', content: kept })
+          if (kept.length > 0) out.push(createToolMessage(kept))
           continue
         }
       }
@@ -489,10 +494,10 @@ export function ensureToolResultPairing(messages: Message[]): Message[] {
       )
       // Synthetic blocks go FIRST so their order matches the assistant's
       // tool-call order — some providers care about that alignment.
-      out.push({ role: 'tool', content: [...syntheticParts, ...kept] })
+      out.push(createToolMessage([...syntheticParts, ...kept]))
       i++
     } else if (syntheticParts.length > 0) {
-      out.push({ role: 'tool', content: syntheticParts })
+      out.push(createToolMessage(syntheticParts))
     }
   }
 

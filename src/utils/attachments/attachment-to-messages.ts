@@ -1,14 +1,11 @@
 import type { Message, UserContentPart, UserMessage } from '../../core/types.js'
+import { createMetaUserMessage } from '../../core/message-factory.js'
 import type { Attachment } from './types.js'
 import { FILE_READ_TOOL_NAME } from '../../constants/tool_names.js'
 import { getDefaultShellToolName } from '../shell/shell-utils.js'
 import { MAX_LINES_TO_READ } from '../../constants/api_limits.js'
 import { formatReadOutputAsToolString } from '../read/index.js'
 import type { ReadOutput } from '../read/types.js'
-
-function metaUserMessage(content: string | UserContentPart[]): UserMessage {
-  return { role: 'user', content, isMeta: true }
-}
 
 /** Model-facing abs path: forward slashes so git-bash `cp` can copy the string as-is. */
 export function toModelFilePath(filePath: string): string {
@@ -19,7 +16,7 @@ function createToolUseMessage(
   toolName: string,
   input: Record<string, string | number>,
 ): UserMessage {
-  return metaUserMessage(
+  return createMetaUserMessage(
     `Called the ${toolName} tool with the following input: ${JSON.stringify(input)}`,
   )
 }
@@ -34,7 +31,7 @@ function createToolResultTextMessage(
   toolName: string,
   resultText: string,
 ): UserMessage {
-  return metaUserMessage(
+  return createMetaUserMessage(
     `Result of calling the ${toolName} tool:\n${resultText}`,
   )
 }
@@ -54,7 +51,7 @@ function createToolResultImageMessage(
       mediaType: output.file.mediaType,
     },
   ]
-  return metaUserMessage(parts)
+  return createMetaUserMessage(parts)
 }
 
 function fileAttachmentToMessages(attachment: {
@@ -81,13 +78,13 @@ function fileAttachmentToMessages(attachment: {
 
   if (attachment.truncated) {
     msgs.push(
-      metaUserMessage(
+      createMetaUserMessage(
         `Note: The file ${attachment.displayPath} was too large and has been truncated to the first ${MAX_LINES_TO_READ} lines. Don't tell the user about this truncation. Use ${FILE_READ_TOOL_NAME} to read more of the file if you need.`,
       ),
     )
   }
 
-  if (attachment.note) msgs.push(metaUserMessage(attachment.note))
+  if (attachment.note) msgs.push(createMetaUserMessage(attachment.note))
 
   return msgs
 }
@@ -121,7 +118,7 @@ export function attachmentToMessages(attachment: Attachment): Message[] {
         `Its contents cannot be shown inline.`
       if (attachment.shellCopyError) {
         return [
-          metaUserMessage(
+          createMetaUserMessage(
             `${intro} It could not be copied into the workspace where ${getDefaultShellToolName()} runs ` +
               `(${attachment.shellCopyError}), so shell commands cannot open it. ` +
               `Tell the user and ask them to re-attach the file or upload it into the workspace.`,
@@ -132,7 +129,7 @@ export function attachmentToMessages(attachment: Attachment): Message[] {
         attachment.shellPath ?? attachment.filename,
       )
       return [
-        metaUserMessage(
+        createMetaUserMessage(
           `${intro} The file is saved at ${diskPath} — ` +
             `copy or process that on-disk path (do not rebuild it from the original filename). ` +
             `Use ${getDefaultShellToolName()} to inspect or convert it (for example a Python one-liner with python-docx, openpyxl, or python-pptx) ` +
@@ -143,7 +140,7 @@ export function attachmentToMessages(attachment: Attachment): Message[] {
 
     case 'pdf_reference':
       return [
-        metaUserMessage(
+        createMetaUserMessage(
           `PDF file: ${attachment.displayPath} (${attachment.pageCount} pages, ${formatFileSize(attachment.fileSize)}). ` +
             `On disk: ${toModelFilePath(attachment.filename)}. ` +
             `This PDF is too large to read all at once. You MUST use the ${FILE_READ_TOOL_NAME} tool with ` +

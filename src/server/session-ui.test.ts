@@ -41,6 +41,27 @@ it('uses restored memory while idle and persisted rows during a turn or durable 
   }
 })
 
+it('distinguishes hidden meta, standalone reminders and scheduled prompts on reload', () => {
+  const scheduled = '[Scheduled task · Dec 12 5:00pm]\n\nRun checks'
+  const messages: Message[] = [
+    { role: 'user', uuid: 'u1', content: 'expanded', displayContent: '/check' },
+    { role: 'assistant', content: [{ type: 'text', text: 'A' }] },
+    { role: 'user', isMeta: true, content: 'internal' },
+    { role: 'assistant', content: [{ type: 'text', text: 'B' }] },
+    { role: 'user', content: '<system-reminder>legacy</system-reminder>' },
+    { role: 'assistant', content: [{ type: 'text', text: 'C' }] },
+    { role: 'user', uuid: 'u2', isMeta: true, content: scheduled },
+  ]
+  const original = structuredClone(messages)
+  expect(sessionToUIMessages(messages)).toMatchObject([
+    { type: 'user', messageId: 'u1', content: '/check' },
+    { type: 'assistant', parts: [{ content: 'A' }, { content: 'B' }] },
+    { type: 'assistant', parts: [{ content: 'C' }] },
+    { type: 'user', messageId: 'u2', content: scheduled },
+  ])
+  expect(messages).toEqual(original)
+})
+
 function todoRound(status: 'pending' | 'completed'): Message[] {
   return [
     {

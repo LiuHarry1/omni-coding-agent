@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { Message } from '../types.js'
 import type { IProvider } from '../../services/llm/types.js'
+import { createAttachmentMessage } from '../message-factory.js'
+import { prepareMessagesForApi } from './prepareMessagesForApi.js'
 import {
   inlineReasoningAsText,
   sanitizeReasoningParts,
+  SYNTHETIC_TOOL_RESULT_PLACEHOLDER,
 } from './messageSanitize.js'
 
 const signed = {
@@ -68,6 +71,85 @@ describe('inlineReasoningAsText', () => {
         { type: 'text', text: 'ok' },
       ],
     })
+  })
+})
+
+describe('prepareMessagesForApi', () => {
+  it('pairs real results across attachments without changing the transcript', () => {
+    const messages: Message[] = [
+      ...history(),
+      createAttachmentMessage({
+        type: 'hook_additional_context',
+        hookName: 'PostToolUse:Bash',
+        content: ['Check the output.'],
+      }),
+      {
+        role: 'tool',
+        uuid: 'saved-tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolName: 'Bash',
+            toolCallId: 't1',
+            output: { type: 'text', value: 'real result' },
+            toolUseResult: { details: 'UI only' },
+          },
+        ],
+      },
+      createAttachmentMessage({
+        type: 'tool_use_summary',
+        precedingToolUseIds: ['t1'],
+        summary: 'UI label',
+      }),
+    ]
+    const original = structuredClone(messages)
+    const model = prepareMessagesForApi(messages, {} as IProvider)
+    // The reminder is folded into the real result, not another user turn.
+    expect(model.map(m => m.role)).toEqual(['user', 'assistant', 'tool'])
+    expect(model[2]?.content).toEqual([
+      {
+        type: 'tool-result',
+        toolName: 'Bash',
+        toolCallId: 't1',
+        output: {
+          type: 'text',
+          value:
+            'real result\n\n<system-reminder>\nPostToolUse:Bash hook additional context: Check the output.\n</system-reminder>',
+        },
+      },
+    ])
+    expect(messages).toEqual(original)
+  })
+
+  it('expands a standalone reminder without creating a new transcript ID', () => {
+    const attachment = createAttachmentMessage({
+      type: 'hook_additional_context',
+      hookName: 'UserPromptSubmit',
+      content: ['Use pnpm.'],
+    })
+    expect(prepareMessagesForApi([attachment], {} as IProvider)).toEqual([
+      {
+        role: 'user',
+        isMeta: true,
+        content:
+          '<system-reminder>\nUserPromptSubmit hook additional context: Use pnpm.\n</system-reminder>',
+      },
+    ])
+  })
+
+  it('repairs a missing result only in the request', () => {
+    const messages = history()
+    const model = prepareMessagesForApi(messages, {} as IProvider)
+    expect(model.at(-1)).toMatchObject({
+      role: 'tool',
+      content: [
+        {
+          toolCallId: 't1',
+          output: { value: SYNTHETIC_TOOL_RESULT_PLACEHOLDER },
+        },
+      ],
+    })
+    expect(messages).toHaveLength(2)
   })
 })
 

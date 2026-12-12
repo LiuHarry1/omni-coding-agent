@@ -1,6 +1,10 @@
 import { getInvokedSkillsForAgent } from '../skills/invoked-skills.js'
 import type { CompactEnrichment } from '../services/compact/index.js'
 import { ensureMessageUuid } from '../services/session-memory/index.js'
+import {
+  createAttachmentMessage,
+  createMetaUserMessage,
+} from './message-factory.js'
 import { extractPartialResult } from '../tools/AgentTool/finalizeAgentTool.js'
 import { finalizeInterruptedTurn } from '../utils/interrupt.js'
 import type { TodoItem } from './types.js'
@@ -162,7 +166,7 @@ export async function* queryEvents(
 
   // Callers checkpoint at their own boundary (e.g. once for all Stop feedback).
   function appendMetaMessage(content: string): void {
-    messages.push(ensureMessageUuid({ role: 'user', content, isMeta: true }))
+    messages.push(ensureMessageUuid(createMetaUserMessage(content)))
   }
 
   const pendingQueryEvents: QueryEvent[] = []
@@ -592,13 +596,7 @@ export async function* queryEvents(
         if (summary) {
           wire.toolUseSummary(summary.summary, summary.precedingToolUseIds)
           messages.push(
-            ensureMessageUuid({
-              type: 'attachment',
-              attachment: { type: 'tool_use_summary', ...summary },
-              uuid: '',
-              timestamp: new Date().toISOString(),
-              isMeta: true,
-            }),
+            createAttachmentMessage({ type: 'tool_use_summary', ...summary }),
           )
         }
       }

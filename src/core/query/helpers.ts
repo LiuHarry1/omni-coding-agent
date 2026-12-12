@@ -8,6 +8,7 @@ import type {
   UserMessage,
 } from '../types.js'
 import { isRoleMessage } from '../types.js'
+import { createMetaUserMessage, createUserMessage } from '../message-factory.js'
 import {
   EDIT_FILE_TOOL_NAME,
   TOOL_SEARCH_TOOL_NAME,
@@ -71,13 +72,10 @@ export function buildTruncationReminder(toolNames?: string[]): UserMessage {
     : `Your previous response reached the output token limit and was cut off. Continue exactly where it stopped, ` +
       `even mid-sentence or mid-code-block. Do not apologize, restate the request, or repeat text you already wrote. ` +
       `If much remains, split it into smaller pieces.`
-  return ensureMessageUuid({
-    role: 'user',
-    content: wrapInSystemReminder(body),
-    isMeta: true,
-    // Only a text cut resumes the same answer; a dropped call starts over.
-    ...(toolNames?.length ? {} : { continuation: 'max_output_tokens' }),
-  })
+  const reminder = createMetaUserMessage(wrapInSystemReminder(body))
+  // Only a text cut resumes the same answer; a dropped call starts over.
+  if (!toolNames?.length) reminder.continuation = 'max_output_tokens'
+  return ensureMessageUuid(reminder)
 }
 
 /** Default / resolve console tag: `[agent:main]` or `[agent:session_memory]`. */
@@ -129,7 +127,7 @@ export function buildUserMessage(
     ...(displayContent && displayContent !== text ? { displayContent } : {}),
   }
   if (!images || images.length === 0) {
-    return ensureMessageUuid({ role: 'user', content: text, ...meta })
+    return ensureMessageUuid(createUserMessage(text, meta))
   }
   const parts: UserContentPart[] = [{ type: 'text', text }]
   for (const ref of images) {
@@ -152,7 +150,7 @@ export function buildUserMessage(
       `Unsupported image ref in buildUserMessage: ${ref.slice(0, 120)}`,
     )
   }
-  return ensureMessageUuid({ role: 'user', content: parts, ...meta })
+  return ensureMessageUuid(createUserMessage(parts, meta))
 }
 
 function formatTodoReminder(todos: TodoItem[]): string {

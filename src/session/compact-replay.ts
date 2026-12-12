@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createToolMessage } from '../core/message-factory.js'
 import type { Message, ToolResultPart } from '../core/types.js'
 import { isAttachmentMessage, isRoleMessage } from '../core/types.js'
 import {
@@ -365,11 +366,11 @@ export function replayTranscriptMessages(lines: readonly JsonlRow[]): {
         ...results.filter(part => !existing.has(part.toolCallId)),
       )
     } else {
-      messages.splice(assistantIndex + 1, 0, {
-        role: 'tool',
-        uuid: line.toolMessageUuid,
-        content: results,
-      })
+      messages.splice(
+        assistantIndex + 1,
+        0,
+        createToolMessage(results, { uuid: line.toolMessageUuid }),
+      )
     }
   }
   return { messages, migrations, leafUuid }

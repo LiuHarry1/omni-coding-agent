@@ -3,6 +3,7 @@ import type {
   Session,
   TodoItem,
   ToolResultOutput,
+  UserMessage,
 } from '../core/types.js'
 import { randomUUID } from 'crypto'
 import * as fs from 'fs'
@@ -15,24 +16,20 @@ import { parseSessionJsonLine } from '../session/json-serialize.js'
 import { replayTranscriptMessages } from '../session/compact-replay.js'
 import { getSubagentNames } from '../tools/AgentTool/index.js'
 import { defaultRegistry } from '../tools.js'
-import { isScheduledPromptText } from '../services/cron/scheduled-prompt.js'
+import { notificationSummariesOf } from '../services/queue/queued-turn-prompt.js'
 import {
-  isTaskNotificationText,
-  notificationSummariesOf,
-} from '../services/queue/queued-turn-prompt.js'
-import { isQueuedCommandFromUser } from '../utils/attachments/queued-commands.js'
-import { isSystemReminderContent } from '../utils/system-reminder.js'
+  classifyUserMessage,
+  COMPACT_SUMMARY_PREFIX,
+  visibleAttachment,
+} from './message-visibility.js'
 import {
   INTERRUPT_MESSAGE,
   INTERRUPT_MESSAGE_FOR_TOOL_USE,
-  isInterruptMessage,
 } from '../utils/interrupt.js'
 import { toolResultOutputToText } from '../utils/tool-result-content.js'
 import { projectLegacyFatToolUseResult } from '../utils/project-tool-use-result.js'
 import { TODO_WRITE_TOOL_NAME } from '../constants/tool_names.js'
 
-const COMPACT_SUMMARY_PREFIX =
-  '[Previous conversation compacted — context continues below]\n\n'
 const COMPACT_SUMMARY_FOOTER =
   '\n\nContinue from where you left off without asking questions.'
 const UI_RESULT_MAX_CHARS = 2_000
@@ -42,11 +39,10 @@ function truncateUiResult(text: string): string {
   return `${text.slice(0, UI_RESULT_MAX_CHARS - 1)}…`
 }
 
-function userMessageText(msg: Message): string {
-  if (!isRoleMessage(msg) || msg.role !== 'user') return ''
+function userMessageText(msg: UserMessage): string {
   return typeof msg.content === 'string'
     ? msg.content
-    : (msg.content as Array<{ type: string; text?: string }>)
+    : msg.content
         .filter(p => p.type === 'text')
         .map(p => p.text)
         .join('')
@@ -91,14 +87,6 @@ function userMessageImageUrls(msg: Message): string[] | undefined {
     }
   }
   return urls.length ? urls : undefined
-}
-
-/** compact summary is model-only; UI gets a boundary marker. */
-function isCompactSummaryMessage(msg: Message): boolean {
-  if (!isRoleMessage(msg) || msg.role !== 'user') return false
-  if (msg.isCompactSummary) return true
-  const text = userMessageText(msg)
-  return text.startsWith(COMPACT_SUMMARY_PREFIX)
 }
 
 function extractCompactSummaryBody(content: string): string {
@@ -226,39 +214,30 @@ export function sessionToUIMessages(messages: Message[]): unknown[] {
 
   for (const msg of messages) {
     if (isAttachmentMessage(msg)) {
-      // The attachments with a visible trace: a label for a batch of tool
-      // calls, and the reason a hook ended the turn (live, it is appended
-      // to the reply).
-      if (msg.attachment.type === 'tool_use_summary' && currentAssistant) {
-        const ids = new Set(msg.attachment.precedingToolUseIds)
+      const attachment = visibleAttachment(msg.attachment)
+      if (!attachment) continue
+      if (attachment.type === 'tool_use_summary' && currentAssistant) {
+        const ids = new Set(attachment.precedingToolUseIds)
         for (const part of currentAssistant.parts) {
           if (part.type === 'tool_call' && ids.has(part.toolCallId ?? '')) {
-            part.batchSummary = msg.attachment.summary
+            part.batchSummary = attachment.summary
           }
         }
       }
-      if (
-        msg.attachment.type === 'hook_stopped_continuation' &&
-        currentAssistant
-      ) {
+      if (attachment.type === 'hook_stopped_continuation' && currentAssistant) {
         currentAssistant.parts.push({
           type: 'text',
-          content: hookStopNotice(msg.attachment.message),
+          content: hookStopNotice(attachment.message),
         })
       }
-      // A message the user sent while the agent was working, handed over
-      // between two tool rounds: shown where the model received it.
-      if (
-        msg.attachment.type === 'queued_command' &&
-        isQueuedCommandFromUser(msg.attachment)
-      ) {
+      if (attachment.type === 'queued_command') {
         currentAssistant = null
         currentBoundary = null
         uiMessages.push({
           type: 'user',
           id: randomUUID(),
           ...(msg.uuid ? { messageId: msg.uuid } : {}),
-          content: msg.attachment.prompt,
+          content: attachment.prompt,
           queued: true,
         })
       }
@@ -278,15 +257,14 @@ export function sessionToUIMessages(messages: Message[]): unknown[] {
     }
     if (isRoleMessage(msg) && msg.role === 'user') {
       const content = userMessageText(msg)
-      // Meta user messages (inline skill bodies, attachment preludes, plan
-      // follow-ups) are model-only. Streaming never emits a bubble for them,
-      // so reload must not either — and the assistant turn they sit inside
-      // stays one bubble, hence no `currentAssistant` reset here. Scheduled
-      // turns are the exception: stored meta, but shown live and on reload.
-      // A turn the server started because background tasks finished: stored
-      // meta like a scheduled turn, shown as a one-line notice.
-      if (msg.isMeta && isTaskNotificationText(content)) {
-        currentAssistant = null
+      const kind = classifyUserMessage(msg, content)
+      if (kind === 'hidden_meta') {
+        resumesCutText = msg.continuation === 'max_output_tokens'
+        continue
+      }
+      currentAssistant = null
+      if (kind === 'hidden_reminder') continue
+      if (kind === 'task_notification') {
         currentBoundary = null
         const summaries = notificationSummariesOf(content)
         uiMessages.push({
@@ -297,13 +275,7 @@ export function sessionToUIMessages(messages: Message[]): unknown[] {
         })
         continue
       }
-      if (msg.isMeta && !isScheduledPromptText(content)) {
-        resumesCutText = msg.continuation === 'max_output_tokens'
-        continue
-      }
-      currentAssistant = null
-      if (isSystemReminderContent(content)) continue
-      if (isInterruptMessage(msg)) {
+      if (kind === 'interrupted') {
         uiMessages.push({
           type: 'interrupted',
           id: randomUUID(),
@@ -312,7 +284,7 @@ export function sessionToUIMessages(messages: Message[]): unknown[] {
         })
         continue
       }
-      if (isCompactSummaryMessage(msg)) {
+      if (kind === 'compact_summary') {
         const summary = extractCompactSummaryBody(content)
         if (currentBoundary) {
           currentBoundary.summary = summary

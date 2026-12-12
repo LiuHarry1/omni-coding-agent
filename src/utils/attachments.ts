@@ -1,7 +1,7 @@
 /**
  * Attachment API — unified getAttachments / getAttachmentMessages.
  */
-import { randomUUID } from 'crypto'
+import { createAttachmentMessage } from '../core/message-factory.js'
 import {
   isAttachmentMessage,
   type AttachmentMessage,
@@ -193,17 +193,7 @@ export async function getAttachments(
   ].filter((a): a is Attachment => a != null)
 }
 
-export function createAttachmentMessage(
-  attachment: Attachment,
-): AttachmentMessage {
-  return {
-    type: 'attachment',
-    attachment,
-    uuid: randomUUID(),
-    timestamp: new Date().toISOString(),
-    isMeta: true,
-  }
-}
+export { createAttachmentMessage }
 
 export async function* getAttachmentMessages(
   input: string | null,

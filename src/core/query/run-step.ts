@@ -34,22 +34,12 @@ import type {
 } from '../types.js'
 import { createCacheSafeParams } from '../forked-agent.js'
 import type { IProvider } from '../../services/llm/types.js'
-import {
-  ensureToolResultPairing,
-  inlineReasoningAsText,
-  projectMessagesForApi,
-  regroupToolResults,
-  sanitizeReasoningParts,
-} from '../agent/messageSanitize.js'
+import { sanitizeReasoningParts } from '../agent/messageSanitize.js'
+import { prepareMessagesForApi } from '../agent/prepareMessagesForApi.js'
 import {
   applyCacheControlBreakpoint,
   systemWithCacheBreakpoint,
 } from '../agent/cacheControl.js'
-import {
-  expandAttachmentMessagesForAPI,
-  mergeAdjacentUserMessages,
-  smooshSystemReminderSiblings,
-} from '../../utils/messages.js'
 import { consumeStream, type StreamResult } from '../agent/streamConsumer.js'
 import type { WireEmitter } from '../wire-emitter.js'
 import { stripToolExecute } from '../agent/prepareTools.js'
@@ -266,20 +256,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
   while (true) {
     try {
       const apiMessages = applyCacheControlBreakpoint(
-        projectMessagesForApi(
-          ensureToolResultPairing(
-            smooshSystemReminderSiblings(
-              mergeAdjacentUserMessages(
-                regroupToolResults(
-                  expandAttachmentMessagesForAPI(
-                    inlineReasoningAsText(activeModelMessages, provider),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          provider,
-        ),
+        prepareMessagesForApi(activeModelMessages, provider),
         provider,
       ) as RoleMessage[]
 

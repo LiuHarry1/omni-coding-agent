@@ -53,7 +53,10 @@ import {
   readPDF,
 } from '../read/read-pdf.js'
 import { readTextFileTruncated } from '../read/read-text.js'
-import { createAttachmentMessage } from '../attachments.js'
+import {
+  createAttachmentMessage,
+  createMetaUserMessage,
+} from '../../core/message-factory.js'
 import {
   formatTabularSummary,
   summarizeDelimitedFile,
@@ -63,7 +66,6 @@ import {
   toModelFilePath,
 } from './attachment-to-messages.js'
 import type { ShellAttachmentStager } from './stage-for-shell.js'
-import type { Attachment } from './types.js'
 
 /** Wire shape of one composer attachment on `POST /chat`. */
 export type ChatAttachmentRef = {
@@ -94,14 +96,6 @@ export function isChatAttachmentRef(
     value !== null &&
     typeof (value as { url?: unknown }).url === 'string'
   )
-}
-
-function metaMessage(text: string): Message {
-  return { role: 'user', content: text, isMeta: true }
-}
-
-function attachmentMessage(attachment: Attachment): Message {
-  return createAttachmentMessage(attachment)
 }
 
 /** Result of copying an upload into a remote (SSH/cloud) environment. */
@@ -208,9 +202,8 @@ async function pdfPageImageMessages(
       resized.buffer,
       resized.mediaType,
     )
-    messages.push({
-      role: 'user',
-      content: [
+    messages.push(
+      createMetaUserMessage([
         {
           type: 'text',
           text: `<system-reminder>\nPDF page from ${displayName} (${page}).\n</system-reminder>`,
@@ -220,9 +213,8 @@ async function pdfPageImageMessages(
           image: saved.url,
           mediaType: saved.mediaType,
         },
-      ],
-      isMeta: true,
-    })
+      ]),
+    )
   }
   return messages
 }
@@ -237,7 +229,7 @@ function pdfPrelude(
   const remoteNote = remotePathNote(displayName, absPath, shellCopy)
   return [
     syntheticReadCallMessage(absPath),
-    metaMessage(
+    createMetaUserMessage(
       `The user attached ${displayName} (PDF, ${pageCount ?? '?'} pages, ${sizeText}). ` +
         `Copy or process the on-disk path ${shellProcessPath(absPath, shellCopy)} — do not rebuild it from the original filename.` +
         (remoteNote ? ` ${remoteNote}` : ''),
@@ -276,7 +268,7 @@ async function resolvePdfAttachment(
         },
       ]
       return {
-        messages: [...header, { role: 'user', content: parts, isMeta: true }],
+        messages: [...header, createMetaUserMessage(parts)],
       }
     }
     // Oversized/corrupt for a document block — fall through to page images.
@@ -298,7 +290,7 @@ async function resolvePdfAttachment(
       const messages = [...header, ...pages]
       if (pageCount != null && pageCount > lastPage) {
         messages.push(
-          metaMessage(
+          createMetaUserMessage(
             `Only pages 1-${lastPage} of ${displayName} are shown. Use ${FILE_READ_TOOL_NAME} with ` +
               `file_path ${JSON.stringify(diskPath)} and the pages parameter (max ${PDF_MAX_PAGES_PER_READ} per call) to see the rest.`,
           ),
@@ -313,7 +305,7 @@ async function resolvePdfAttachment(
     return {
       messages: [
         ...header,
-        metaMessage(
+        createMetaUserMessage(
           `Text layer extracted from ${displayName} (page images unavailable, layout is lost):\n\n${text}`,
         ),
       ],
@@ -324,7 +316,7 @@ async function resolvePdfAttachment(
   return {
     messages: [
       ...header,
-      metaMessage(
+      createMetaUserMessage(
         `${displayName} could not be converted for this model — no PDF document support, no page renderer (poppler), and no text layer. ` +
           `The raw file is at ${shellProcessPath(absPath, shellCopy)} if a shell tool can help.`,
       ),
@@ -358,7 +350,7 @@ function resolveTextAttachment(
 
     return {
       messages: [
-        attachmentMessage({
+        createAttachmentMessage({
           type: 'file',
           filename: absPath,
           displayPath: displayName,
@@ -372,7 +364,7 @@ function resolveTextAttachment(
     const size = fs.existsSync(absPath) ? fs.statSync(absPath).size : 0
     return {
       messages: [
-        attachmentMessage({
+        createAttachmentMessage({
           type: 'uploaded_binary',
           filename: absPath,
           displayPath: displayName,
@@ -437,7 +429,7 @@ export async function resolveChatAttachments(
             `${displayName}: the active model has no image input; attachment skipped.`,
           )
           result.preludeMessages.push(
-            metaMessage(
+            createMetaUserMessage(
               `The user attached the image ${displayName}, but this model cannot see images. Say so instead of guessing at its contents.`,
             ),
           )
@@ -485,7 +477,7 @@ export async function resolveChatAttachments(
       }
 
       result.preludeMessages.push(
-        attachmentMessage({
+        createAttachmentMessage({
           type: 'uploaded_binary',
           filename: absPath,
           displayPath: displayName,
@@ -498,7 +490,7 @@ export async function resolveChatAttachments(
       const msg = err instanceof Error ? err.message : String(err)
       result.warnings.push(`${displayName}: ${msg}`)
       result.preludeMessages.push(
-        metaMessage(
+        createMetaUserMessage(
           `The user attached ${displayName} (${formatAttachmentSize(ref.sizeBytes ?? 0)}) but it could not be processed: ${msg}. The file is at ${toModelFilePath(absPath)}.`,
         ),
       )

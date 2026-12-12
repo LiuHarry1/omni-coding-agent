@@ -8,11 +8,15 @@
 import type {
   AssistantContentPart,
   Message,
-  ToolMessage,
   ToolResultPart,
   UserMessage,
 } from '../core/types.js'
 import { isRoleMessage } from '../core/types.js'
+import {
+  createAssistantMessage,
+  createToolMessage,
+  createUserMessage,
+} from '../core/message-factory.js'
 import { ensureMessageUuid } from '../services/session-memory/index.js'
 import type { WireEmitter } from '../core/wire-emitter.js'
 import { extractPartialResult } from '../tools/AgentTool/finalizeAgentTool.js'
@@ -50,7 +54,7 @@ export function createUserInterruptionMessage(opts?: {
   const content = opts?.toolUse
     ? INTERRUPT_MESSAGE_FOR_TOOL_USE
     : INTERRUPT_MESSAGE
-  return ensureMessageUuid({ role: 'user', content })
+  return ensureMessageUuid(createUserMessage(content))
 }
 
 /** One error result per unpaired tool_use. */
@@ -98,11 +102,9 @@ export function commitPartialStreamToHistory(
   }
 
   messages.push(
-    ensureMessageUuid({
-      role: 'assistant',
-      content,
-      timestamp: Date.now(),
-    }),
+    ensureMessageUuid(
+      createAssistantMessage(content, { timestamp: Date.now() }),
+    ),
   )
 
   const have = new Set(partial.toolResults.map(tr => tr.toolCallId))
@@ -129,11 +131,7 @@ export function commitPartialStreamToHistory(
   }
 
   if (toolParts.length > 0) {
-    const toolMsg: ToolMessage = {
-      role: 'tool',
-      content: toolParts,
-    }
-    messages.push(ensureMessageUuid(toolMsg))
+    messages.push(ensureMessageUuid(createToolMessage(toolParts)))
   }
 
   return { toolUse: partial.toolCalls.length > 0 }
