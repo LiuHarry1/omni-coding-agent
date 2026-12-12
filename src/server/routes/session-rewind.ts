@@ -24,7 +24,7 @@ import {
   previewRewind,
   rewindSession,
 } from '../../session/rewind.js'
-import { sessionJsonlToUIMessages } from '../session-ui.js'
+import { sessionToUIMessages } from '../session-ui.js'
 
 export async function handleSessionRewind(
   req: IncomingMessage,
@@ -96,7 +96,7 @@ export async function handleSessionRewind(
       files: result.files,
       mode: session.permissionMode.mode,
       agent_type: session.agentType ?? null,
-      messages: sessionJsonlToUIMessages(sessionId),
+      messages: sessionToUIMessages(session.messages),
     })
   } catch (err) {
     if (err instanceof RewindError) {

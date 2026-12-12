@@ -125,7 +125,7 @@ import {
   canAccessSession,
   canMutateSession,
 } from './session.js'
-import { sessionJsonlToUIMessages } from './session-ui.js'
+import { sessionHistoryForUI } from './session-ui.js'
 import type {
   RouterOptions,
   MCPServerConfig,
@@ -431,7 +431,7 @@ export function createRouter({ staticDir }: RouterOptions) {
           getCachedSessionLocation(id)?.agentHome ?? authed.userWorkspace,
         )
         sendJSON(res, 200, {
-          messages: sessionJsonlToUIMessages(id),
+          messages: sessionHistoryForUI(session, !!activeRun),
           mode: session.permissionMode?.mode ?? 'agent',
           agentType: session.agentType ?? null,
           active_run: activeRun

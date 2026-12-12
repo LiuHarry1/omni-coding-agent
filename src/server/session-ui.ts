@@ -1,10 +1,16 @@
-import type { Message, TodoItem, ToolResultOutput } from '../core/types.js'
+import type {
+  Message,
+  Session,
+  TodoItem,
+  ToolResultOutput,
+} from '../core/types.js'
 import { randomUUID } from 'crypto'
 import * as fs from 'fs'
 import { isAttachmentMessage, isRoleMessage } from '../core/types.js'
 import { hookStopNotice } from '../core/hooks/messages.js'
 import { isCompactBoundaryMessage } from '../core/messages/compact-boundary.js'
 import { getSessionTranscriptPath } from '../session/index.js'
+import { isTurnActive } from '../session/store.js'
 import { parseSessionJsonLine } from '../session/json-serialize.js'
 import { replayTranscriptMessages } from '../session/compact-replay.js'
 import { getSubagentNames } from '../tools/AgentTool/index.js'
@@ -416,4 +422,14 @@ function replaySessionJsonl(sessionId: string): Message[] {
 /** Full session transcript for the web UI (reads `.sessions/{id}.jsonl`). */
 export function sessionJsonlToUIMessages(sessionId: string): unknown[] {
   return sessionToUIMessages(replaySessionJsonl(sessionId))
+}
+
+/** During a turn, only show persisted history before the live stream resumes. */
+export function sessionHistoryForUI(
+  session: Session,
+  hasActiveRun: boolean,
+): unknown[] {
+  return hasActiveRun || isTurnActive(session.id)
+    ? sessionJsonlToUIMessages(session.id)
+    : sessionToUIMessages(session.messages)
 }

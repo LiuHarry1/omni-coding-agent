@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const sessions = new Map<
   string,
-  { id: string; ownerEmail?: string; permissionMode: { mode: string } }
+  {
+    id: string
+    ownerEmail?: string
+    permissionMode: { mode: string }
+    messages: { role: string; content: string }[]
+  }
 >()
 const rewind = vi.hoisted(() => ({
   previewRewind: vi.fn(() => ({
@@ -24,7 +29,6 @@ vi.mock('../../session/rewind.js', async importOriginal => ({
   ...(await importOriginal<typeof import('../../session/rewind.js')>()),
   ...rewind,
 }))
-vi.mock('../session-ui.js', () => ({ sessionJsonlToUIMessages: () => [] }))
 
 const { handleSessionRewind } = await import('./session-rewind.js')
 
@@ -70,6 +74,7 @@ beforeEach(() => {
     id: S,
     ownerEmail: alice.email,
     permissionMode: { mode: 'plan' },
+    messages: [{ role: 'user', content: 'kept' }],
   })
 })
 
@@ -88,7 +93,12 @@ describe('rewind and fork routes', () => {
     // With the mode the session is in afterwards, for the client to show.
     expect(rewound).toMatchObject({
       status: 200,
-      json: { prompt: 'again', mode: 'plan', agent_type: null },
+      json: {
+        prompt: 'again',
+        mode: 'plan',
+        agent_type: null,
+        messages: [{ type: 'user', content: 'kept' }],
+      },
     })
     expect(rewind.rewindSession).toHaveBeenCalledOnce()
 

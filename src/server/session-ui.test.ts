@@ -1,8 +1,45 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildTruncationReminder } from '../core/query/helpers.js'
 import type { Message } from '../core/types.js'
 import { TODO_WRITE_TOOL_NAME } from '../constants/tool_names.js'
-import { sessionToUIMessages } from './session-ui.js'
+import {
+  appendMessage,
+  createSession,
+  endTurn,
+  forgetSession,
+  getSession,
+  tryBeginTurn,
+} from '../session/store.js'
+import { sessionHistoryForUI, sessionToUIMessages } from './session-ui.js'
+
+it('uses restored memory while idle and persisted rows during a turn or durable run', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-ui-'))
+  const { id } = createSession({ agentHome: home, cwd: home })
+  try {
+    appendMessage(id, { role: 'user', content: 'saved' })
+    forgetSession(id)
+    const session = getSession(id, { agentHome: home })!
+    session.messages.push({ role: 'user', content: 'in memory' })
+    expect(sessionHistoryForUI(session, false)).toMatchObject([
+      { content: 'saved' },
+      { content: 'in memory' },
+    ])
+    expect(sessionHistoryForUI(session, true)).toMatchObject([
+      { content: 'saved' },
+    ])
+    expect(tryBeginTurn(id, home)).toBe(true)
+    expect(sessionHistoryForUI(session, false)).toMatchObject([
+      { content: 'saved' },
+    ])
+  } finally {
+    endTurn(id)
+    forgetSession(id)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
 
 function todoRound(status: 'pending' | 'completed'): Message[] {
   return [

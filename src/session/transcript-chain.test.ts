@@ -47,13 +47,90 @@ describe('transcript parentUuid chain', () => {
     ).toEqual(['a', 'b', 'c'])
   })
 
-  it('falls back to file order when a link cannot be followed', () => {
-    expect(
+  it.each(['missing', 'f'])(
+    'never revives a rewound branch for a broken parent: %s',
+    parent => {
+      const { messages } = replayTranscriptMessages([
+        { ...row('a', null), timestamp: 0 },
+        { ...row('b', 'a'), timestamp: 1000 },
+        { ...row('c', 'b'), timestamp: 2000 },
+        { ...row('d', 'c'), timestamp: 3999 },
+        { type: 'rewind', leafUuid: 'b' },
+        { ...row('e', 'b'), timestamp: 3000 },
+        { ...row('f', parent), timestamp: 4000 },
+      ])
+      expect(uuids(messages)).toEqual(['a', 'b', 'e', 'f'])
+    },
+  )
+
+  it('uses the rewind target across a long pause, including repeated and empty rewinds', () => {
+    const rows = [
+      row('a', null),
+      row('b', 'a'),
+      row('c', 'b'),
+      { type: 'rewind', leafUuid: 'b' },
+      { type: 'rewind', leafUuid: 'a' },
+      { type: 'mode_changed' },
+      { ...row('d', 'c'), timestamp: 60_000 },
+    ]
+    expect(uuids(replayTranscriptMessages(rows).messages)).toEqual(['a', 'd'])
+    const empty = replayTranscriptMessages([
+      ...rows,
+      { type: 'rewind', leafUuid: null },
+      { ...row('e', 'd'), timestamp: 60_001 },
+    ])
+    expect(uuids(empty.messages)).toEqual(['e'])
+  })
+
+  it('chooses the closest non-future timestamp on the same chain, breaking ties in file order', () => {
+    const { messages } = replayTranscriptMessages([
+      { ...row('older', null), timestamp: 1 },
+      { ...row('first', null), timestamp: 3000 },
+      { ...row('tie', null), timestamp: 3000 },
+      { ...row('future', null), timestamp: 4001 },
+      { ...row('side', null), timestamp: 3999, isSidechain: true },
+      { ...row('bad', null), timestamp: 'invalid' },
+      { ...row('leaf', 'missing'), timestamp: 4000 },
+    ])
+    expect(uuids(messages)).toEqual(['first', 'leaf'])
+  })
+
+  it('repairs cycles without visiting a message twice', () => {
+    const { messages } = replayTranscriptMessages([
+      { ...row('a', null), timestamp: 0 },
+      { ...row('b', 'c'), timestamp: 1000 },
+      { ...row('c', 'b'), timestamp: 2000 },
+    ])
+    expect(uuids(messages)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('only guesses for explicit broken links with a valid timestamp within 5s', () => {
+    const replay = (timestamp: unknown, parent: string | null = 'missing') =>
       uuids(
-        replayTranscriptMessages([row('a', null), row('b', 'missing')])
-          .messages,
-      ),
-    ).toEqual(['a', 'b'])
+        replayTranscriptMessages([
+          { ...row('a', null), timestamp: 0 },
+          { ...row('b', parent), timestamp },
+        ]).messages,
+      )
+    expect(replay(0)).toEqual(['a', 'b'])
+    expect(replay(5000)).toEqual(['a', 'b'])
+    expect(replay(5001)).toEqual(['b'])
+    expect(replay(undefined)).toEqual(['b'])
+    expect(replay('invalid')).toEqual(['b'])
+    expect(replay(1, null)).toEqual(['b'])
+    expect(replay(60_000, 'a')).toEqual(['a', 'b'])
+  })
+
+  it('keeps migration indices tied to disk rows after discarding legacy messages', () => {
+    const { messages, migrations } = replayTranscriptMessages([
+      row('a'),
+      row('b'),
+      { type: 'rewind', leafUuid: 'a' },
+      { ...row('c'), uuid: undefined },
+      { type: 'message_uuid_migrated', eventIndex: 2, uuid: 'migrated' },
+    ])
+    expect(uuids(messages)).toEqual(['a', 'migrated'])
+    expect(migrations).toEqual([])
   })
 })
 

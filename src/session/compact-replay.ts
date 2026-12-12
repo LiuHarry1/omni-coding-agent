@@ -160,46 +160,75 @@ export function replayLegacyCompaction(history: Message[], raw: unknown): void {
   }
 }
 
-/**
- * The conversation as of the leaf (by default the latest message): walk
- * `parentUuid` back from it, so branches abandoned by a rewind drop out. Rows
- * from before `parentUuid` existed (or a link that cannot be followed) fall
- * back to file order.
- */
-export function activeBranch(
+type TranscriptLink = {
+  parentUuid: string | null | undefined
+  timestamp: number
+  sidechain: boolean
+  afterRewind: boolean
+}
+
+const PARENT_FALLBACK_WINDOW_MS = 5_000
+
+/** Only earlier rows can be parents. Strict comparison keeps ties in file order. */
+function parentByTimestamp(
   messages: readonly Message[],
-  parents: ReadonlyMap<Message, string | null | undefined>,
-  leafIndex = messages.length - 1,
+  links: ReadonlyMap<Message, TranscriptLink>,
+  index: number,
+  child: TranscriptLink,
+): number {
+  if (!Number.isFinite(child.timestamp)) return -1
+  let closest = -1
+  let bestDelta = Infinity
+  for (let i = 0; i < index; i++) {
+    const candidate = links.get(messages[i]!)
+    if (!candidate || candidate.sidechain !== child.sidechain) continue
+    const delta = child.timestamp - candidate.timestamp
+    if (delta >= 0 && delta <= PARENT_FALLBACK_WINDOW_MS && delta < bestDelta) {
+      closest = i
+      bestDelta = delta
+    }
+  }
+  return closest
+}
+
+/** Walk backwards from the last surviving row. Never rewrite persisted links. */
+function activeBranch(
+  messages: readonly Message[],
+  links: ReadonlyMap<Message, TranscriptLink>,
 ): Message[] {
-  const leaf = messages[leafIndex]
-  if (!leaf) return []
-  if (parents.get(leaf) === undefined) return messages.slice(0, leafIndex + 1)
   const indexByUuid = new Map<string, number>()
   messages.forEach((m, i) => {
     if (m.uuid) indexByUuid.set(m.uuid, i)
   })
   const chain: Message[] = []
-  let index = leafIndex
-  while (true) {
+  let index = messages.length - 1
+  while (index >= 0) {
     const message = messages[index]!
     chain.push(message)
-    const parent = parents.get(message)
-    if (parent === null) break
-    const parentIndex =
-      parent === undefined ? undefined : indexByUuid.get(parent)
+    const link = links.get(message)
+    if (link?.parentUuid === null) break
+    if (link?.parentUuid === undefined) {
+      // Legacy rows predate parentUuid. Resume following links when available.
+      index--
+      continue
+    }
+    const parentIndex = indexByUuid.get(link.parentUuid)
+    if (parentIndex === undefined || parentIndex >= index) {
+      // A rewind identifies the next row's parent even after a long pause.
+      // Otherwise a missing, self or forward link needs a bounded guess.
+      index = link.afterRewind
+        ? index - 1
+        : parentByTimestamp(messages, links, index, link)
+      continue
+    }
     // Messages rebuilt from a legacy `compacted` row have no row of their
     // own; a link that jumps over them cannot say where they belong.
     if (
-      parentIndex === undefined ||
-      parentIndex >= index ||
-      messages.slice(parentIndex + 1, index).some(m => !parents.has(m))
+      parentIndex < index - 1 &&
+      messages.slice(parentIndex + 1, index).some(m => !links.has(m))
     ) {
-      chain.push(...messages.slice(0, index).reverse())
-      break
-    }
-    if (parents.get(messages[parentIndex]!) === undefined) {
-      chain.push(...messages.slice(0, parentIndex + 1).reverse())
-      break
+      index--
+      continue
     }
     index = parentIndex
   }
@@ -229,10 +258,8 @@ export function replayTranscriptMessages(lines: readonly JsonlRow[]): {
 
   let messages: Message[] = []
   const migrations: MessageUuidMigration[] = []
-  /** The line's `parentUuid`; absent (undefined) on rows written before it existed. */
-  const parents = new Map<Message, string | null | undefined>()
-  /** Set by a `rewind` row no message has been written after. */
-  let rewoundTo: string | null | undefined
+  const links = new Map<Message, TranscriptLink>()
+  let afterRewind = false
   let eventIndex = 0
   for (const line of lines) {
     let message: Message | undefined
@@ -242,9 +269,19 @@ export function replayTranscriptMessages(lines: readonly JsonlRow[]): {
       replayLegacyCompaction(messages, line.messages)
       continue
     } else if (line.type === 'rewind') {
-      if (typeof line.leafUuid === 'string' || line.leafUuid === null) {
-        rewoundTo = line.leafUuid
+      // Prune before any recovery so even a broken link cannot revive a
+      // discarded branch. Migration indices still count every original row.
+      const leaf = line.leafUuid
+      let keep = 0
+      if (leaf !== null) {
+        if (typeof leaf !== 'string') continue
+        // Walk only the discarded suffix, not the whole history per rewind.
+        keep = messages.length
+        while (keep && messages[keep - 1]!.uuid !== leaf) keep--
+        if (!keep) continue
       }
+      messages.length = keep
+      afterRewind = true
       continue
     } else {
       continue
@@ -256,25 +293,24 @@ export function replayTranscriptMessages(lines: readonly JsonlRow[]): {
       if (!migrated) migrations.push({ eventIndex, uuid: message.uuid })
     }
     messages.push(message)
-    rewoundTo = undefined
-    parents.set(
-      message,
-      typeof line.parentUuid === 'string' || line.parentUuid === null
-        ? line.parentUuid
-        : undefined,
-    )
+    links.set(message, {
+      parentUuid:
+        typeof line.parentUuid === 'string' || line.parentUuid === null
+          ? line.parentUuid
+          : undefined,
+      timestamp:
+        typeof line.timestamp === 'number'
+          ? line.timestamp
+          : typeof line.timestamp === 'string'
+            ? Date.parse(line.timestamp)
+            : NaN,
+      sidechain: line.isSidechain === true,
+      afterRewind,
+    })
+    afterRewind = false
     eventIndex++
   }
-  if (rewoundTo === undefined) {
-    messages = activeBranch(messages, parents)
-  } else {
-    const leafIndex =
-      rewoundTo === null ? -1 : messages.findIndex(m => m.uuid === rewoundTo)
-    messages =
-      rewoundTo !== null && leafIndex < 0
-        ? activeBranch(messages, parents)
-        : activeBranch(messages, parents, leafIndex)
-  }
+  messages = activeBranch(messages, links)
   const leafUuid = messages.at(-1)?.uuid ?? null
 
   const byUuid = new Map(
