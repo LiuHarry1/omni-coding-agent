@@ -212,6 +212,126 @@ describe('chat hydration guards', () => {
     )
   })
 
+  function compact(emit, status = 'ok') {
+    emit({ type: 'system', subtype: 'compaction_start' })
+    emit({ type: 'system', subtype: 'compaction_done', status })
+  }
+
+  function bubbles() {
+    const { bubbleOrder, bubblesById } = useChatStore.getState()
+    return bubbleOrder.map(id => bubblesById[id])
+  }
+
+  it('keeps the terminal error and stays idle when compact history arrives late', async () => {
+    const history = deferred()
+    agentApi.getSessionMessages.mockReturnValue(history.promise)
+    useChatStore.setState({ currentSessionId: 'live' })
+    streamChatTurn.mockImplementation(async ({ onEvent }) => {
+      onEvent({ type: 'tool_call', tool_use_id: 'read', name: 'Read' })
+      compact(onEvent)
+      onEvent({ type: 'result', subtype: 'error', error: 'Rapid refill' })
+      return { sessionId: 'live' }
+    })
+    await useChatStore.getState().sendMessage('read files')
+    expect(bubbles().at(-1)?.message).toBe('Rapid refill')
+    history.resolve({
+      messages: [
+        { type: 'user', content: 'read files' },
+        {
+          type: 'assistant',
+          parts: [{ type: 'tool_call', toolCallId: 'read', name: 'Read' }],
+        },
+        { type: 'compact_boundary', id: 'saved', summary: 'summary' },
+      ],
+    })
+    await history.promise
+    expect(bubbles()).toMatchObject([
+      { kind: 'user', content: 'read files' },
+      { kind: 'tool', toolCallId: 'read' },
+      { kind: 'compact_boundary', summary: 'summary' },
+      { kind: 'error', message: 'Rapid refill' },
+    ])
+    expect(useChatStore.getState()).toMatchObject({
+      activeTurnId: null,
+      isStreaming: false,
+    })
+  })
+
+  it('matches out-of-order summaries to their own positions without replacing live text', async () => {
+    const first = deferred()
+    const second = deferred()
+    agentApi.getSessionMessages
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    useChatStore.setState({
+      currentSessionId: 'live',
+      activeTurnId: 'turn',
+      isStreaming: true,
+    })
+    const emit = data => useChatStore.getState()._handleSSE(null, data)
+    const text = value =>
+      emit({ type: 'stream_event', delta: { kind: 'text', text: value } })
+    compact(emit)
+    text('between')
+    compact(emit)
+    text('after')
+    useChatStore.getState()._flushStreamBatch()
+    const messages = ['first', 'second'].map(summary => ({
+      type: 'compact_boundary',
+      summary,
+    }))
+    second.resolve({ messages })
+    await second.promise
+    // The first read may already include the second boundary.
+    first.resolve({ messages })
+    await first.promise
+    expect(bubbles()).toMatchObject([
+      { kind: 'compact_boundary', summary: 'first' },
+      { kind: 'assistant_text', content: 'between' },
+      { kind: 'compact_boundary', summary: 'second' },
+      { kind: 'assistant_text', content: 'after', streaming: true },
+    ])
+    expect(useChatStore.getState().activeTurnId).toBe('turn')
+  })
+
+  it('does not fetch a summary for a skipped or failed compaction', () => {
+    useChatStore.setState({
+      currentSessionId: 'live',
+      activeTurnId: 'turn',
+      isStreaming: true,
+    })
+    const emit = data => useChatStore.getState()._handleSSE(null, data)
+    compact(emit, 'noop')
+    expect(bubbles()).toEqual([])
+    compact(emit, 'error')
+    expect(bubbles()).toMatchObject([
+      { kind: 'compaction_done', status: 'error' },
+    ])
+    expect(agentApi.getSessionMessages).not.toHaveBeenCalled()
+  })
+
+  it('ignores a late summary after the transcript was replaced in the same session', async () => {
+    const history = deferred()
+    agentApi.getSessionMessages.mockReturnValue(history.promise)
+    useChatStore.setState({
+      currentSessionId: 'live',
+      activeTurnId: 'turn',
+      isStreaming: true,
+    })
+    compact(data => useChatStore.getState()._handleSSE(null, data))
+    useChatStore.setState({
+      activeTurnId: 'next',
+      bubbleOrder: [],
+      bubblesById: {},
+    })
+    history.resolve({
+      messages: [{ type: 'compact_boundary', summary: 'stale' }],
+    })
+    await history.promise
+    expect(bubbles()).toEqual([])
+    expect(useChatStore.getState().activeTurnId).toBe('next')
+  })
+
   it('keeps the optimistic user bubble across stale-session retry', async () => {
     streamChatTurn.mockImplementation(async options => {
       options.onSessionNotFound()

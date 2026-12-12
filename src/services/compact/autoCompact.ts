@@ -179,18 +179,31 @@ export function compactionLimits(
   }
 }
 
-// ── Circuit breaker ─────────────────────────────────────
+// ── Query-local circuit breakers ────────────────────────
 
 const MAX_CONSECUTIVE_FAILURES = 3
-let consecutiveFailures = 0
+const RAPID_REFILL_TURNS = 3
+const MAX_CONSECUTIVE_RAPID_REFILLS = 3
+export const RAPID_REFILL_ERROR =
+  `The context filled up again in fewer than ${RAPID_REFILL_TURNS} tool rounds after ` +
+  `${MAX_CONSECUTIVE_RAPID_REFILLS} consecutive automatic compactions. ` +
+  'Try reading files in smaller chunks, limiting tool output, or starting a new conversation.'
 
-export function resetCompactionFailures(): void {
-  consecutiveFailures = 0
+export interface AutoCompactTrackingState {
+  /** Undefined until the first successful automatic summary in this query. */
+  turnsSinceCompact?: number
+  consecutiveRapidRefills: number
+  consecutiveFailures: number
+}
+
+export function createAutoCompactTracking(): AutoCompactTrackingState {
+  return { consecutiveRapidRefills: 0, consecutiveFailures: 0 }
 }
 
 // ── Public entry ────────────────────────────────────────
 
 export interface CompactOptions {
+  tracking?: AutoCompactTrackingState
   force?: boolean
   aggressive?: boolean
   trigger?: 'manual' | 'auto'
@@ -217,6 +230,7 @@ export type CompactOutcome = {
   /** Events to append to the complete transcript for summarizing compacts. */
   appendMessages?: Message[]
   source: CompactSource
+  rapidRefillBreakerTripped?: boolean
 }
 
 export function isSummarizingCompactSource(
@@ -280,7 +294,9 @@ async function compactMessages(
     return none(messages)
   }
 
-  if (!force && consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+  const tracking =
+    force || aggressive || opts.trigger === 'manual' ? undefined : opts.tracking
+  if (tracking && tracking.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
     return none(messages)
   }
 
@@ -358,6 +374,23 @@ async function compactMessages(
     return afterMicro(messages, working)
   }
 
+  // Only a request that still needs a summary after micro-compaction counts.
+  // Commit the new streak only on success, never on a failed or empty summary.
+  const rapidRefills =
+    tracking?.turnsSinceCompact !== undefined &&
+    tracking.turnsSinceCompact < RAPID_REFILL_TURNS
+      ? tracking.consecutiveRapidRefills + 1
+      : 0
+  if (rapidRefills >= MAX_CONSECUTIVE_RAPID_REFILLS) {
+    return { ...afterMicro(messages, working), rapidRefillBreakerTripped: true }
+  }
+  function recordSuccess(): void {
+    if (!tracking) return
+    tracking.turnsSinceCompact = 0
+    tracking.consecutiveRapidRefills = rapidRefills
+    tracking.consecutiveFailures = 0
+  }
+
   const msgsBeforeFull = working.length
   const tokensBeforeFull = tokens
   console.log(
@@ -423,7 +456,6 @@ async function compactMessages(
         estimateTokens: msgs => tokenCountWithEstimation(msgs).total,
       })
       if (sm) {
-        consecutiveFailures = 0
         rebaseMicroCompactState(sessionId, sm.messagesToKeep, sm.messages)
         clearLastSummarizedMessageId(sessionId)
         clearReadFileState(opts.readFileState)
@@ -445,6 +477,7 @@ async function compactMessages(
             `tokens~${tokensBeforeFull.toLocaleString()} -> ${tokensAfter.toLocaleString()}, ` +
             `kept=${sm.messagesToKeep.length}`,
         )
+        recordSuccess()
         return {
           messages: sm.messages,
           appendMessages: sm.appendMessages,
@@ -497,7 +530,6 @@ async function compactMessages(
       return afterMicro(messages, working)
     }
 
-    consecutiveFailures = 0
     if (result.messagesToKeep.length > 0) {
       rebaseMicroCompactState(sessionId, result.messagesToKeep, result.messages)
     } else {
@@ -535,13 +567,14 @@ async function compactMessages(
         `summaryChars=${result.summaryLength.toLocaleString()}, kept=${result.messagesToKeep.length}` +
         (willRetriggerNextTurn ? ', WILL-RETRIGGER' : ''),
     )
+    recordSuccess()
     return {
       messages: result.messages,
       appendMessages: result.appendMessages,
       source: 'full',
     }
   } catch (error) {
-    consecutiveFailures++
+    if (tracking) tracking.consecutiveFailures++
     const msg = error instanceof Error ? error.message : String(error)
     console.error(
       `[compact] full-compact FAILED -- msgs=${msgsBeforeFull}, tokens~${tokensBeforeFull.toLocaleString()}: ${msg}`,

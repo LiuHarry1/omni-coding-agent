@@ -41,7 +41,9 @@ import {
 } from '../constants/tool_names.js'
 import {
   compactionLimits,
+  createAutoCompactTracking,
   getActiveModelMessages,
+  RAPID_REFILL_ERROR,
   tokenCountWithEstimation,
 } from '../services/compact/index.js'
 import {
@@ -110,6 +112,7 @@ function stopReasonOf(terminal: Terminal): QueryStopReason {
     case 'model_error':
     case 'max_output_tokens':
     case 'blocking_limit':
+    case 'rapid_refill_breaker':
       return 'error'
   }
 }
@@ -287,6 +290,7 @@ export async function* queryEvents(
       : Number.POSITIVE_INFINITY
 
   const dumpPrompts = createDumpRecorder(sessionId, logLabel)
+  let autoCompactTracking = createAutoCompactTracking()
 
   let state: State = {
     turnCount: 1,
@@ -352,6 +356,9 @@ export async function* queryEvents(
         break
       case 'model_error':
         wire.error(terminal.error)
+        break
+      case 'rapid_refill_breaker':
+        wire.error(RAPID_REFILL_ERROR)
         break
       case 'blocking_limit':
         wire.error(
@@ -468,6 +475,7 @@ export async function* queryEvents(
 
       const activeMessages = await deps.preTurn({
         messages,
+        autoCompactTracking,
         eventBus: loopBus,
         wire,
         step,
@@ -489,6 +497,9 @@ export async function* queryEvents(
 
       yield* flush()
       if (abortSignal?.aborted) return yield* finishInterrupted()
+      if (activeMessages === 'rapid_refill_breaker') {
+        return yield* finish({ reason: activeMessages }, priorText)
+      }
 
       // Without auto-compaction nothing can make room; a request this size
       // would only be refused.
@@ -538,7 +549,11 @@ export async function* queryEvents(
         compaction,
         sessionMemory,
         sessionId,
-        onFullCompaction: onCompacted,
+        onFullCompaction: rows => {
+          // A successful reactive recovery starts a fresh automatic chain.
+          autoCompactTracking = createAutoCompactTracking()
+          onCompacted(rows)
+        },
         compactEnrichment,
         logLabel,
         agentId: opts.agentId,
@@ -794,6 +809,11 @@ Do not reply with a summary or status update only -- call TodoWrite, Write, Edit
           transition: { reason: 'plan_build_kickoff' },
         }
         continue
+      }
+
+      // One completed tool round, regardless of parallel calls or request retries.
+      if (autoCompactTracking.turnsSinceCompact !== undefined) {
+        autoCompactTracking.turnsSinceCompact++
       }
 
       // Hand over what was queued while the tools ran: messages the user

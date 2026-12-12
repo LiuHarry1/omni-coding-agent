@@ -9,10 +9,7 @@ import { isRoleMessage } from '../core/types.js'
 import type { Message } from '../core/types.js'
 import { applyCompactOutcome } from '../core/query/pre-turn.js'
 import { BASH_TOOL_NAME } from '../constants/tool_names.js'
-import {
-  compactIfNeeded,
-  resetCompactionFailures,
-} from '../services/compact/index.js'
+import { compactIfNeeded } from '../services/compact/index.js'
 import { attachTokenUsage } from '../services/compact/tokens.js'
 import {
   createCompactBoundaryMessage,
@@ -74,7 +71,6 @@ function buildOverMicroUnderFull(): Message[] {
 }
 
 async function main(): Promise<void> {
-  resetCompactionFailures()
   const prevOverride = process.env.COMPACT_THRESHOLD_OVERRIDE
   process.env.COMPACT_THRESHOLD_OVERRIDE = '50000'
   try {
@@ -156,7 +152,6 @@ async function main(): Promise<void> {
     if (prevOverride === undefined)
       delete process.env.COMPACT_THRESHOLD_OVERRIDE
     else process.env.COMPACT_THRESHOLD_OVERRIDE = prevOverride
-    resetCompactionFailures()
   }
 
   console.log('[PASS] compact outcome split')

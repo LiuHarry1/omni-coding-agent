@@ -5,6 +5,7 @@ import {
   tokenCountWithEstimation,
 } from '../../services/compact/index.js'
 import type {
+  AutoCompactTrackingState,
   CompactEnrichment,
   CompactOutcome,
 } from '../../services/compact/index.js'
@@ -78,6 +79,7 @@ export async function preTurn(input: {
   currentTodos: TodoItem[]
   cwd?: string
   compaction?: CompactionConfig
+  autoCompactTracking: AutoCompactTrackingState
   sessionMemory?: SessionMemoryConfig
   sessionId?: string
   onFullCompaction?: AgentOptions['onFullCompaction']
@@ -87,7 +89,7 @@ export async function preTurn(input: {
   runAgent?: RunAgentFn
   systemPrompt: string
   tools: Record<string, AnyTool>
-}): Promise<Message[]> {
+}): Promise<Message[] | 'rapid_refill_breaker'> {
   const activeMessages = applyMicroCompactProjection(
     getMessagesAfterCompactBoundary(input.messages),
     input.sessionId,
@@ -110,6 +112,7 @@ export async function preTurn(input: {
     input.cwd ?? process.cwd(),
     input.currentTodos,
     {
+      tracking: input.autoCompactTracking,
       enrichment: input.compactEnrichment,
       sessionMemory: input.sessionMemory,
       readFileState: input.readFileState,
@@ -120,6 +123,7 @@ export async function preTurn(input: {
     input.provider,
     input.sessionId,
   )
+  if (outcome.rapidRefillBreakerTripped) return 'rapid_refill_breaker'
   const managed = applyCompactOutcome(
     input.messages,
     outcome,

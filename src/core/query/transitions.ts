@@ -25,3 +25,5 @@ export type Terminal =
   | { reason: 'stop_hook_prevented'; notice: string }
   /** The conversation no longer fits and auto-compaction is off. */
   | { reason: 'blocking_limit'; currentTokens: number; blockingLimit: number }
+  /** Repeated successful summaries failed to make lasting room. */
+  | { reason: 'rapid_refill_breaker' }

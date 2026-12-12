@@ -41,10 +41,12 @@ export {
 export {
   compactIfNeeded,
   compactionLimits,
-  resetCompactionFailures,
+  createAutoCompactTracking,
   isSummarizingCompactSource,
+  RAPID_REFILL_ERROR,
 } from './autoCompact.js'
 export type {
+  AutoCompactTrackingState,
   CompactOptions,
   CompactOutcome,
   CompactSource,

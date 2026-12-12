@@ -159,12 +159,10 @@ export function applySseEvent(data, { set, get, mutators: m }) {
           break
         case 'compaction_done': {
           const status = data.status ?? 'ok'
-          m._resolveCompactionPart(status)
+          void m._resolveCompactionPart(status)
           if (status === 'ok' && store.notice?.kind === 'context_warning') {
             set({ notice: null })
           }
-          // noop/error left the transcript untouched — nothing to refetch.
-          if (status === 'ok') void m._refetchTranscriptAfterCompaction()
           break
         }
         case 'tool_timing':

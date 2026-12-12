@@ -4,8 +4,10 @@
  */
 import { newId } from '../../lib/utils.js'
 import { agentApi } from '../../lib/api/agent.js'
-import { sanitizeToolUpdatePayload } from '../../lib/sanitize-tool-ui.js'
-import { sanitizeMessagesForUi } from '../../lib/sanitize-tool-ui.js'
+import {
+  sanitizeMessagesForUi,
+  sanitizeToolUpdatePayload,
+} from '../../lib/sanitize-tool-ui.js'
 import { notifyIdeFilesystemFromTool } from './ide-bridge.js'
 import {
   createStreamBatcher,
@@ -16,7 +18,6 @@ import { createReasoningMutators } from './reasoning-mutators.js'
 import {
   appendBubble,
   findToolBubble,
-  messagesToBubbles,
   patchBubble,
   removeBubble,
   askBubbleId,
@@ -202,7 +203,8 @@ export function createAssistantMutators(set, get) {
           })
         } else if (part.type === 'compaction_start') {
           next = appendBubble(next, {
-            id: compactionBubbleId(turnId),
+            // Several compactions can finish within one assistant turn.
+            id: compactionBubbleId(newId()),
             kind: 'compaction_start',
             turnId,
           })
@@ -221,65 +223,46 @@ export function createAssistantMutators(set, get) {
       })
     },
 
-    _resolveCompactionPart: status => {
-      set(s => {
-        const turnId = s.activeTurnId
-        if (!turnId) return s
-        const id = compactionBubbleId(turnId)
-        if (status === 'noop') {
-          return transcriptPatch(removeBubble(s, id))
-        }
-        if (!s.bubblesById[id]) return s
-        return transcriptPatch(
-          patchBubble(s, id, { kind: 'compaction_done', status }),
-        )
-      })
-    },
-
-    _refetchTranscriptAfterCompaction: async () => {
-      const id = get().currentSessionId
-      if (!id) return
+    _resolveCompactionPart: async status => {
       const s = get()
-      const turnId = s.activeTurnId
-      let liveOrder = null
-      let liveById = null
-      if (s.isStreaming && turnId) {
-        liveOrder = []
-        liveById = {}
-        for (const bid of s.bubbleOrder) {
-          const b = s.bubblesById[bid]
-          if (!b || b.turnId !== turnId) continue
-          if (
-            b.kind === 'compaction_start' ||
-            b.kind === 'compaction_done' ||
-            b.kind === 'thinking'
-          ) {
-            continue
-          }
-          liveOrder.push(bid)
-          liveById[bid] = b
-        }
+      const sessionId = s.currentSessionId
+      const id = s.bubbleOrder.findLast(key => {
+        const b = s.bubblesById[key]
+        return b?.kind === 'compaction_start' && b.turnId === s.activeTurnId
+      })
+      if (!id) return
+      if (status === 'noop') {
+        set(transcriptPatch(removeBubble(s, id)))
+        return
       }
+      const kind = status === 'ok' ? 'compact_boundary' : 'compaction_done'
+      set(transcriptPatch(patchBubble(s, id, { kind, status })))
+      if (status !== 'ok' || !sessionId) return
+
+      // History is append-only. Match by boundary position, not the last row:
+      // another compact may already have finished when this request returns.
+      const index = s.bubbleOrder.filter(
+        key => s.bubblesById[key]?.kind === 'compact_boundary',
+      ).length
       try {
-        const data = await agentApi.getSessionMessages(id)
-        if (get().currentSessionId !== id) return
-        const msgs = sanitizeMessagesForUi(data.messages ?? [])
-        let next = messagesToBubbles(msgs)
-        if (liveOrder?.length) {
-          next = {
-            ...next,
-            activeTurnId: turnId,
-            bubbleOrder: [...next.bubbleOrder, ...liveOrder],
-            bubblesById: { ...next.bubblesById, ...liveById },
-          }
-        }
-        set({
-          bubbleOrder: next.bubbleOrder,
-          bubblesById: next.bubblesById,
-          activeTurnId: turnId || next.activeTurnId,
+        const { messages = [] } = await agentApi.getSessionMessages(sessionId)
+        const boundary = messages.filter(m => m?.type === 'compact_boundary')[
+          index
+        ]
+        if (!boundary) return
+        const [{ summary }] = sanitizeMessagesForUi([boundary])
+        // Only enrich this marker. The stream may have delivered more tools,
+        // a final error, or an entirely new turn since the request started.
+        set(current => {
+          if (
+            current.currentSessionId !== sessionId ||
+            current.bubblesById[id]?.kind !== 'compact_boundary'
+          )
+            return current
+          return patchBubble(current, id, { summary })
         })
       } catch (err) {
-        console.error('[chat] transcript refetch after compact failed', err)
+        console.error('[chat] compact summary fetch failed', err)
       }
     },
 

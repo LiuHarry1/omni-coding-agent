@@ -73,7 +73,8 @@ Session Memory and Full compact append a `compact_boundary` plus a summary and r
 - Semantic recall failure or timeout does not fail the main turn; recall can be empty or arrive later.
 - Auto Memory extraction is a turn-end side path, so its failure does not change an already completed user turn.
 - Session Memory extraction and compaction are race-checked. Unavailable or untrustworthy notes cause a Full compact fallback.
-- If compaction cannot reduce the active view safely, the previous history remains intact; normal Full attempts stop after three consecutive failures.
+- Three consecutive Full compaction failures suspend automatic compaction for the current query only. Other queries, including later turns in the same session, start with fresh counters.
+- After a successful automatic summary (Session Memory or Full), needing another summary in fewer than three tool rounds counts as a rapid refill. On the third consecutive rapid refill, the query stops before another summary or model request. Parallel tool calls count as one round. Micro-compaction alone does not count, manual `/compact` bypasses the guard, and successful reactive recovery resets it.
 - Remote SSH disables Project Rules and Auto Memory, while Session Memory and compaction continue in the control plane.
 
 ## Source map
