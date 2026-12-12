@@ -236,7 +236,24 @@ function fallbackModel(text = 'From the fallback.') {
   return { fallback: { provider, model: 'fallback-model' }, requests }
 }
 
-describe('runStep when the model is overloaded', () => {
+/** Break the transport after the SDK has forwarded the supplied chunks. */
+function disconnectedStream(
+  chunks: unknown[],
+  error = new Error('socket hang up'),
+) {
+  return {
+    stream: new ReadableStream({
+      async start(controller) {
+        controller.enqueue({ type: 'stream-start', warnings: [] })
+        for (const chunk of chunks) controller.enqueue(chunk)
+        await new Promise(resolve => setTimeout(resolve, 1))
+        controller.error(error)
+      },
+    }),
+  }
+}
+
+describe('runStep request retries', () => {
   beforeEach(() => {
     vi.useFakeTimers()
   })
@@ -253,6 +270,122 @@ describe('runStep when the model is overloaded', () => {
     while (!done) await vi.advanceTimersByTimeAsync(1_000)
     return tracked
   }
+
+  it.each([0, 20])(
+    'keeps a tool pair across a disconnect (tool delay: %i ms)',
+    async delay => {
+      const execute = vi.fn(async () => {
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay))
+        return 'saved'
+      })
+      const tools = {
+        Save: tool({ description: 'Save', inputSchema: z.object({}), execute }),
+      }
+      const { args, requests } = stepArgs(() =>
+        disconnectedStream([
+          {
+            type: 'tool-call',
+            toolCallId: `save-${requests.length}`,
+            toolName: 'Save',
+            input: '{}',
+          },
+        ]),
+      )
+      const h = createQueryHarness({ provider: args.provider, tools })
+      h.deps.runStep.mockImplementation(runStep)
+      const result = await settled(query(h.options))
+
+      expect(requests).toHaveLength(1)
+      expect(execute).toHaveBeenCalledTimes(1)
+      expect(result.messages).toMatchObject([
+        { role: 'user' },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool-call', toolCallId: 'save-1' }],
+        },
+        {
+          role: 'tool',
+          content: [{ toolCallId: 'save-1', output: { value: 'saved' } }],
+        },
+      ])
+      expect(h.resultEvents()).toMatchObject([
+        { subtype: 'error', error: expect.stringContaining('socket hang up') },
+      ])
+    },
+  )
+
+  it('does not switch models after a complete text block on the third overload', async () => {
+    const { fallback, requests: fallbackRequests } = fallbackModel()
+    const { args, requests, messages } = stepArgs(
+      () => {
+        if (requests.length < 3) throw overloaded()
+        return disconnectedStream(
+          [
+            { type: 'text-start', id: 't' },
+            { type: 'text-delta', id: 't', delta: 'Already delivered.' },
+            { type: 'text-end', id: 't' },
+          ],
+          overloaded(),
+        )
+      },
+      { fallback },
+    )
+    const result = await settled(runStep(args))
+
+    expect(requests).toHaveLength(3)
+    expect(fallbackRequests).toHaveLength(0)
+    expect(result.completedCleanly).toBe(false)
+    expect(result.completionError).toContain('Overloaded')
+    expect(messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Already delivered.' }],
+    })
+  })
+
+  it('does not replay a completed reasoning block even without visible text', async () => {
+    const { args, requests } = stepArgs(() =>
+      disconnectedStream([
+        { type: 'reasoning-start', id: 'r' },
+        { type: 'reasoning-delta', id: 'r', delta: 'Thinking.' },
+        { type: 'reasoning-end', id: 'r' },
+      ]),
+    )
+    const result = await settled(runStep(args))
+    expect(requests).toHaveLength(1)
+    expect(result.completionError).toContain('socket hang up')
+  })
+
+  it.each([
+    {
+      type: 'tool',
+      chunks: [
+        { type: 'tool-input-start', id: 'partial', toolName: 'Read' },
+        { type: 'tool-input-delta', id: 'partial', delta: '{"path":' },
+      ],
+    },
+    {
+      type: 'text',
+      chunks: [
+        { type: 'text-start', id: 'partial' },
+        { type: 'text-delta', id: 'partial', delta: 'Started' },
+      ],
+    },
+  ])(
+    'still retries a disconnect with only an unfinished $type block',
+    async ({ chunks }) => {
+      const { args, requests, messages } = stepArgs(() =>
+        requests.length === 1
+          ? disconnectedStream(chunks)
+          : textStream('Recovered.'),
+      )
+
+      const result = await settled(runStep(args))
+      expect(requests).toHaveLength(2)
+      expect(result.text).toBe('Recovered.')
+      expect(result.toolCalls).toEqual([])
+      expect(messages).toHaveLength(2)
+    },
+  )
 
   it('switches to the fallback after three overloaded responses in a row', async () => {
     const { fallback, requests: fallbackRequests } = fallbackModel()

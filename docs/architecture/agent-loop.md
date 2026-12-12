@@ -113,8 +113,11 @@ flowchart LR
   interruption. The turn then stops as `aborted`.
 - A failing Bash tool can cancel queued or parallel sibling calls so they do not
   continue after a broken prerequisite.
-- A context-length failure receives one reactive compaction retry. Transient
-  stream failures use limited backoff retries.
+- Before a complete assistant block arrives, a context-length failure can
+  trigger one reactive compaction and transient disconnects use bounded retries.
+  After a text or reasoning block ends or a tool call is delivered, a disconnect
+  stops the turn without replaying the request or switching models. Already
+  dispatched tools settle and their results stay paired with the original calls.
 - When configured `maxSteps` is reached, the agent requests one final answer
   with tools disabled. If that fails, the wire reports the limit.
 - Turn-end memory extraction runs only for `completed` and `max_steps`, not for

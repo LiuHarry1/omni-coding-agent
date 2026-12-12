@@ -76,15 +76,10 @@ export function missingToolResultsForAssistant(
   return parts
 }
 
-/**
- * Commit a partially-streamed assistant turn into history (text + any
- * completed tool_use blocks), then fill missing tool_results.
- */
-export function commitPartialStreamToHistory(
-  messages: Message[],
+/** Recover the delivered text and calls when the SDK cannot finalize a response. */
+export function partialAssistantContent(
   partial: StreamResult,
-  wire: WireEmitter,
-): { toolUse: boolean } {
+): AssistantContentPart[] {
   const content: AssistantContentPart[] = []
   if (partial.text.trim()) {
     content.push({ type: 'text', text: partial.text })
@@ -97,6 +92,19 @@ export function commitPartialStreamToHistory(
       input: tc.input,
     })
   }
+  return content
+}
+
+/**
+ * Commit a partially-streamed assistant turn into history (text + any
+ * completed tool_use blocks), then fill missing tool_results.
+ */
+export function commitPartialStreamToHistory(
+  messages: Message[],
+  partial: StreamResult,
+  wire: WireEmitter,
+): { toolUse: boolean } {
+  const content = partialAssistantContent(partial)
   if (content.length === 0) {
     return { toolUse: false }
   }

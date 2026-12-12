@@ -34,6 +34,7 @@ import type {
 } from '../types.js'
 import { createCacheSafeParams } from '../forked-agent.js'
 import type { IProvider } from '../../services/llm/types.js'
+import { createAssistantMessage } from '../message-factory.js'
 import { sanitizeReasoningParts } from '../agent/messageSanitize.js'
 import { prepareMessagesForApi } from '../agent/prepareMessagesForApi.js'
 import {
@@ -55,6 +56,7 @@ import { createAbortController } from '../../utils/abortController.js'
 import {
   appendUserInterruption,
   commitPartialStreamToHistory,
+  partialAssistantContent,
 } from '../../utils/interrupt.js'
 import { abortReasonFromSignal } from '../turn-abort-registry.js'
 import { profileCheckpoint } from '../../utils/startupProfiler.js'
@@ -156,6 +158,14 @@ export function shouldAttemptReactiveCompaction(
   return contextLengthAttempts === 0 && isContextLengthError(error)
 }
 
+/** A late failure is terminal, not a request for a continuation or a retry. */
+function failAfterOutput(result: StreamResult, error: unknown): void {
+  result.completedCleanly = false
+  delete result.truncated
+  delete result.missingToolCall
+  result.completionError ??= `Upstream stream failed after partial output: ${String(error)}`
+}
+
 /**
  * One LLM round-trip, including reactive compaction / transient retry.
  */
@@ -254,6 +264,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
   streamingExecutor = createStreamingExecutor()
 
   while (true) {
+    let delivered: StreamResult | undefined
     try {
       const apiMessages = applyCacheControlBreakpoint(
         prepareMessagesForApi(activeModelMessages, provider),
@@ -313,6 +324,8 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
           streamingExecutor: streamingExecutor ?? undefined,
         },
       )
+      if (stepResult.hasCompletedBlock || stepResult.text)
+        delivered = stepResult
       const ttftMs = timing.firstEventMs
         ? timing.firstEventMs - requestStart
         : -1
@@ -352,14 +365,26 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         )
       }
 
-      const response = await stream.response
-      const sdkMessages = withoutEmptyAssistantContent(
-        (response.messages as unknown as RoleMessage[]).filter(
-          m => m.role !== 'tool',
-        ),
-      )
+      // A broken transport can also reject the SDK's final response promise.
+      // Rebuild just the assistant row; actual tool results, budgets and hook
+      // messages still go through the normal commit path below.
+      let sdkMessages: RoleMessage[]
+      let roundId: string | undefined
+      try {
+        const response = await stream.response
+        roundId = response.id
+        sdkMessages = withoutEmptyAssistantContent(
+          (response.messages as unknown as RoleMessage[]).filter(
+            m => m.role !== 'tool',
+          ),
+        )
+      } catch (err) {
+        if (!delivered) throw err
+        failAfterOutput(stepResult, err)
+        const content = partialAssistantContent(stepResult)
+        sdkMessages = content.length ? [createAssistantMessage(content)] : []
+      }
       sanitizeReasoningParts(sdkMessages)
-      const roundId = response.id
       const receivedAt = Date.now()
       for (const m of sdkMessages) {
         if (m.role === 'assistant') {
@@ -475,6 +500,12 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
           aborted: true,
           abortPhase: 'streaming',
         }
+      }
+      // No retry path (including reactive compaction or model fallback) may
+      // replay a request once its output has reached the agent.
+      if (delivered) {
+        failAfterOutput(delivered, err)
+        return { ...delivered, ...requestOutcome() }
       }
       consecutiveOverloaded = isOverloadedError(err)
         ? consecutiveOverloaded + failedAttemptCount(err)

@@ -21,6 +21,8 @@ export interface StreamResult {
     input: Record<string, unknown>
   }>
   toolResults: ExecutedToolResult[]
+  /** A complete assistant block was delivered; the request must not be replayed. */
+  hasCompletedBlock?: boolean
   /** True only when the provider stream ended with a definitive finish event. */
   completedCleanly: boolean
   /** User-facing explanation when completedCleanly is false. */
@@ -113,6 +115,7 @@ export async function consumeStream(
   let finishReason: string | undefined
   let rawFinishReason: string | undefined
   let sawToolBlock = false
+  let hasCompletedBlock = false
 
   const previewStates = new Map<string, PreviewState>()
   const startedInputs = new Map<string, string | undefined>()
@@ -178,7 +181,12 @@ export async function consumeStream(
           break
         }
 
+        case 'text-end':
+          hasCompletedBlock = true
+          break
+
         case 'reasoning-end':
+          hasCompletedBlock = true
           flushReasoning()
           break
 
@@ -238,6 +246,7 @@ export async function consumeStream(
             break
           }
           {
+            hasCompletedBlock = true
             // The SDK flags a call it could not match to a tool schema and
             // follows it with a `tool-error`. The executor may still resolve
             // the name (`bash` for `Bash`) and re-checks the arguments, so it
@@ -266,6 +275,7 @@ export async function consumeStream(
           break
 
         case 'tool-error': {
+          hasCompletedBlock = true
           const e = event as {
             toolCallId: string
             toolName: string
@@ -290,6 +300,7 @@ export async function consumeStream(
         case 'tool-result': {
           // Even an SDK-only result rules out retrying an empty tool response.
           sawToolBlock = true
+          hasCompletedBlock = true
           // StreamingToolExecutor + executeOneTool own wire.toolResult (incl.
           // tool_use_result). Ignore SDK tool-result events so we don't paint
           // a TUR-less result that Grep/Glob cards treat as broken.
@@ -323,19 +334,14 @@ export async function consumeStream(
         err !== null &&
         'name' in err &&
         (err as { name?: string }).name === 'AbortError')
-    if (!aborted) throw err
-
-    flushReasoning()
-    // Incomplete tool-input streams: close with interrupt results.
-    for (const [id, toolName] of startedInputs.entries()) {
-      synthesizePair(id, toolName ?? 'unknown', {}, 'Interrupted by user')
-    }
-    return {
-      text,
-      toolCalls,
-      toolResults,
-      completedCleanly: false,
-      aborted: true,
+    if (aborted) {
+      streamAborted = true
+    } else {
+      // A transport exception can arrive after addTool has already started
+      // work. Settle it like an SDK error event instead of retrying the call.
+      if (!hasCompletedBlock) throw err
+      streamError = err
+      hasStreamError = true
     }
   }
 
@@ -357,13 +363,7 @@ export async function consumeStream(
   // Without content, the SDK's own rejection is a generic NoOutputGeneratedError
   // that hides the cause (e.g. context-length overflow), so the caller could
   // only treat it as transient. Surface the original error for classification.
-  if (hasStreamError) {
-    // An input-start is not usable output: without the completed tool-call,
-    // retry/compaction must still see the provider error.
-    if (!text && toolCalls.length === 0) {
-      throw streamError
-    }
-  }
+  if (hasStreamError && !text && !hasCompletedBlock) throw streamError
 
   drainStreamingResults(streamingExecutor, toolResults)
 
@@ -454,6 +454,7 @@ export async function consumeStream(
     text,
     toolCalls,
     toolResults,
+    ...(hasCompletedBlock ? { hasCompletedBlock: true } : {}),
     completedCleanly,
     ...(missingToolCall ? { missingToolCall: true } : {}),
     ...(completionError ? { completionError } : {}),
