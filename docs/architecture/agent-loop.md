@@ -118,6 +118,15 @@ flowchart LR
   After a text or reasoning block ends or a tool call is delivered, a disconnect
   stops the turn without replaying the request or switching models. Already
   dispatched tools settle and their results stay paired with the original calls.
+- Anthropic SSE has two independent idle timers starting at response headers.
+  The byte timer is on for direct Anthropic requests (`CLAUDE_ENABLE_BYTE_WATCHDOG=0`
+  disables it). The event timer is opt-in (`CLAUDE_ENABLE_STREAM_WATCHDOG=1`).
+  `CLAUDE_STREAM_IDLE_TIMEOUT_MS` defaults to 90 seconds, with a 300-second
+  minimum for bytes. Heartbeats and incomplete frames reset only the byte timer.
+  Expiry cancels the response, not the user's turn. Before a complete block,
+  the same model can recover without streaming unless
+  `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1`. This request has a 64,000-token
+  ceiling and an `API_TIMEOUT_MS` deadline (300 seconds, or 120 with `CLAUDE_CODE_REMOTE=1`).
 - When configured `maxSteps` is reached, the agent requests one final answer
   with tools disabled. If that fails, the wire reports the limit.
 - Turn-end memory extraction runs only for `completed` and `max_steps`, not for

@@ -244,7 +244,14 @@ export type ToolUseSummaryAttachment = {
   precedingToolUseIds: string[]
 }
 
+/** Final error shown in the transcript, never sent back to the model. */
+export type TurnErrorAttachment = {
+  type: 'turn_error'
+  message: string
+}
+
 export type Attachment =
+  | TurnErrorAttachment
   | ToolUseSummaryAttachment
   | QueuedCommandAttachment
   | EditedTextFileAttachment

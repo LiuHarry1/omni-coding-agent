@@ -103,6 +103,7 @@ function extractCompactSummaryBody(content: string): string {
 type UIPart = {
   type: string
   content?: string
+  message?: string
   toolCallId?: string
   result?: string
   toolUseResult?: unknown
@@ -212,10 +213,29 @@ export function sessionToUIMessages(messages: Message[]): unknown[] {
   /** The next assistant message picks up text cut off at the output limit. */
   let resumesCutText = false
 
+  function startAssistant(): UIAssistantMessage {
+    const assistant: UIAssistantMessage = {
+      type: 'assistant',
+      id: randomUUID(),
+      parts: [],
+      status: 'done',
+    }
+    uiMessages.push(assistant)
+    return assistant
+  }
+
   for (const msg of messages) {
     if (isAttachmentMessage(msg)) {
       const attachment = visibleAttachment(msg.attachment)
       if (!attachment) continue
+      if (attachment.type === 'turn_error') {
+        // A request can fail before the first assistant token arrives.
+        currentAssistant ??= startAssistant()
+        currentAssistant.parts.push({
+          type: 'error',
+          message: attachment.message,
+        })
+      }
       if (attachment.type === 'tool_use_summary' && currentAssistant) {
         const ids = new Set(attachment.precedingToolUseIds)
         for (const part of currentAssistant.parts) {
@@ -318,15 +338,7 @@ export function sessionToUIMessages(messages: Message[]): unknown[] {
       })
     } else if (isRoleMessage(msg) && msg.role === 'assistant') {
       currentBoundary = null
-      if (!currentAssistant) {
-        currentAssistant = {
-          type: 'assistant',
-          id: randomUUID(),
-          parts: [],
-          status: 'done',
-        }
-        uiMessages.push(currentAssistant)
-      }
+      currentAssistant ??= startAssistant()
       appendAssistantParts(
         currentAssistant,
         msg.content as Array<{

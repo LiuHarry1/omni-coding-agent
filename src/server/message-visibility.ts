@@ -25,6 +25,7 @@ export function classifyUserMessage(msg: UserMessage, text: string) {
 /** Most attachments are model-only. The outer isMeta flag also covers queued human input. */
 export function visibleAttachment(attachment: Attachment) {
   switch (attachment.type) {
+    case 'turn_error':
     case 'tool_use_summary':
     case 'hook_stopped_continuation':
       return attachment

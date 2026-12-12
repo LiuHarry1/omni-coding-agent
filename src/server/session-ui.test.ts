@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { runSessionTurn } from '../core/agent.js'
+import { createQueryHarness } from '../core/query-test-harness.js'
 import { buildTruncationReminder } from '../core/query/helpers.js'
 import type { Message } from '../core/types.js'
 import { TODO_WRITE_TOOL_NAME } from '../constants/tool_names.js'
@@ -36,6 +38,48 @@ it('uses restored memory while idle and persisted rows during a turn or durable 
     ])
   } finally {
     endTurn(id)
+    forgetSession(id)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('restores terminal errors with and without prior assistant output after a disk reload', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-ui-'))
+  const { id } = createSession({ agentHome: home, cwd: home })
+  try {
+    const h = createQueryHarness({ messages: [] })
+    h.scriptSteps([
+      { completedCleanly: false, completionError: 'Service unavailable' },
+      {
+        text: 'First part',
+        completedCleanly: false,
+        completionError: 'Idle timeout',
+      },
+      { text: 'Done' },
+    ])
+    for (const prompt of ['start', 'retry', 'continue']) {
+      await runSessionTurn(id, prompt, h.options)
+    }
+    forgetSession(id)
+    const session = getSession(id, { agentHome: home })!
+    expect(sessionHistoryForUI(session, false)).toMatchObject([
+      { type: 'user', content: 'start' },
+      {
+        type: 'assistant',
+        parts: [{ type: 'error', message: 'Service unavailable' }],
+      },
+      { type: 'user', content: 'retry' },
+      {
+        type: 'assistant',
+        parts: [
+          { type: 'text', content: 'First part' },
+          { type: 'error', message: 'Idle timeout' },
+        ],
+      },
+      { type: 'user', content: 'continue' },
+      { type: 'assistant', parts: [{ type: 'text', content: 'Done' }] },
+    ])
+  } finally {
     forgetSession(id)
     rmSync(home, { recursive: true, force: true })
   }

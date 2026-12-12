@@ -1,5 +1,12 @@
 import { resolveContextWindow } from '../model-capabilities.js'
 import { createAnthropic } from '@ai-sdk/anthropic'
+import {
+  simulateStreamingMiddleware,
+  wrapLanguageModel,
+  type LanguageModelMiddleware,
+} from 'ai'
+import { isEnvTruthy } from '../../../utils/env.js'
+import { watchAnthropicResponse } from '../stream-watchdog.js'
 import type {
   ProviderStrategy,
   ThinkingConfig,
@@ -56,6 +63,49 @@ function thinkingToExtras(
   }
 }
 
+// Use doGenerate for recovery, then feed its result through the same stream
+// consumer so tool calls and history have a single owner.
+const nonStreamingFallback: LanguageModelMiddleware = {
+  ...simulateStreamingMiddleware(),
+  async transformParams({ params }) {
+    const configured = Number.parseInt(process.env.API_TIMEOUT_MS ?? '', 10)
+    const defaultMs = isEnvTruthy(process.env.CLAUDE_CODE_REMOTE)
+      ? 120_000
+      : 300_000
+    const timeout = AbortSignal.timeout(configured > 0 ? configured : defaultMs)
+    const abortSignal = params.abortSignal
+      ? AbortSignal.any([params.abortSignal, timeout])
+      : timeout
+
+    // The Anthropic adapter adds the thinking budget to maxOutputTokens.
+    const cap = 64_000
+    let budget = 0
+    let providerOptions = params.providerOptions
+    const thinking = providerOptions?.anthropic?.thinking
+    if (
+      thinking &&
+      typeof thinking === 'object' &&
+      !Array.isArray(thinking) &&
+      thinking.type === 'enabled' &&
+      typeof thinking.budgetTokens === 'number'
+    ) {
+      budget = Math.min(thinking.budgetTokens, cap - 1)
+      providerOptions = {
+        ...providerOptions,
+        anthropic: {
+          ...providerOptions?.anthropic,
+          thinking: { ...thinking, budgetTokens: budget },
+        },
+      }
+    }
+    const maxOutputTokens = Math.min(
+      params.maxOutputTokens ?? cap,
+      cap - budget,
+    )
+    return { ...params, abortSignal, maxOutputTokens, providerOptions }
+  },
+}
+
 export const anthropicStrategy: ProviderStrategy = {
   id: 'anthropic',
   build(p) {
@@ -63,9 +113,20 @@ export const anthropicStrategy: ProviderStrategy = {
       name: p.name ?? 'anthropic',
       baseURL: p.baseURL,
       apiKey: p.apiKey,
+      fetch: async (input, init) =>
+        watchAnthropicResponse(await fetch(input, init), p.baseURL),
     })
     return {
       chatModel: id => client.languageModel(id),
+      nonStreamingFallback: isEnvTruthy(
+        process.env.CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK,
+      )
+        ? undefined
+        : id =>
+            wrapLanguageModel({
+              model: client.languageModel(id),
+              middleware: nonStreamingFallback,
+            }),
       streamTextExtras: () => thinkingToExtras(p.thinking, p.model),
       defaultModelId: () => p.model,
       // Single 5-minute "ephemeral" breakpoint, attached by the agent to

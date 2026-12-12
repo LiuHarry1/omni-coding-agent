@@ -340,6 +340,12 @@ export async function* queryEvents(
     terminal: Terminal,
     text: string,
   ): Generator<QueryEvent, QueryResult> {
+    // Only terminal errors belong in history, not recoverable retry notices.
+    function reportError(message: string) {
+      messages.push(createAttachmentMessage({ type: 'turn_error', message }))
+      wire.error(message)
+    }
+
     switch (terminal.reason) {
       case 'completed':
         wire.done()
@@ -352,23 +358,23 @@ export async function* queryEvents(
         break
       case 'max_turns':
         if (terminal.summarized) wire.done()
-        else wire.error(`Reached max steps (${stepLimit})`)
+        else reportError(`Reached max steps (${stepLimit})`)
         break
       case 'model_error':
-        wire.error(terminal.error)
+        reportError(terminal.error)
         break
       case 'rapid_refill_breaker':
-        wire.error(RAPID_REFILL_ERROR)
+        reportError(RAPID_REFILL_ERROR)
         break
       case 'blocking_limit':
-        wire.error(
+        reportError(
           `The conversation (~${terminal.currentTokens.toLocaleString()} tokens) no longer fits this model's context ` +
             `(limit ${terminal.blockingLimit.toLocaleString()}). Run /compact or start a new conversation.`,
         )
         break
       case 'max_output_tokens': {
         const hits = state.maxOutputTokensRecoveryCount + 1
-        wire.error(
+        reportError(
           `The response stopped at the output token limit ${hits} times in a row and is incomplete. ` +
             'Ask for the remaining part, or split the task into smaller pieces.' +
             (state.maxOutputTokensOverride === undefined &&

@@ -26,6 +26,7 @@ const IMAGE_TOKEN_ESTIMATE = 1500
 
 export function estimateMessageTokens(msg: Message): number {
   if (isAttachmentMessage(msg)) {
+    if (msg.attachment.type === 'turn_error') return 0
     return roughTokenCountEstimation(JSON.stringify(msg.attachment))
   }
   if (!isRoleMessage(msg)) return 0

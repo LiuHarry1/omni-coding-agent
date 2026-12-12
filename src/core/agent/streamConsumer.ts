@@ -79,6 +79,8 @@ function readInputDelta(event: unknown): { id?: string; delta?: string } {
 }
 
 export interface ConsumeStreamOptions {
+  /** The turn's signal; the SDK may throw its reason verbatim on Stop. */
+  abortSignal?: AbortSignal
   /** Streaming tool execution — start tools as tool_use blocks arrive. */
   streamingExecutor?: StreamingToolExecutor
 }
@@ -328,13 +330,13 @@ export async function consumeStream(
       drainStreamingResults(streamingExecutor, toolResults)
     }
   } catch (err) {
-    const aborted =
-      (err instanceof Error && err.name === 'AbortError') ||
+    if (
+      options?.abortSignal?.aborted ||
       (typeof err === 'object' &&
         err !== null &&
         'name' in err &&
-        (err as { name?: string }).name === 'AbortError')
-    if (aborted) {
+        err.name === 'AbortError')
+    ) {
       streamAborted = true
     } else {
       // A transport exception can arrive after addTool has already started
@@ -347,7 +349,8 @@ export async function consumeStream(
 
   flushReasoning()
 
-  if (streamAborted) {
+  // Some transports close the stream without throwing or emitting `abort`.
+  if (streamAborted || (!sawFinish && options?.abortSignal?.aborted)) {
     for (const [id, toolName] of startedInputs.entries()) {
       synthesizePair(id, toolName ?? 'unknown', {}, 'Interrupted by user')
     }

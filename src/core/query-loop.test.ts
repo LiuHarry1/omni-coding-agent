@@ -517,6 +517,9 @@ describe('query loop: hooks', () => {
         role: 'assistant',
         content: [{ type: 'text', text: 'Still checking.' }],
       },
+      {
+        attachment: { type: 'turn_error', message: h.resultEvents()[0]!.error },
+      },
     ])
     expect(h.resultEvents()).toEqual([
       expect.objectContaining({

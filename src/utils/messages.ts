@@ -324,8 +324,9 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
         ),
       ])
 
+    case 'turn_error':
     case 'tool_use_summary':
-      // A label for the UI; not part of what the model reads.
+      // Transcript-only UI content.
       return []
 
     case 'hook_stopped_continuation':

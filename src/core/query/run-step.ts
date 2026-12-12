@@ -1,4 +1,4 @@
-import { streamText } from 'ai'
+import { streamText, type LanguageModel } from 'ai'
 import {
   applyMicroCompactProjection,
   attachTokenUsage,
@@ -34,6 +34,7 @@ import type {
 } from '../types.js'
 import { createCacheSafeParams } from '../forked-agent.js'
 import type { IProvider } from '../../services/llm/types.js'
+import { StreamIdleTimeoutError } from '../../services/llm/stream-watchdog.js'
 import { createAssistantMessage } from '../message-factory.js'
 import { sanitizeReasoningParts } from '../agent/messageSanitize.js'
 import { prepareMessagesForApi } from '../agent/prepareMessagesForApi.js'
@@ -192,6 +193,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
   } = args
 
   let { provider, resolvedModel } = args
+  let nonStreamingModel: LanguageModel | undefined
   let consecutiveOverloaded = 0
   let fellBack = false
 
@@ -293,7 +295,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
       }
 
       const stream = streamText({
-        model: provider.chatModel(resolvedModel),
+        model: nonStreamingModel ?? provider.chatModel(resolvedModel),
         system: systemWithCacheBreakpoint(systemPrompt, provider),
         messages: apiMessages,
         tools: apiTools,
@@ -321,6 +323,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         timing,
         subagentNames,
         {
+          abortSignal,
           streamingExecutor: streamingExecutor ?? undefined,
         },
       )
@@ -507,6 +510,22 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         failAfterOutput(delivered, err)
         return { ...delivered, ...requestOutcome() }
       }
+      if (
+        err instanceof StreamIdleTimeoutError &&
+        !nonStreamingModel &&
+        provider.nonStreamingFallback
+      ) {
+        nonStreamingModel = provider.nonStreamingFallback(resolvedModel)
+        wire.turnState(
+          'requesting',
+          'model.retry',
+          `${err.message}. Retrying without streaming.`,
+        )
+        requestStart = Date.now()
+        streamingExecutor?.discard()
+        streamingExecutor = createStreamingExecutor()
+        continue
+      }
       consecutiveOverloaded = isOverloadedError(err)
         ? consecutiveOverloaded + failedAttemptCount(err)
         : 0
@@ -593,6 +612,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
       ) {
         const originalModel = resolvedModel
         ;({ provider, model: resolvedModel } = args.fallback)
+        nonStreamingModel = undefined
         fellBack = true
         console.warn(
           `[${agentLogTag(logLabel)}] step ${step} ${originalModel} overloaded ${consecutiveOverloaded} times in a row -> switching to ${resolvedModel}`,

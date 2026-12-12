@@ -56,6 +56,8 @@ export type AgentStreamTextExtras = {
 
 export interface IProvider {
   chatModel(modelId: string): LanguageModel
+  /** Same model, one non-streaming response adapted to the usual tool pipeline. */
+  nonStreamingFallback?(modelId: string): LanguageModel
   streamTextExtras(): AgentStreamTextExtras
   defaultModelId(): string
   describe(): string

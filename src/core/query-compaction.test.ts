@@ -73,7 +73,12 @@ describe('query-local auto-compaction', () => {
         error: expect.stringContaining('smaller'),
       }),
     ])
-    expect(result.messages.at(-1)).toMatchObject({ role: 'assistant' })
+    expect(result.messages.slice(-2)).toMatchObject([
+      { role: 'assistant' },
+      {
+        attachment: { type: 'turn_error', message: h.resultEvents()[0]!.error },
+      },
+    ])
   })
 
   it('resets the streak at exactly three completed tool rounds', async () => {

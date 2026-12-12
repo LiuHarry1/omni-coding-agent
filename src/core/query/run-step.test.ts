@@ -307,6 +307,12 @@ describe('runStep request retries', () => {
           role: 'tool',
           content: [{ toolCallId: 'save-1', output: { value: 'saved' } }],
         },
+        {
+          attachment: {
+            type: 'turn_error',
+            message: h.resultEvents()[0]!.error,
+          },
+        },
       ])
       expect(h.resultEvents()).toMatchObject([
         { subtype: 'error', error: expect.stringContaining('socket hang up') },

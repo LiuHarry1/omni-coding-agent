@@ -101,6 +101,10 @@ describe('prepareMessagesForApi', () => {
         precedingToolUseIds: ['t1'],
         summary: 'UI label',
       }),
+      createAttachmentMessage({
+        type: 'turn_error',
+        message: 'Stream idle timeout',
+      }),
     ]
     const original = structuredClone(messages)
     const model = prepareMessagesForApi(messages, {} as IProvider)
