@@ -601,6 +601,8 @@ Every `runForkedAgent()` call — full compact, Session Memory extract, Auto Mem
 
 Full compact writes a limited number of recently read files and todos into the summary and regenerates the agent / skill listing attachment. A normal Full append contains only the boundary, summary, and these new attachments; it contains no copies of old messages.
 
+Both SM and Full replace the session's `readFileState` only after accepting the summary. Only tracked local text files included in full under `Restored File Contents` get fresh Read snapshots, using the same bytes and pre-read timestamp as the restore. A truncated file, a path skipped by the budget, or a mention in the summary is not a full Read. If SM falls back to Full, its proposed snapshots are discarded.
+
 The only exception is an aggressive/reactive Full triggered by a context-length error: it skips file restoration, summarizes the older head, and uses `preservedSegment` to reference a recent tail that satisfies token, text-message, and tool-pairing constraints.
 
 Three consecutive Full failures prevent subsequent normal proactive compact attempts; `force` or `aggressive` can still attempt it.

@@ -26,7 +26,11 @@ import {
   buildPostCompactAttachmentMessages,
   type CompactEnrichment,
 } from './post-compact-attachments.js'
-import { extractRecentlyReadFiles, restoreRecentFiles } from './fileRestore.js'
+import {
+  extractRecentlyReadFiles,
+  restoreRecentFiles,
+  type FileRestoreConfig,
+} from './fileRestore.js'
 import { ensureMessageUuid } from '../session-memory/messageUuid.js'
 import { formatCompactSummaryMessage } from '../session-memory/prompts.js'
 import { createCompactBoundaryMessage } from '../../core/messages/compact-boundary.js'
@@ -37,6 +41,7 @@ import {
 } from '../session-memory/keepIndex.js'
 
 export type { CompactEnrichment } from './post-compact-attachments.js'
+export type { FileRestoreConfig } from './fileRestore.js'
 
 // ── Prompt (analysis + summary) ─────────────────────────
 
@@ -160,14 +165,6 @@ export function buildSummarySystem(customInstructions?: string): string {
   }
   prompt += NO_TOOLS_TRAILER
   return prompt
-}
-
-// ── File restoration config ─────────────────────────────
-
-export interface FileRestoreConfig {
-  maxFiles: number
-  maxTokensPerFile: number
-  totalBudget: number
 }
 
 // ── Public API ──────────────────────────────────────────

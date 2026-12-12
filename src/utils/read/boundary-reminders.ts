@@ -2,7 +2,7 @@ import { wrapInSystemReminder } from '../system-reminder.js'
 
 /** Model-facing stub when Read would re-fetch unchanged content (dedup hit). */
 export const FILE_UNCHANGED_STUB =
-  'File unchanged since last read. The content from the earlier Read tool_result in this conversation is still current — refer to that instead of re-reading.'
+  'File unchanged since last read. Refer to the earlier Read result or Restored File Contents in the conversation summary.'
 
 /** Model-facing stub when the file exists but has no bytes/lines. */
 export const EMPTY_FILE_READ_REMINDER =

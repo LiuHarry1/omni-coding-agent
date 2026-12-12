@@ -462,6 +462,7 @@ export async function* queryEvents(
           wire,
           step: stepLimit,
           currentTodos,
+          readFileState: toolUseContext?.readFileState,
           cwd,
           compaction,
           sessionMemory,

@@ -4,6 +4,7 @@ import type { AgentOptions, Message, TodoItem } from '../types.js'
 import type { IProvider } from '../../services/llm/types.js'
 import type { WireEmitter } from '../wire-emitter.js'
 import { extractPartialResult } from '../../tools/AgentTool/finalizeAgentTool.js'
+import type { ReadFileState } from '../../utils/read/types.js'
 import { runStep } from './run-step.js'
 
 export async function forceFinalAnswerOnMaxSteps(input: {
@@ -15,6 +16,7 @@ export async function forceFinalAnswerOnMaxSteps(input: {
   wire: WireEmitter
   step: number
   currentTodos: TodoItem[]
+  readFileState?: ReadFileState
   cwd?: string
   compaction?: AgentOptions['compaction']
   sessionMemory?: AgentOptions['sessionMemory']
@@ -48,6 +50,7 @@ what you learned and accomplished so far. Respond in plain text / markdown only
       step: input.step,
       stepStart,
       currentTodos: input.currentTodos,
+      readFileState: input.readFileState,
       concurrencyPolicy: () => false,
       cwd: input.cwd,
       compaction: input.compaction,

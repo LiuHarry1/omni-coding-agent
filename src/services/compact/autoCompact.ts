@@ -21,7 +21,6 @@ import type { WireEmitter } from '../../core/wire-emitter.js'
 import { isRoleMessage } from '../../core/types.js'
 import { DEFAULTS } from '../../utils/settings/manager.js'
 import type { ReadFileState } from '../../utils/read/types.js'
-import { clearReadFileState } from '../../utils/read/read-file-state.js'
 import { tokenCountWithEstimation } from './tokens.js'
 import {
   applyMicroCompactProjection,
@@ -213,7 +212,7 @@ export interface CompactOptions {
   enrichment?: CompactEnrichment
   /** Session-memory config; when set, prefer SM compact before full LLM. */
   sessionMemory?: SessionMemoryConfig
-  /** Session Read cache — invalidated when Read tool_results are micro-cleared / full-compacted. */
+  /** Micro clears evict paths; summaries replace the cache with fully restored files. */
   readFileState?: ReadFileState
   /** Main-loop runner for a cache-safe full-compact fork. */
   runAgent?: RunAgentFn
@@ -340,6 +339,15 @@ async function compactMessages(
     )
   const shouldMicro =
     aggressive || force || tokens >= microThreshold || timeBased
+  // Micro-compaction may evict a Read before we build the summary. Keep only
+  // the local paths, never reuse their old contents or a remote worker's path.
+  let localPaths: Set<string> | undefined
+  if (opts.readFileState && !aggressive && (force || tokens >= threshold)) {
+    localPaths = new Set()
+    for (const [file, entry] of opts.readFileState) {
+      if (!entry.environmentId && entry.contentHash) localPaths.add(file)
+    }
+  }
   if (shouldMicro) {
     console.log(
       `[compact] micro-compact START -- msgs=${working.length}, tokens~${tokens.toLocaleString()}, ` +
@@ -384,7 +392,14 @@ async function compactMessages(
   if (rapidRefills >= MAX_CONSECUTIVE_RAPID_REFILLS) {
     return { ...afterMicro(messages, working), rapidRefillBreakerTripped: true }
   }
+  const restoredReads: ReadFileState = new Map()
   function recordSuccess(): void {
+    if (opts.readFileState) {
+      opts.readFileState.clear()
+      for (const [file, entry] of restoredReads) {
+        opts.readFileState.set(file, entry)
+      }
+    }
     if (!tracking) return
     tracking.turnsSinceCompact = 0
     tracking.consecutiveRapidRefills = rapidRefills
@@ -416,6 +431,8 @@ async function compactMessages(
   // window it can exceed the threshold on its own, so compaction would
   // re-trigger forever on the content it just re-injected.
   const fileRestore = {
+    localPaths,
+    restoredReads: opts.readFileState ? restoredReads : undefined,
     maxFiles: cfg.maxFilesToRestore,
     maxTokensPerFile: cfg.maxTokensPerFile,
     totalBudget: Math.min(
@@ -458,7 +475,6 @@ async function compactMessages(
       if (sm) {
         rebaseMicroCompactState(sessionId, sm.messagesToKeep, sm.messages)
         clearLastSummarizedMessageId(sessionId)
-        clearReadFileState(opts.readFileState)
         eventBus.emit('compaction_done', {
           summary: sm.summaryText,
           summaryLength: sm.summaryText.length,
@@ -493,6 +509,9 @@ async function compactMessages(
     }
   }
 
+  // Session memory can reject a candidate *after* building its file section.
+  // The full summary must commit only the files it actually included.
+  restoredReads.clear()
   const ctx: CompactContext = {
     cwd,
     todos: currentTodos,
@@ -536,7 +555,6 @@ async function compactMessages(
       resetMicroCompactState(sessionId)
     }
     if (sessionId) clearLastSummarizedMessageId(sessionId)
-    clearReadFileState(opts.readFileState)
     eventBus.emit('compaction_done', {
       summary: result.summary,
       summaryLength: result.summaryLength,
