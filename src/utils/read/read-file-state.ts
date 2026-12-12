@@ -7,6 +7,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import * as fs from 'fs'
+import { isBinaryContent } from '../../constants/files.js'
 import type { ToolContext } from '../../core/types.js'
 import type { ReadFileState, ReadFileStateEntry } from './types.js'
 import { FILE_UNCHANGED_STUB } from './boundary-reminders.js'
@@ -148,38 +149,83 @@ export function recordReadInState(
       return
     }
   }
-  readFileState.set(absPath, {
+  const entry: ReadFileStateEntry = {
     content,
     contentHash: contentHash(remote?.text ?? content),
     environmentId: remote?.environmentId,
     timestamp: Math.floor(ts),
     offset: normalizeReadOffset(offset),
     limit,
-  })
+  }
+  if (!isFullFileRead(entry) && readFileState.get(absPath)?.needsReadForWrite) {
+    entry.needsReadForWrite = true
+  }
+  readFileState.set(absPath, entry)
 }
 
 /**
  * After Edit/Write: refresh mtime snapshot but clear offset/limit so Read
- * dedup will not point at pre-edit content.
+ * dedup will not point at pre-edit content. Bind the optional post-hook
+ * refresh to the exact local write, including the fork's map and resolved path.
  */
 export function recordWriteInState(
   readFileState: ReadFileState | undefined,
   absPath: string,
   content = '',
   environmentId?: string,
-): void {
+): (() => string | undefined) | undefined {
   if (!readFileState) return
   try {
     const mtimeMs = environmentId ? 0 : Math.floor(fs.statSync(absPath).mtimeMs)
-    readFileState.set(absPath, {
+    const written: ReadFileStateEntry = {
       content,
       contentHash: contentHash(content),
       environmentId,
       timestamp: mtimeMs,
       // offset/limit intentionally omitted — not eligible for Read dedup
-    })
+    }
+    // An intervening targeted Edit is not a full Read either.
+    if (readFileState.get(absPath)?.needsReadForWrite)
+      written.needsReadForWrite = true
+    readFileState.set(absPath, written)
+    if (!environmentId)
+      return () => refreshAfterHook(readFileState, absPath, written)
   } catch {
     readFileState.delete(absPath)
+  }
+}
+
+function refreshAfterHook(
+  state: ReadFileState,
+  file: string,
+  written: ReadFileStateEntry,
+): string | undefined {
+  if (state.get(file) !== written) return
+  try {
+    const stat = fs.lstatSync(file)
+    if (!stat.isFile()) return
+    // A fast formatter may finish in the same millisecond as the tool.
+    const bytes = fs.readFileSync(file)
+    if (isBinaryContent(bytes)) return
+    const timestamp = Math.floor(stat.mtimeMs)
+    const hash = contentHash(bytes)
+    if (hash === written.contentHash) {
+      if (timestamp !== written.timestamp)
+        state.set(file, { ...written, timestamp })
+      return
+    }
+    // A hook and an editor can write concurrently. Use the new snapshot for
+    // targeted edits but never grant an unseen whole-file overwrite.
+    state.set(file, {
+      content: bytes.toString('utf8'),
+      contentHash: hash,
+      timestamp,
+      needsReadForWrite: true,
+    })
+    return `${file} changed during PostToolUse (possibly a formatter). The Edit snapshot was refreshed. Read the file before editing a reformatted region or overwriting it with Write.`
+  } catch {
+    // A missing or unreadable file must not turn a successful write into a failure.
+    return
   }
 }
 

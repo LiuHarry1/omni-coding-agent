@@ -476,6 +476,8 @@ export type Message =
 export interface DualChannelToolResult<T = unknown> {
   data: T
   newMessages?: Message[]
+  /** Local continuation for this call only. Never sent over the wire or persisted. */
+  afterPostToolUse?: () => string | undefined
 }
 
 export function isAttachmentMessage(msg: Message): msg is AttachmentMessage {

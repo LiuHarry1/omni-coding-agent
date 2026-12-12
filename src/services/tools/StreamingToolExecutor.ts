@@ -440,7 +440,7 @@ export class StreamingToolExecutor {
       )
 
       let thisToolErrored = false
-      const executed = await executeOneTool(
+      const { afterPostToolUse, ...executed } = await executeOneTool(
         { ...tool.call, input },
         tool.deferred
           ? { [tool.call.toolName]: this.#toolFor(tool)! }
@@ -467,6 +467,15 @@ export class StreamingToolExecutor {
           },
           toolAbort.signal,
         )
+        if (
+          afterPostToolUse &&
+          post.postCommandsSucceeded &&
+          !post.blockingErrors.length &&
+          !toolAbort.signal.aborted
+        ) {
+          const notice = afterPostToolUse()
+          if (notice) post.additionalContexts.push(notice)
+        }
         hookMessages.push(...hookResultMessages(post, { blockingErrors: true }))
         if (post.preventContinuation) {
           executed.preventContinuation = hookStoppedMessage(post)

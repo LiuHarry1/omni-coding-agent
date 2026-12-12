@@ -63,7 +63,12 @@ function writeBase(
         }
       : { expectedHash: null }
   }
-  if (!sameFile || !entry.contentHash || !isFullFileRead(entry)) {
+  if (
+    !sameFile ||
+    !entry.contentHash ||
+    entry.needsReadForWrite ||
+    !isFullFileRead(entry)
+  ) {
     return { error: 'Error: Read the entire file before overwriting it.' }
   }
   return { expectedHash: entry.contentHash, beforeContent: entry.content }
@@ -243,7 +248,7 @@ export const definition: ToolDefinition = {
           state.delete(abs)
           return `Error: ${err instanceof Error ? err.message : String(err)}`
         }
-        recordWriteInState(state, abs, content)
+        const afterPostToolUse = recordWriteInState(state, abs, content)
 
         const manager = getLspManager(cwd, context.lspServers)
         if (manager) {
@@ -273,6 +278,7 @@ export const definition: ToolDefinition = {
         }
 
         return {
+          afterPostToolUse,
           data: makeData(
             `Wrote ${file_path} (${lines} lines, ${content.length} chars)`,
             base.expectedHash === null ? 'create' : 'update',

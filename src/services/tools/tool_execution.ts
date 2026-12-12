@@ -79,6 +79,7 @@ export interface ExecutedToolResult {
   resultBlocks?: ToolResultContentBlockParam[]
   toolUseResult?: unknown
   followUpMessages?: Message[]
+  afterPostToolUse?: DualChannelToolResult['afterPostToolUse']
   isError?: boolean
   /** A hook on this call answered `continue: false`; the turn ends here. */
   preventContinuation?: string
@@ -249,6 +250,9 @@ export async function executeOneTool(
       ...(resultBlocks ? { resultBlocks } : {}),
       toolUseResult,
       followUpMessages,
+      ...(isDualChannelReturn(raw) && typeof raw.afterPostToolUse === 'function'
+        ? { afterPostToolUse: raw.afterPostToolUse }
+        : {}),
       ...(isError ? { isError: true } : {}),
     }
   } catch (err) {

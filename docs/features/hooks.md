@@ -1,6 +1,6 @@
 # Hooks
 
-Last verified: 2026-11-14
+Last verified: 2026-12-12
 
 ## Overview
 
@@ -37,6 +37,12 @@ Each command receives one JSON object on stdin:
 `PostToolUse` adds `tool_response`, `UserPromptSubmit` carries `prompt`, and `Stop` carries `stop_hook_active`, which is `true` while the model is answering an earlier Stop hook's feedback. A Stop hook that always blocks keeps the turn going forever; check this flag and let the turn end when it is set.
 
 The command runs in the workspace directory with `CLAUDE_PROJECT_DIR` and `AGENT_PROJECT_DIR` set to it.
+
+### Formatting after Edit or Write
+
+When all matching `PostToolUse` commands succeed after a local `Edit` or `Write`, Baize checks the file again. A timestamp-only change is silent. If the text changed, Baize refreshes the file snapshot and tells the model. A second `Edit` can target unchanged text without an extra `Read`. If the formatter changed the target itself, the model should read that region first.
+
+An editor can save during the hook too. Baize cannot tell which process made each change, so a whole-file `Write` still requires a full `Read` after a rewrite. No formatter is enabled automatically.
 
 ### Answering with an exit code
 

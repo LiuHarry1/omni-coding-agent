@@ -187,6 +187,8 @@ export interface ReadFileStateEntry {
   contentHash?: string
   /** Remote snapshots must never authorize a write to a host path or another worker. */
   environmentId?: string
+  /** The model has not seen the full text changed during a post-tool hook. */
+  needsReadForWrite?: boolean
   timestamp: number
   /**
    * Present when this entry came from the Read tool (enables file_unchanged dedup).

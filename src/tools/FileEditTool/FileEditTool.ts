@@ -46,8 +46,11 @@ export const EditFileOutputSchema = z.object({
 
 export type EditFileOutput = z.infer<typeof EditFileOutputSchema>
 
-function ok(data: EditFileOutput): DualChannelToolResult<EditFileOutput> {
-  return { data }
+function ok(
+  data: EditFileOutput,
+  afterPostToolUse?: DualChannelToolResult['afterPostToolUse'],
+): DualChannelToolResult<EditFileOutput> {
+  return { data, afterPostToolUse }
 }
 
 type EditInput = {
@@ -298,7 +301,7 @@ export const definition: ToolDefinition = {
           state.delete(abs)
           return `Error: ${err instanceof Error ? err.message : String(err)}`
         }
-        recordWriteInState(state, abs, newContent)
+        const afterPostToolUse = recordWriteInState(state, abs, newContent)
 
         const manager = getLspManager(cwd, context.lspServers)
         if (manager) {
@@ -333,16 +336,19 @@ export const definition: ToolDefinition = {
         const lineInfo =
           oldLines !== newLines ? ` (${oldLines} → ${newLines} lines)` : ''
 
-        return ok({
-          type: 'update',
-          filePath: file_path,
-          oldString: old_string,
-          newString: new_string,
-          replacements,
-          beforeContent: content,
-          afterContent: newContent,
-          message: `Edited ${file_path}: ${replacements} replacement(s)${lineInfo}`,
-        })
+        return ok(
+          {
+            type: 'update',
+            filePath: file_path,
+            oldString: old_string,
+            newString: new_string,
+            replacements,
+            beforeContent: content,
+            afterContent: newContent,
+            message: `Edited ${file_path}: ${replacements} replacement(s)${lineInfo}`,
+          },
+          afterPostToolUse,
+        )
       },
     })
   },

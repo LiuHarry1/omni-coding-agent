@@ -88,6 +88,10 @@ function mergeResults(
       : { behavior: b.permissionBehavior, reason: b.permissionReason }
   return {
     hookName: a.hookName,
+    postCommandsSucceeded:
+      a.postCommandsSucceeded === false
+        ? false
+        : (b.postCommandsSucceeded ?? a.postCommandsSucceeded),
     blockingErrors: [...a.blockingErrors, ...b.blockingErrors],
     additionalContexts: [...a.additionalContexts, ...b.additionalContexts],
     outputs: [...a.outputs, ...b.outputs],
@@ -357,6 +361,11 @@ export function createHookRunner(options: HookRunnerOptions): HookRunner {
     outcomes.forEach((outcome, index) => {
       applyCommandResult(result, event, commands[index]!, outcome)
     })
+    if (event === 'PostToolUse') {
+      result.postCommandsSucceeded = outcomes.every(
+        o => o.status === 0 && !o.aborted && !o.timedOut && !o.spawnError,
+      )
+    }
     for (const message of result.systemMessages) {
       console.warn(`[hooks] ${hookName}: ${message}`)
     }

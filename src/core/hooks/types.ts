@@ -96,6 +96,8 @@ export type HookBlockingError = {
 export type AggregatedHookResult = {
   /** `PreToolUse:Bash`, `Stop`, ... */
   hookName: string
+  /** PostToolUse only: undefined when no command matched this tool. */
+  postCommandsSucceeded?: boolean
   blockingErrors: HookBlockingError[]
   additionalContexts: string[]
   /** Plain stdout of hooks that exited 0 (context for UserPromptSubmit). */
