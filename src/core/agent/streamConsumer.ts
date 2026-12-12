@@ -31,6 +31,8 @@ export interface StreamResult {
   abortPhase?: 'streaming' | 'tools'
   /** Provider stopped at the output token limit (`finishReason: 'length'`). */
   truncated?: boolean
+  /** The stream finished for tool use without delivering a call or result. */
+  missingToolCall?: boolean
   /** Tools whose arguments were cut off by the limit; they never ran. */
   truncatedToolNames?: string[]
   /** The endpoint refused the raised output cap; the step ran at the default. */
@@ -110,6 +112,7 @@ export async function consumeStream(
   let sawFinish = false
   let finishReason: string | undefined
   let rawFinishReason: string | undefined
+  let sawToolBlock = false
 
   const previewStates = new Map<string, PreviewState>()
   const startedInputs = new Map<string, string | undefined>()
@@ -226,6 +229,7 @@ export async function consumeStream(
         }
 
         case 'tool-call':
+          sawToolBlock = true
           flushReasoning()
           if (typeof event.input === 'string') {
             // Never run a tool on raw, unparsed arguments.
@@ -284,6 +288,8 @@ export async function consumeStream(
         }
 
         case 'tool-result': {
+          // Even an SDK-only result rules out retrying an empty tool response.
+          sawToolBlock = true
           // StreamingToolExecutor + executeOneTool own wire.toolResult (incl.
           // tool_use_result). Ignore SDK tool-result events so we don't paint
           // a TUR-less result that Grep/Glob cards treat as broken.
@@ -393,6 +399,14 @@ export async function consumeStream(
     finishReason !== 'error' &&
     !hasAmbiguousFinish &&
     !contentFiltered
+  const missingToolCall =
+    completedCleanly &&
+    !sawToolBlock &&
+    toolCalls.length === 0 &&
+    toolResults.length === 0 &&
+    (finishReason === 'tool-calls' ||
+      (finishReason === 'other' &&
+        (rawFinishReason === 'tool_use' || rawFinishReason === 'tool_calls')))
 
   let completionError: string | undefined
   if (hasIncompleteToolInput) {
@@ -441,6 +455,7 @@ export async function consumeStream(
     toolCalls,
     toolResults,
     completedCleanly,
+    ...(missingToolCall ? { missingToolCall: true } : {}),
     ...(completionError ? { completionError } : {}),
     ...(truncated ? { truncated: true } : {}),
     ...(cutToolNames.size > 0 ? { truncatedToolNames: [...cutToolNames] } : {}),

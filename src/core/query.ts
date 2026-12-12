@@ -59,10 +59,7 @@ const PLAN_IMPLEMENTATION_TOOLS = new Set([
   TODO_WRITE_TOOL_NAME,
 ])
 
-/**
- * Everything the loop carries from one iteration to the next. Each continue
- * site assigns a whole new value, so a new field has to be decided at every one.
- */
+/** Cross-iteration state. Each transition starts from nextStep, not stale state. */
 type State = {
   /** 1-based; the step index on the wire and in logs is `turnCount - 1`. */
   turnCount: number
@@ -162,6 +159,11 @@ export async function* queryEvents(
     turnProfiler,
   } = opts
   const deps = opts.deps ?? productionDeps()
+
+  // Callers checkpoint at their own boundary (e.g. once for all Stop feedback).
+  function appendMetaMessage(content: string): void {
+    messages.push(ensureMessageUuid({ role: 'user', content, isMeta: true }))
+  }
 
   const pendingQueryEvents: QueryEvent[] = []
   // Only what this loop's own phases report; the session bus is shared.
@@ -269,17 +271,9 @@ export async function* queryEvents(
       }
     }
     return {
-      turnCount: current.turnCount,
-      maxOutputTokensRecoveryCount: current.maxOutputTokensRecoveryCount,
-      maxOutputTokensOverride: current.maxOutputTokensOverride,
-      outputCapRejected: current.outputCapRejected,
-      usingFallbackModel: current.usingFallbackModel,
+      ...current,
       planBuildPending: current.planBuildPending || planApproved,
       systemPrompt: nextSystemPrompt,
-      finalText: current.finalText,
-      stopHookActive: current.stopHookActive,
-      pendingToolUseSummary: current.pendingToolUseSummary,
-      transition: current.transition,
     }
   }
 
@@ -394,6 +388,15 @@ export async function* queryEvents(
     )
     yield* flush()
     return { finalText: text, messages, reason, terminal, transitions }
+  }
+
+  // Preserve the valid transcript prefix, including any completed tool pairs.
+  async function* finishModelError(error: string, fallbackText: string) {
+    await onStepCommitted?.(messages)
+    return yield* finish(
+      { reason: 'model_error', error },
+      extractPartialResult(messages) ?? fallbackText,
+    )
   }
 
   try {
@@ -571,19 +574,10 @@ export async function* queryEvents(
       if (!stepResult.completedCleanly && !stepResult.truncated) {
         // An abort that raced the failure is still an abort.
         if (abortSignal?.aborted) return yield* finishInterrupted()
-        // runStep has already committed every complete assistant/tool pair.
-        // Persist that valid prefix, but never turn an interrupted stream into
-        // a successful turn or replay tools that may already have side effects.
-        await onStepCommitted?.(messages)
-        return yield* finish(
-          {
-            reason: 'model_error',
-            error:
-              stepResult.completionError ??
-              'Upstream stream ended before the response completed.',
-          },
-          extractPartialResult(messages) ??
-            (priorText || stepResult.text || ''),
+        return yield* finishModelError(
+          stepResult.completionError ??
+            'Upstream stream ended before the response completed.',
+          priorText || stepResult.text || '',
         )
       }
 
@@ -609,6 +603,51 @@ export async function* queryEvents(
         }
       }
 
+      const { toolCalls } = stepResult
+      const finalText = stepResult.text || priorText
+      const outputCapRejected =
+        !fellBack &&
+        (capRejectedBefore || stepResult.outputCapRejected === true)
+
+      // Reset one-step overrides and consumed summaries. Each branch must
+      // explicitly decide what happens to the pending plan and Stop feedback.
+      const nextStep = {
+        turnCount: turnCount + 1,
+        maxOutputTokensRecoveryCount: 0,
+        maxOutputTokensOverride: undefined,
+        outputCapRejected,
+        usingFallbackModel: onFallbackModel,
+        systemPrompt: activeSystemPrompt,
+        finalText,
+        pendingToolUseSummary: undefined,
+      }
+
+      // A tool-use finish with no call is not an answer. Retry this step
+      // before running after-step callbacks, plan kickoff or Stop hooks.
+      if (stepResult.missingToolCall) {
+        if (abortSignal?.aborted) return yield* finishInterrupted()
+        if (transition?.reason === 'malformed_tool_use_retry') {
+          return yield* finishModelError(
+            'The model reported a tool call but returned none on both attempts.',
+            finalText,
+          )
+        }
+        appendMetaMessage(
+          'Your tool call was missing. Please retry with a complete tool call.',
+        )
+        await onStepCommitted?.(messages)
+        wire.thinking()
+        state = {
+          ...nextStep,
+          turnCount,
+          maxOutputTokensRecoveryCount,
+          planBuildPending,
+          stopHookActive,
+          transition: { reason: 'malformed_tool_use_retry' },
+        }
+        continue
+      }
+
       await deps.postTurn({
         step,
         stepResult,
@@ -627,9 +666,6 @@ export async function* queryEvents(
         logLabel,
       })
       await onStepCommitted?.(messages)
-
-      const { toolCalls } = stepResult
-      const finalText = stepResult.text || priorText
 
       // A PreToolUse / PostToolUse hook answered `continue: false`. The tool
       // results are committed; the model is not asked again.
@@ -656,9 +692,6 @@ export async function* queryEvents(
         )
       }
       const kickoffOwed = planBuildPending && !implementing
-      const outputCapRejected =
-        !fellBack &&
-        (capRejectedBefore || stepResult.outputCapRejected === true)
 
       // A cut that only followed complete tool calls needs no nudge: their
       // results carry the turn forward like any other tool step.
@@ -693,16 +726,11 @@ export async function* queryEvents(
         )
         wire.thinking()
         state = {
-          turnCount: turnCount + 1,
+          ...nextStep,
           maxOutputTokensRecoveryCount: attempt,
           maxOutputTokensOverride: override,
-          outputCapRejected,
-          usingFallbackModel: onFallbackModel,
           planBuildPending: kickoffOwed,
-          systemPrompt: activeSystemPrompt,
-          finalText,
-          stopHookActive: false,
-          pendingToolUseSummary: undefined,
+          stopHookActive,
           transition: { reason: 'max_output_tokens_recovery', attempt },
         }
         continue
@@ -732,13 +760,7 @@ export async function* queryEvents(
             }
             if (stop.blockingErrors.length > 0) {
               for (const { blockingError } of stop.blockingErrors) {
-                messages.push(
-                  ensureMessageUuid({
-                    role: 'user',
-                    content: `Stop hook feedback:\n${blockingError}`,
-                    isMeta: true,
-                  }),
-                )
+                appendMetaMessage(`Stop hook feedback:\n${blockingError}`)
               }
               await onStepCommitted?.(messages)
               console.log(
@@ -746,16 +768,9 @@ export async function* queryEvents(
               )
               wire.thinking()
               state = {
-                turnCount: turnCount + 1,
-                maxOutputTokensRecoveryCount: 0,
-                maxOutputTokensOverride: undefined,
-                outputCapRejected,
-                usingFallbackModel: onFallbackModel,
+                ...nextStep,
                 planBuildPending: false,
-                systemPrompt: activeSystemPrompt,
-                finalText,
                 stopHookActive: true,
-                pendingToolUseSummary: undefined,
                 transition: { reason: 'stop_hook_blocking' },
               }
               continue
@@ -766,30 +781,18 @@ export async function* queryEvents(
             extractPartialResult(messages) ?? finalText,
           )
         }
-        messages.push(
-          ensureMessageUuid({
-            role: 'user',
-            content: `<system-reminder>
+        appendMetaMessage(`<system-reminder>
 The user approved your plan and expects implementation to start now.
 Do not reply with a summary or status update only -- call TodoWrite, Write, Edit, or Bash to make the first code change from the approved plan.
-</system-reminder>`,
-          }),
-        )
+</system-reminder>`)
         console.log(
           '[agent] plan approved but no tools called -- forcing implementation step',
         )
         wire.thinking()
         state = {
-          turnCount: turnCount + 1,
-          maxOutputTokensRecoveryCount: 0,
-          maxOutputTokensOverride: undefined,
-          outputCapRejected,
-          usingFallbackModel: onFallbackModel,
+          ...nextStep,
           planBuildPending: false,
-          systemPrompt: activeSystemPrompt,
-          finalText,
           stopHookActive: false,
-          pendingToolUseSummary: undefined,
           transition: { reason: 'plan_build_kickoff' },
         }
         continue
@@ -837,14 +840,8 @@ Do not reply with a summary or status update only -- call TodoWrite, Write, Edit
           : undefined
 
       state = {
-        turnCount: turnCount + 1,
-        maxOutputTokensRecoveryCount: 0,
-        maxOutputTokensOverride: undefined,
-        outputCapRejected,
-        usingFallbackModel: onFallbackModel,
+        ...nextStep,
         planBuildPending: kickoffOwed,
-        systemPrompt: activeSystemPrompt,
-        finalText,
         stopHookActive,
         pendingToolUseSummary: nextPendingToolUseSummary,
         transition: { reason: 'next_turn' },

@@ -480,6 +480,73 @@ describe('query loop: hooks', () => {
     blockingErrors: [{ blockingError: text, command: 'check' }],
   })
 
+  it('reports repeated missing tool calls once without invoking Stop or spending another step', async () => {
+    const { hooks, seenActive } = stopHooks([{}])
+    const checkpoints: number[] = []
+    const h = createQueryHarness({
+      hooks,
+      maxSteps: 1,
+      onStepCommitted: messages => {
+        checkpoints.push(messages.length)
+      },
+    })
+    h.scriptSteps([
+      { text: 'Checking.', missingToolCall: true },
+      { text: 'Still checking.', missingToolCall: true },
+    ])
+
+    const result = await query(h.options)
+
+    expect(result.reason).toBe('error')
+    expect(result.terminal.reason).toBe('model_error')
+    expect(result.transitions).toEqual([{ reason: 'malformed_tool_use_retry' }])
+    expect(h.deps.runStep).toHaveBeenCalledTimes(2)
+    expect(h.deps.forceFinalAnswerOnMaxSteps).not.toHaveBeenCalled()
+    expect(seenActive).toEqual([])
+    expect(checkpoints).toEqual([3, 4])
+    expect(result.finalText).toBe('Still checking.')
+    expect(result.messages.slice(1)).toMatchObject([
+      { role: 'assistant', content: [{ type: 'text', text: 'Checking.' }] },
+      {
+        role: 'user',
+        isMeta: true,
+        uuid: expect.any(String),
+        content: expect.stringContaining('retry'),
+      },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Still checking.' }],
+      },
+    ])
+    expect(h.resultEvents()).toEqual([
+      expect.objectContaining({
+        subtype: 'error',
+        error: expect.stringContaining('both attempts'),
+      }),
+    ])
+  })
+
+  it('keeps Stop feedback active through output recovery and a missing tool call', async () => {
+    const { hooks, seenActive } = stopHooks([blocking('add a test'), {}])
+    const h = createQueryHarness({ hooks, maxSteps: 3 })
+    h.scriptSteps([
+      { text: 'Done.' },
+      { text: 'Adding', truncated: true },
+      { missingToolCall: true },
+      { text: 'Added a test.' },
+    ])
+
+    const result = await query(h.options)
+
+    expect(result.terminal.reason).toBe('completed')
+    expect(result.transitions).toEqual([
+      { reason: 'stop_hook_blocking' },
+      { reason: 'max_output_tokens_recovery', attempt: 1 },
+      { reason: 'malformed_tool_use_retry' },
+    ])
+    expect(seenActive).toEqual([false, true])
+  })
+
   it('ends the turn when the Stop hook has no objection', async () => {
     const { hooks, seenActive } = stopHooks([{}])
     const h = createQueryHarness({ hooks })

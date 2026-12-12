@@ -96,6 +96,60 @@ function recordingWire(): {
 }
 
 describe('consumeStream completion integrity', () => {
+  it.each([
+    ['tool-calls', 'tool_use'],
+    ['other', 'tool_use'],
+    ['other', 'tool_calls'],
+  ])(
+    'flags a missing call even after text (%s / %s)',
+    async (finishReason, rawFinishReason) => {
+      const { wire } = recordingWire()
+      const result = await consumeStream(
+        fakeStream([
+          { type: 'text-delta', text: 'I will check.' },
+          { type: 'finish', finishReason, rawFinishReason },
+        ]),
+        wire,
+      )
+
+      expect(result.missingToolCall).toBe(true)
+      expect(result.toolCalls).toEqual([])
+      expect(result.toolResults).toEqual([])
+    },
+  )
+
+  it.each([
+    { type: 'error', error: new Error('broken stream') },
+    { type: 'abort' },
+    { type: 'tool-input-start', id: 'a', toolName: 'Read' },
+    { type: 'tool-result', toolCallId: 'a' },
+    { type: 'tool-call', toolCallId: 'a', toolName: 'Read', input: {} },
+  ])('does not retry a tool finish after $type', async part => {
+    const { wire } = recordingWire()
+    const result = await consumeStream(
+      fakeStream([
+        { type: 'text-delta', text: 'Checking.' },
+        part,
+        { type: 'finish', finishReason: 'tool-calls' },
+      ]),
+      wire,
+    )
+
+    expect(result.missingToolCall).toBeUndefined()
+  })
+
+  it('prefers an explicit normal stop over a conflicting raw tool reason', async () => {
+    const { wire } = recordingWire()
+    const result = await consumeStream(
+      fakeStream([
+        { type: 'finish', finishReason: 'stop', rawFinishReason: 'tool_use' },
+      ]),
+      wire,
+    )
+
+    expect(result.missingToolCall).toBeUndefined()
+  })
+
   it('accepts a response with a definitive finish event', async () => {
     const { wire } = recordingWire()
     const result = await consumeStream(

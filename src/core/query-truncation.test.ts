@@ -126,6 +126,25 @@ describe('query output-limit truncation recovery', () => {
     expect(todoUpdates).toHaveLength(1)
   })
 
+  it('keeps the recovery count but clears the raised cap on a missing-call retry', async () => {
+    const { result, overrides } = await run(
+      [
+        truncatedText('a'),
+        { missingToolCall: true },
+        truncatedText('b'),
+        { text: 'c' },
+      ],
+      { cap: 128_000 },
+    )
+
+    expect(result.transitions).toEqual([
+      recovery(1),
+      { reason: 'malformed_tool_use_retry' },
+      recovery(2),
+    ])
+    expect(overrides).toEqual([undefined, 65_536, undefined, 65_536])
+  })
+
   it('resets the budget once a step finishes normally', async () => {
     const { result } = await run([
       truncatedText('a'),

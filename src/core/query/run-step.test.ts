@@ -10,6 +10,8 @@ import { runWithRequestScope } from '../../utils/workspace/request-scope.js'
 import { EventBus } from '../event-bus.js'
 import { createHookRunner } from '../hooks/hooks.js'
 import type { HooksConfig } from '../hooks/types.js'
+import { query } from '../query.js'
+import { createQueryHarness } from '../query-test-harness.js'
 import type { IProvider } from '../../services/llm/types.js'
 import { registerSessionLocation } from '../../session/paths.js'
 import type { Message } from '../types.js'
@@ -94,6 +96,66 @@ function stepArgs(
   }
   return { args, requests, messages }
 }
+
+describe('query with a missing tool call', () => {
+  it('retries a finish-only SDK stream in the same step and executes the recovered call once', async () => {
+    const execute = vi.fn(async () => 'file contents')
+    const tools = {
+      Read: tool({
+        description: 'Read a file',
+        inputSchema: z.object({ path: z.string() }),
+        execute,
+      }),
+    } as unknown as RunStepArgs['tools']
+    let attempt = 0
+    const { args, requests } = stepArgs(() => {
+      attempt++
+      if (attempt > 2) return textStream('Done.')
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'stream-start', warnings: [] },
+            ...(attempt === 2
+              ? [
+                  {
+                    type: 'tool-call',
+                    toolCallId: 'read-1',
+                    toolName: 'Read',
+                    input: '{"path":"a.ts"}',
+                  },
+                ]
+              : []),
+            {
+              type: 'finish',
+              finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+              usage,
+            },
+          ] as never,
+        }),
+      }
+    })
+    const h = createQueryHarness({
+      provider: args.provider,
+      tools,
+      maxSteps: 2,
+    })
+    h.deps.runStep.mockImplementation(runStep)
+
+    const result = await query(h.options)
+
+    expect(result.finalText).toBe('Done.')
+    expect(result.transitions).toEqual([
+      { reason: 'malformed_tool_use_retry' },
+      { reason: 'next_turn' },
+    ])
+    expect(h.deps.runStep.mock.calls.map(([a]) => a.step)).toEqual([0, 0, 1])
+    expect(requests).toHaveLength(3)
+    expect(JSON.stringify(requests[1]!.prompt)).toContain('Please retry')
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(h.deps.postTurn).toHaveBeenCalledTimes(2)
+    expect(h.resultEvents()).toHaveLength(1)
+  })
+})
 
 describe('runStep with a raised output cap', () => {
   it('retries once at the default when the endpoint refuses the cap', async () => {
