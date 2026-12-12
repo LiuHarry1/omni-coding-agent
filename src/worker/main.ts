@@ -30,6 +30,7 @@ import {
 import { forceKillChild } from '../utils/platform.js'
 import { type ChildProcess } from 'child_process'
 import { runRg } from './run-rg.js'
+import { writeChecked } from '../utils/read/file-version.js'
 import {
   APP_SLUG,
   WORKER_BG_CWD_FILE_PREFIX,
@@ -115,6 +116,13 @@ async function runFsOp(op: WorkerFsOp, requestId: string): Promise<unknown> {
       }
       const buf = await fs.promises.readFile(op.path)
       return { base64: buf.toString('base64') }
+    }
+    case 'writeTextChecked': {
+      if (op.expectedHash === null) {
+        await fs.promises.mkdir(path.dirname(op.path), { recursive: true })
+      }
+      writeChecked(op.path, op.content, op.expectedHash)
+      return null
     }
     case 'writeText': {
       await fs.promises.mkdir(path.dirname(op.path), { recursive: true })

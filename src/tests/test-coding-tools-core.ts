@@ -188,6 +188,7 @@ async function main(): Promise<void> {
 
     const editPath = path.join(workspace, 'generated', 'edit.txt')
     fs.writeFileSync(editPath, 'red\nblue\nred\n')
+    await run(FILE_READ_TOOL_NAME, { file_path: 'generated/edit.txt' })
     const ambiguousBefore = fs.readFileSync(editPath, 'utf8')
     const ambiguous = await run(EDIT_FILE_TOOL_NAME, {
       file_path: 'generated/edit.txt',

@@ -315,7 +315,7 @@ try {
   const destructured = /\{[^}]*\breadFileState\b[^}]*\}\s*=[^=]/g
 
   const offenders: string[] = []
-  let accessorUsers = 0
+  const accessorUsers = new Set<string>()
   for (const file of sourceFiles) {
     const src = fs.readFileSync(file, 'utf-8').replace(/\s+/g, ' ')
     const rel = path.relative(toolsRoot, file).split(path.sep).join('/')
@@ -326,7 +326,8 @@ try {
     }
     if (destructured.test(src)) offenders.push(`${rel} (destructured)`)
     destructured.lastIndex = 0
-    if (guarded > 0) accessorUsers++
+    if (guarded > 0 || /\btoolFileState\(context\)/.test(src))
+      accessorUsers.add(rel)
   }
 
   assert.deepEqual(
@@ -335,10 +336,12 @@ try {
     'tools must read the session map through activeReadFileState() so forks stay isolated',
   )
   // Sentinel: the check above passes vacuously if the accessor is ever dropped.
-  assert.ok(
-    accessorUsers >= 3,
-    `Read/Edit/Write must all go through activeReadFileState (found ${accessorUsers})`,
-  )
+  for (const tool of ['FileReadTool', 'FileEditTool', 'FileWriteTool']) {
+    assert.ok(
+      accessorUsers.has(`${tool}/${tool}.ts`),
+      `${tool} must use the fork-aware file state accessor`,
+    )
+  }
   console.log('[ok] no tool bypasses the fork readFileState scope')
 } finally {
   fs.rmSync(dir, { recursive: true, force: true })

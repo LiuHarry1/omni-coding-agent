@@ -7,8 +7,10 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import * as fs from 'fs'
+import type { ToolContext } from '../../core/types.js'
 import type { ReadFileState, ReadFileStateEntry } from './types.js'
 import { FILE_UNCHANGED_STUB } from './boundary-reminders.js'
+import { contentHash, FILE_CHANGED } from './file-version.js'
 
 export { FILE_UNCHANGED_STUB }
 
@@ -42,6 +44,54 @@ export function activeReadFileState(
   return forkedReadFileState.getStore() ?? sessionState
 }
 
+export function toolFileState(context: ToolContext): ReadFileState {
+  const owner = context.session ?? context
+  return (
+    activeReadFileState(owner.readFileState) ??
+    (owner.readFileState = new Map())
+  )
+}
+
+export function isFullFileRead(entry: ReadFileStateEntry): boolean {
+  const offset = entry.offset ?? 1
+  return (
+    !entry.isPartialView &&
+    (offset === 0 || offset === 1) &&
+    entry.limit === undefined
+  )
+}
+
+/** Edit compares logical text; Write and the final disk check use raw bytes. */
+export function sameFileText(a: string, b: string): boolean {
+  return a === b || a.replaceAll('\r\n', '\n') === b.replaceAll('\r\n', '\n')
+}
+
+/** Only a full Read can establish that a newer mtime was just a touch. */
+export function editConflict(
+  state: ReadFileState,
+  file: string,
+  current: string,
+  environmentId?: string,
+): string | undefined {
+  const entry = state.get(file)
+  if (
+    !entry?.contentHash ||
+    entry.environmentId !== environmentId ||
+    entry.isPartialView
+  ) {
+    return 'Error: Read the file before modifying it. A change notification or truncated attachment is not a Read.'
+  }
+  // Stat after reading the text. A worker provides the full text but no mtime.
+  if (environmentId === undefined) {
+    if (Math.floor(fs.statSync(file).mtimeMs) <= entry.timestamp) return
+    if (!isFullFileRead(entry)) return `Error: ${FILE_CHANGED}`
+  }
+  if (contentHash(current) === entry.contentHash) return
+  if (environmentId === undefined && sameFileText(entry.content, current))
+    return
+  return `Error: ${FILE_CHANGED}`
+}
+
 /** Normalize Read offset for cache keys (1-based; undefined → 1). */
 export function normalizeReadOffset(offset?: number): number {
   if (offset == null) return 1
@@ -68,7 +118,8 @@ export function shouldDedupRead(
 ): boolean {
   if (!readFileState) return false
   const existing = readFileState.get(absPath)
-  if (!existing || existing.offset === undefined) return false
+  if (!existing || existing.environmentId || existing.offset === undefined)
+    return false
   if (!rangeEquals(existing, offset, limit)) return false
   try {
     const mtimeMs = Math.floor(fs.statSync(absPath).mtimeMs)
@@ -86,6 +137,7 @@ export function recordReadInState(
   offset: number | undefined,
   limit: number | undefined,
   mtimeMs?: number,
+  remote?: { environmentId: string; text: string },
 ): void {
   if (!readFileState) return
   let ts = mtimeMs
@@ -98,6 +150,8 @@ export function recordReadInState(
   }
   readFileState.set(absPath, {
     content,
+    contentHash: contentHash(remote?.text ?? content),
+    environmentId: remote?.environmentId,
     timestamp: Math.floor(ts),
     offset: normalizeReadOffset(offset),
     limit,
@@ -112,12 +166,15 @@ export function recordWriteInState(
   readFileState: ReadFileState | undefined,
   absPath: string,
   content = '',
+  environmentId?: string,
 ): void {
   if (!readFileState) return
   try {
-    const mtimeMs = Math.floor(fs.statSync(absPath).mtimeMs)
+    const mtimeMs = environmentId ? 0 : Math.floor(fs.statSync(absPath).mtimeMs)
     readFileState.set(absPath, {
       content,
+      contentHash: contentHash(content),
+      environmentId,
       timestamp: mtimeMs,
       // offset/limit intentionally omitted — not eligible for Read dedup
     })

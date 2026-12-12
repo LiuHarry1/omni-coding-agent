@@ -18,6 +18,12 @@ export type WorkerFsOp =
   /** Raw bytes as base64 (NDJSON carries strings only); rejects above maxBytes. */
   | { op: 'readBytes'; path: string; maxBytes: number }
   | { op: 'writeText'; path: string; content: string }
+  | {
+      op: 'writeTextChecked'
+      path: string
+      content: string
+      expectedHash: string | null
+    }
   | { op: 'mkdirp'; path: string }
   | { op: 'exists'; path: string }
   | { op: 'isDirectory'; path: string }

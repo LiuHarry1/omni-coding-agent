@@ -14,13 +14,12 @@ import {
   resolveFileInCwd,
   ReadOutputSchema,
   type ReadOutput,
-  activeReadFileState,
   recordReadInState,
   shouldDedupRead,
   formatFileNotFoundMessage,
   readTextFromString,
 } from '../../utils/read/index.js'
-import type { ReadFileState } from '../../utils/read/types.js'
+import { toolFileState } from '../../utils/read/read-file-state.js'
 import {
   isBinaryText,
   needsRemoteBytes,
@@ -33,12 +32,6 @@ import {
   filePathFromInput,
   policyFromContext,
 } from '../../utils/permissions/filesystem.js'
-
-function sessionReadFileState(context: {
-  session?: { readFileState?: ReadFileState }
-}): ReadFileState | undefined {
-  return activeReadFileState(context.session?.readFileState)
-}
 
 function unchanged(file_path: string): DualChannelToolResult<ReadOutput> {
   return {
@@ -112,7 +105,7 @@ export const definition: ToolDefinition = {
         limit?: number
         pages?: string
       }): Promise<DualChannelToolResult<ReadOutput> | string> => {
-        const state = sessionReadFileState(context)
+        const state = toolFileState(context)
         const execution = context.execution
         // Local worker still has real disk mtime — use the FS path below for
         // dedup + images/PDF. Only remote environments use Worker RPC.
@@ -147,9 +140,20 @@ export const definition: ToolDefinition = {
               if (isBinaryText(text)) {
                 return `Error: binary file detected — cannot display ${file_path}`
               }
-              return {
-                data: readTextFromString(text, file_path, { offset, limit }),
-              }
+              const data = readTextFromString(text, file_path, {
+                offset,
+                limit,
+              })
+              recordReadInState(
+                state,
+                abs,
+                data.file.content,
+                offset,
+                limit,
+                0,
+                { environmentId: execution.environmentId, text },
+              )
+              return { data }
             } catch (err) {
               return `Error: ${err instanceof Error ? err.message : String(err)}`
             }
@@ -181,6 +185,8 @@ export const definition: ToolDefinition = {
         }
 
         try {
+          // Never pair the text with a newer timestamp from a concurrent save.
+          const { mtimeMs } = fs.statSync(resolved.abs)
           const { output, followUpMessages } = await readFileCore(
             cwd,
             file_path,
@@ -201,6 +207,7 @@ export const definition: ToolDefinition = {
               output.file.content,
               offset,
               limit,
+              mtimeMs,
             )
           }
           return {

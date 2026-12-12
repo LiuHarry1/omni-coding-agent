@@ -5,7 +5,7 @@
 import * as fs from 'fs'
 import { structuredPatch } from 'diff'
 import type { ToolUseContext } from '../../core/types.js'
-import type { ReadFileStateEntry } from '../read/types.js'
+import { isFullFileRead, sameFileText } from '../read/read-file-state.js'
 import { addLineNumbers } from '../read/format-for-model.js'
 import { readTextFile } from '../read/read-text.js'
 import type { Attachment } from './types.js'
@@ -53,14 +53,6 @@ export function getSnippetForTwoFileDiff(
   return `${kept}\n\n... [${remaining} lines truncated] ...`
 }
 
-/** Whether `content` is the whole text of the file as it was on disk. */
-function holdsWholeFile(entry: ReadFileStateEntry): boolean {
-  if (entry.isPartialView) return false
-  // Edit/Write leave offset unset; a Read of the whole file records offset 1.
-  if (entry.offset === undefined) return true
-  return entry.offset === 1 && entry.limit === undefined
-}
-
 function isENOENT(err: unknown): boolean {
   return (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
 }
@@ -75,11 +67,16 @@ export async function getChangedFiles(
     [...readFileState.keys()].map(
       async (filePath): Promise<Attachment | null> => {
         const fileState = readFileState.get(filePath)
-        if (!fileState || !holdsWholeFile(fileState)) return null
+        if (!fileState || fileState.environmentId || !isFullFileRead(fileState))
+          return null
 
         try {
           const mtime = Math.floor((await fs.promises.stat(filePath)).mtimeMs)
-          if (mtime <= fileState.timestamp) return null
+          if (
+            mtime <= fileState.timestamp ||
+            readFileState.get(filePath) !== fileState
+          )
+            return null
 
           let content: string
           try {
@@ -89,10 +86,13 @@ export async function getChangedFiles(
             return null
           }
 
+          if (sameFileText(content, fileState.content)) {
+            readFileState.set(filePath, { ...fileState, timestamp: mtime })
+            return null
+          }
           const snippet = getSnippetForTwoFileDiff(fileState.content, content)
-          // The model now knows the new content, so report this change once.
+          // Remember the diff baseline, but a snippet is not a new read.
           readFileState.set(filePath, { content, timestamp: mtime })
-          // Touched but not modified.
           if (snippet === '') return null
 
           return { type: 'edited_text_file', filename: filePath, snippet }

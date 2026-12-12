@@ -6,6 +6,8 @@ import {
 } from './extract-mentions.js'
 import type { Attachment } from './types.js'
 import type { ReadFileState } from '../read/types.js'
+import { isFullFileRead } from '../read/read-file-state.js'
+import { contentHash } from '../read/file-version.js'
 import { readFileCore, resolveFileInCwd } from '../read/index.js'
 import { listDirectoryEntries } from '../fs/list-dir.js'
 import {
@@ -53,7 +55,14 @@ export async function generateFileAttachment(
   if (pdfRef) return pdfRef
 
   const existing = readFileState.get(abs)
-  if (existing) {
+  if (
+    existing?.contentHash &&
+    !existing.environmentId &&
+    isFullFileRead(existing) &&
+    !lineStart &&
+    !options?.offset &&
+    !options?.limit
+  ) {
     try {
       const mtimeMs = fs.statSync(abs).mtimeMs
       if (existing.timestamp <= mtimeMs && mtimeMs === existing.timestamp) {
@@ -111,13 +120,16 @@ export async function generateFileAttachment(
   }
 
   try {
+    const { mtimeMs } = fs.statSync(abs)
     const { output } = await readFileCore(cwd, filename, { offset, limit })
     const wholeText =
       output.type === 'text' && offset === undefined && limit === undefined
     readFileState.set(abs, {
       content: serializeReadOutput(output),
-      timestamp: Math.floor(fs.statSync(abs).mtimeMs),
-      ...(wholeText ? {} : { isPartialView: true }),
+      timestamp: Math.floor(mtimeMs),
+      ...(wholeText
+        ? { contentHash: contentHash(output.file.content) }
+        : { isPartialView: true }),
     })
     return {
       type: 'file',

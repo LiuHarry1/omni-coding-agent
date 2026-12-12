@@ -84,6 +84,8 @@ export interface ToolContext {
   sessionId?: string
   /** Active session �?set on main-agent runs for mode/plan tools. */
   session?: Session
+  /** Agents without a session share snapshots only within their own tool set. */
+  readFileState?: ReadFileState
   /** Workspace cwd for plan file resolution. */
   cwd?: string
   /**

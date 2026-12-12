@@ -292,8 +292,17 @@ export class WorkerExecutionBackend implements ExecutionBackend {
     return Buffer.from(data.base64, 'base64')
   }
 
-  async writeText(absPath: string, content: string): Promise<void> {
-    await this.requestFs<null>({ op: 'writeText', path: absPath, content })
+  async writeText(
+    absPath: string,
+    content: string,
+    expectedHash?: string | null,
+  ): Promise<void> {
+    // Use a distinct op: an older worker must never silently ignore a guard.
+    await this.requestFs<null>(
+      expectedHash === undefined
+        ? { op: 'writeText', path: absPath, content }
+        : { op: 'writeTextChecked', path: absPath, content, expectedHash },
+    )
   }
 
   async mkdirp(dirPath: string): Promise<void> {

@@ -183,6 +183,10 @@ export class MaxFileReadTokenExceededError extends Error {
 /** Per-path cache entry for Read dedup + Edit/Write bookkeeping. */
 export interface ReadFileStateEntry {
   content: string
+  /** Digest of the Read/Write snapshot (full source on workers), never of a change notification. */
+  contentHash?: string
+  /** Remote snapshots must never authorize a write to a host path or another worker. */
+  environmentId?: string
   timestamp: number
   /**
    * Present when this entry came from the Read tool (enables file_unchanged dedup).

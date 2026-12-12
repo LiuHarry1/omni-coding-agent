@@ -26,10 +26,11 @@ import { fileHistoryTrackEdit } from '../../utils/fileHistory.js'
 import { isWorkerChannelLostError } from '../../execution/worker-channel-error.js'
 import { writesToAgentHost } from '../../execution/fs-route.js'
 import {
-  activeReadFileState,
+  editConflict,
   recordWriteInState,
+  toolFileState,
 } from '../../utils/read/read-file-state.js'
-import type { ReadFileState } from '../../utils/read/types.js'
+import { contentHash, writeChecked } from '../../utils/read/file-version.js'
 
 /** Mode B: model gets `message` ACK; UI gets before/after for the diff view. */
 export const EditFileOutputSchema = z.object({
@@ -145,7 +146,10 @@ function validateEdit(
   if (fs.statSync(abs).isDirectory()) {
     return fail(`Error: ${input.file_path} is a directory`)
   }
-  const plan = planEdit(fs.readFileSync(abs, 'utf-8'), input)
+  const content = fs.readFileSync(abs, 'utf-8')
+  const conflict = editConflict(toolFileState(context), abs, content)
+  if (conflict) return fail(conflict)
+  const plan = planEdit(content, input)
   return 'error' in plan ? fail(plan.error) : { result: true }
 }
 
@@ -205,6 +209,7 @@ export const definition: ToolDefinition = {
         const { file_path, old_string, new_string, replace_all = false } = input
         const stringsError = editStringsError(old_string, new_string)
         const execution = context.execution
+        const state = toolFileState(context)
         // Local Worker: FS path + sandbox (extraWriteRoots for auto-memory).
         // Remote SSH: Worker RPC + assertInWorkspace.
         // Match FileReadTool: gate on environmentId only.
@@ -220,10 +225,18 @@ export const definition: ToolDefinition = {
             }
             if (stringsError) return stringsError
             const content = await execution.readText(abs)
+            const conflict = editConflict(
+              state,
+              abs,
+              content,
+              execution.environmentId,
+            )
+            if (conflict) return conflict
             const plan = planEdit(content, input)
             if ('error' in plan) return plan.error
             const { matchCount, newContent } = plan
-            await execution.writeText(abs, newContent)
+            await execution.writeText(abs, newContent, contentHash(content))
+            recordWriteInState(state, abs, newContent, execution.environmentId)
             if (isWorkerExecutionBackend(execution)) {
               try {
                 const workspaceKey = getLspWorkspaceKey(cwd, context.lspServers)
@@ -272,19 +285,20 @@ export const definition: ToolDefinition = {
 
         // The file may have changed since validateInput looked at it.
         const content = fs.readFileSync(abs, 'utf-8')
+        const conflict = editConflict(state, abs, content)
+        if (conflict) return conflict
         const plan = planEdit(content, input)
         if ('error' in plan) return plan.error
         const { matchCount, newContent } = plan
 
         fileHistoryTrackEdit(context.sessionId, abs)
-        fs.writeFileSync(abs, newContent, 'utf-8')
-        recordWriteInState(
-          activeReadFileState(
-            context.session?.readFileState as ReadFileState | undefined,
-          ),
-          abs,
-          newContent,
-        )
+        try {
+          writeChecked(abs, newContent, contentHash(content))
+        } catch (err) {
+          state.delete(abs)
+          return `Error: ${err instanceof Error ? err.message : String(err)}`
+        }
+        recordWriteInState(state, abs, newContent)
 
         const manager = getLspManager(cwd, context.lspServers)
         if (manager) {

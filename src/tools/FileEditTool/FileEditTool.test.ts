@@ -8,6 +8,7 @@ import {
 } from '../../core/tool-definition.js'
 import type { AnyTool, ToolContext } from '../../core/types.js'
 import { createFilesystemPermissionContext } from '../../utils/permissions/filesystem.js'
+import { recordReadInState } from '../../utils/read/read-file-state.js'
 import { definition } from './FileEditTool.js'
 
 let root: string
@@ -26,6 +27,16 @@ afterEach(() => {
 })
 
 function editTool(context: Partial<ToolContext> = {}): AnyTool {
+  const file = path.join(root, 'a.ts')
+  if (fs.existsSync(file)) {
+    recordReadInState(
+      (context.readFileState ??= new Map()),
+      file,
+      fs.readFileSync(file, 'utf8'),
+      undefined,
+      undefined,
+    )
+  }
   return instantiateTool(definition, root, context as ToolContext)
 }
 

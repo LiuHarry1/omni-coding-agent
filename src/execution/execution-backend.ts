@@ -26,7 +26,12 @@ export interface ExecutionBackend {
   readText(absPath: string): Promise<string>
   /** Rejects when the file is larger than `maxBytes`. */
   readBytes(absPath: string, maxBytes: number): Promise<Buffer>
-  writeText(absPath: string, content: string): Promise<void>
+  /** A hash requires a matching version; null means create exclusively. */
+  writeText(
+    absPath: string,
+    content: string,
+    expectedHash?: string | null,
+  ): Promise<void>
   mkdirp(dirPath: string): Promise<void>
   exists(absPath: string): Promise<boolean>
   isDirectory(absPath: string): Promise<boolean>
