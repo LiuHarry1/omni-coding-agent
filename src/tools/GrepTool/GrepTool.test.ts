@@ -7,7 +7,7 @@ import { noopWireEmitter } from '../../core/wire-emitter.js'
 import type { ExecutionBackend } from '../../execution/execution-backend.js'
 import { getAppDirName } from '../../utils/app-dir.js'
 import { runWithRequestScope } from '../../utils/workspace/request-scope.js'
-import { definition } from './GrepTool.js'
+import { definition, type GrepOutput } from './GrepTool.js'
 
 const previousAuth = process.env.AUTH_ENABLED
 const cleanup: string[] = []
@@ -18,6 +18,72 @@ afterEach(() => {
   for (const dir of cleanup.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+describe('Grep tool contract', () => {
+  async function search(args: Record<string, unknown>) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'baize-grep-'))
+    cleanup.push(cwd)
+    fs.writeFileSync(path.join(cwd, 'sample.txt'), 'hit hit\r\n'.repeat(12))
+    const tool = definition.create(cwd, {
+      eventBus: new EventBus(),
+      wire: noopWireEmitter,
+    })
+    const result = (await tool.execute!(
+      { pattern: 'hit', path: 'sample.txt', ...args } as never,
+      { toolCallId: 't', messages: [] },
+    )) as { data: GrepOutput } | string
+    if (typeof result === 'string') return result
+    return definition.mapToolResultToToolResultBlockParam!(result.data, 't')
+      .content
+  }
+
+  it('counts matching lines in a single file even with repeated hits', async () => {
+    expect(await search({ output_mode: 'count' })).toContain(
+      'sample.txt:12\n\nFound 12 total occurrences across 1 file.',
+    )
+  })
+
+  it('warns the model before partial hits and never reports an incomplete scan as no matches', () => {
+    const map = (data: Partial<GrepOutput>) =>
+      definition.mapToolResultToToolResultBlockParam!(
+        {
+          mode: 'content',
+          files: [],
+          filenames: [],
+          numFiles: 0,
+          incomplete: true,
+          ...data,
+        },
+        't',
+      ).content
+    expect(map({ timedOut: true, numLines: 1, content: 'first hit' })).toMatch(
+      /^\[Search timed out.*incomplete.*\]\n\nfirst hit$/,
+    )
+    const empty = map({ content: 'No matches found' })
+    expect(empty).toContain('incomplete')
+    expect(empty).not.toMatch(/No matches found|timed out/)
+  })
+
+  it('reports invalid regexes instead of an empty result', async () => {
+    expect(await search({ pattern: '[' })).toMatch(/^Error: .*regex/i)
+  })
+
+  it.each(['content', 'count', 'files_with_matches'])(
+    'distinguishes an empty page in %s',
+    async output_mode => {
+      expect(await search({ output_mode, offset: 500 })).toContain(
+        'No entries at this offset',
+      )
+    },
+  )
+
+  it.each([{ offset: -1 }, { head_limit: 0.5 }])(
+    'rejects invalid pagination %j',
+    async args => {
+      expect(await search(args)).toMatch(/^Error:/)
+    },
+  )
 })
 
 function cloudExecution(calls: { rg: number }): ExecutionBackend {
@@ -31,9 +97,9 @@ function cloudExecution(calls: { rg: number }): ExecutionBackend {
         throw new Error(`Refused: "${abs}" is outside the workspace "${cwd}".`)
       }
     },
-    rg: async () => {
+    grep: async () => {
       calls.rg += 1
-      return []
+      throw new Error('Unexpected Grep RPC for an agent-host path')
     },
   } as unknown as ExecutionBackend
 }

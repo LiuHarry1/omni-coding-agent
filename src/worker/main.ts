@@ -2,7 +2,7 @@
  * Agent Worker — FS/shell/LSP for Control Plane via stdio NDJSON.
  *
  * Run: node dist/worker/{slug}-worker.cjs --stdio
- *   or: npx tsx src/worker/main.ts --stdio
+ *   or: npx tsx src/worker/entry.ts --stdio
  */
 import * as fs from 'fs'
 import * as path from 'path'
@@ -29,7 +29,7 @@ import {
 } from '../utils/shell/spawn-shell.js'
 import { forceKillChild } from '../utils/platform.js'
 import { type ChildProcess } from 'child_process'
-import { runRg } from './run-rg.js'
+import { runGrep, runRg } from './run-rg.js'
 import { writeChecked } from '../utils/read/file-version.js'
 import { readTextRange } from '../utils/read/read-text-range.js'
 import {
@@ -63,6 +63,8 @@ const foregroundByRequest = new Map<string, ForegroundEntry>()
 const readsByRequest = new Map<string, AbortController>()
 
 function killTrackedProcessGroups(): void {
+  // A dropped stdio connection can bypass shutdown while grep is running.
+  for (const controller of readsByRequest.values()) controller.abort()
   // Exit handlers cannot await timers. Kill every foreground process group
   // synchronously before this Worker disappears.
   for (const entry of foregroundByRequest.values()) {
@@ -106,10 +108,13 @@ async function runFsOp(op: WorkerFsOp, requestId: string): Promise<unknown> {
   switch (op.op) {
     case 'readText':
       return fs.promises.readFile(op.path, 'utf-8')
-    case 'readTextRange': {
-      const controller = readsByRequest.get(requestId)!
+    case 'readTextRange':
+    case 'grep': {
+      const { signal } = readsByRequest.get(requestId)!
       try {
-        return await readTextRange(op.path, op.range, controller.signal)
+        signal.throwIfAborted()
+        if (op.op === 'grep') return await runGrep(op.request, signal)
+        return await readTextRange(op.path, op.range, signal)
       } finally {
         readsByRequest.delete(requestId)
       }
@@ -390,7 +395,10 @@ function trackRequest(task: Promise<void>): void {
  * Cancellation bypasses barriers so it can settle in-flight work.
  */
 function dispatch(msg: RuntimeClientMessage): void {
-  if (msg.type === 'fs_op' && msg.op.op === 'readTextRange') {
+  if (
+    msg.type === 'fs_op' &&
+    (msg.op.op === 'readTextRange' || msg.op.op === 'grep')
+  ) {
     // The cancel frame may arrive in the same chunk, before controlQueue runs.
     readsByRequest.set(msg.requestId, new AbortController())
   }

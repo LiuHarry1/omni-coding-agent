@@ -23,8 +23,11 @@
 import type { ChildProcess, ExecFileException } from 'child_process'
 import { execFile } from 'child_process'
 import { isWindows } from './platform.js'
-import { ripGrepFallback } from './ripgrep-fallback.js'
+import { grepFallback, ripGrepFallback } from './ripgrep-fallback.js'
 import { resolveRgCommand } from './resolve-rg-command.js'
+import { buildGrepArgs } from './grep/args.js'
+import { parseGrepRecords } from './grep/records.js'
+import type { GrepArgs, GrepScan } from './grep/types.js'
 
 const MAX_BUFFER_SIZE = 20_000_000 // 20MB; large monorepos can have 200k+ files
 
@@ -91,6 +94,11 @@ function markRgMissing(): void {
 // `which`, which could accidentally trust an executable from the workspace.
 const RG_COMMAND = resolveRgCommand()
 
+function timeoutSeconds() {
+  const seconds = parseInt(process.env.RG_TIMEOUT_SECONDS ?? '', 10)
+  return seconds > 0 ? seconds : 20
+}
+
 function ripGrepRaw(
   args: string[],
   target: string,
@@ -108,10 +116,7 @@ function ripGrepRaw(
   const threadArgs = singleThread ? ['-j', '1'] : []
   const fullArgs = [...threadArgs, ...args, target]
 
-  const timeout =
-    parseInt(process.env.RG_TIMEOUT_SECONDS || '', 10) > 0
-      ? parseInt(process.env.RG_TIMEOUT_SECONDS!, 10) * 1000
-      : 20_000
+  const timeout = timeoutSeconds() * 1000
 
   // Use SIGKILL as killSignal because SIGTERM may not terminate ripgrep
   // when it's blocked in uninterruptible filesystem I/O. On Windows,
@@ -128,6 +133,96 @@ function ripGrepRaw(
     },
     callback,
   )
+}
+
+function searchError(stderr: string) {
+  if (
+    /^(?:rg: )?(regex parse error|error parsing (glob|flag)|unrecognized file type|the literal .* is not allowed)/i.test(
+      stderr,
+    )
+  ) {
+    const detail = stderr
+      .trim()
+      .replace(
+        /Consider enabling PCRE2[\s\S]*$/,
+        'PCRE2 cannot be turned on here. Rewrite without look-around or backreferences.',
+      )
+    return new Error(`Search failed: ${detail.slice(0, 1500)}`)
+  }
+  return new Error(
+    'Search failed: ripgrep could not read the search path. Check the path and permissions.',
+  )
+}
+
+/** Grep needs the raw record boundaries and completion state. The legacy
+ * line-based ripGrep API below is still used by Glob. */
+export async function ripGrepWithStatus(
+  args: GrepArgs,
+  target: string,
+  signal: AbortSignal,
+  allowFallback: boolean,
+): Promise<GrepScan> {
+  signal.throwIfAborted()
+  const argv = buildGrepArgs(args)
+  if (allowFallback && shouldUseFallback())
+    return grepFallback(argv, target, signal)
+  const run = (retry: boolean) =>
+    new Promise<{
+      error: ExecFileException | null
+      stdout: string
+      stderr: string
+    }>(resolve => {
+      ripGrepRaw(
+        argv,
+        target,
+        signal,
+        (error, stdout, stderr) => resolve({ error, stdout, stderr }),
+        retry,
+      )
+    })
+  let result = await run(false)
+  signal.throwIfAborted()
+  if (
+    result.error &&
+    (result.error.code === 'EAGAIN' || isEagainError(result.stderr))
+  ) {
+    result = await run(true)
+    signal.throwIfAborted()
+  }
+  const { error, stdout, stderr } = result
+  if (!error) return parseGrepRecords(stdout, args)
+  if (error.code === 1) return { rows: [], files: [] }
+  if (error.code === 'ENOENT') {
+    if (!allowFallback || process.env.RG_FALLBACK === 'off')
+      throw new RipgrepNotFoundError()
+    markRgMissing()
+    return grepFallback(argv, target, signal)
+  }
+  const overflow = error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+  const timedOut =
+    !overflow &&
+    error.killed &&
+    (error.signal === 'SIGTERM' || error.signal === 'SIGKILL')
+  if (!timedOut && !overflow) {
+    if (typeof error.code === 'string')
+      throw new Error(`Could not start ripgrep: ${error.code}`)
+    throw searchError(stderr)
+  }
+  const scan = parseGrepRecords(stdout, args)
+  if (!scan.files.length && !scan.rows.length) {
+    if (overflow)
+      throw new Error(
+        'Ripgrep exceeded the 20MB limit before a complete result was read. Narrow the path or pattern.',
+      )
+    const seconds = timeoutSeconds()
+    throw new RipgrepTimeoutError(
+      `Search timed out after ${seconds} second${seconds === 1 ? '' : 's'}. No complete results.`,
+      [],
+    )
+  }
+  scan.incomplete = true
+  if (timedOut) scan.timedOut = true
+  return scan
 }
 
 export async function ripGrep(

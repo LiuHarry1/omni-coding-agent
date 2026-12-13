@@ -34,7 +34,7 @@ export function formatTextReadForModel(file: ReadTextOutput['file']): string {
   const text = rangeHeader(file) + addLineNumbers(lines, file.startLine)
   if (!file.truncatedByTokenCap) return text
   const hint = file.truncatedMidLine
-    ? 'The last line is incomplete. Use Grep to locate the relevant content, or allow_large if the entire file is needed.'
+    ? 'The last line is incomplete. Use Grep with output_mode: "content", "-o": true and a bounded regex such as .{0,40}keyword.{0,40} to extract just the relevant fragments, or allow_large if the entire file is needed.'
     : `Continue with Read offset=${file.startLine + file.numLines} limit=${file.numLines}, or use Grep to locate the relevant content.`
   return `${text}\n\n${wrapInSystemReminder(`Partial Read: the file exceeded the token budget. ${hint}`)}`
 }

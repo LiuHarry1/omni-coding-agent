@@ -21,9 +21,8 @@
  *     [--glob <pat>] ...                        (include/exclude filters)
  *     [-e <pattern>] | <pattern>                (pattern)
  *
- * Anything else in the args list is silently ignored — better to under-
- * support than to throw on unrecognized flags the model didn't actually
- * need.
+ * The legacy string API ignores unknown flags. The structured Grep API
+ * validates its subset and leaves formatting and limits to its caller.
  *
  * Output line formats (matching rg):
  *   --files       : '<path-relative-to-search-dir>'
@@ -47,9 +46,12 @@
  */
 
 import { glob as globPkg } from 'glob'
-import { execFileSync } from 'child_process'
+import { execFile, execFileSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
+import { setImmediate } from 'node:timers/promises'
+import { promisify } from 'node:util'
+import type { GrepScan } from './grep/types.js'
 import {
   DEPENDENCY_DIRECTORIES,
   VCS_DIRECTORIES,
@@ -90,6 +92,7 @@ interface ParsedArgs {
   multiline: boolean // -U + --multiline-dotall
   filesWithMatches: boolean // -l
   countMode: boolean // -c
+  onlyMatching: boolean // -o (structured content only)
   showLineNumbers: boolean // -n
   context: number // -C
   before: number // -B
@@ -101,7 +104,7 @@ interface ParsedArgs {
   pattern?: string // positional or -e
 }
 
-function parseArgs(rawArgs: string[]): ParsedArgs {
+function parseArgs(rawArgs: string[], structured = false): ParsedArgs {
   const p: ParsedArgs = {
     filesMode: false,
     sortModified: false,
@@ -111,6 +114,7 @@ function parseArgs(rawArgs: string[]): ParsedArgs {
     multiline: false,
     filesWithMatches: false,
     countMode: false,
+    onlyMatching: false,
     showLineNumbers: false,
     context: 0,
     before: 0,
@@ -122,6 +126,15 @@ function parseArgs(rawArgs: string[]): ParsedArgs {
   for (let i = 0; i < rawArgs.length; i++) {
     const a = rawArgs[i]
     switch (a) {
+      case '--no-follow':
+      case '--crlf':
+      case '--json':
+      case '--null':
+      case '-H':
+        break
+      case '-o':
+        p.onlyMatching = true
+        break
       case '--files':
         p.filesMode = true
         break
@@ -161,11 +174,17 @@ function parseArgs(rawArgs: string[]): ParsedArgs {
         break
       case '--type':
         p.type = rawArgs[++i]
+        if (structured && !Object.hasOwn(TYPE_GLOBS, p.type ?? '')) {
+          throw new Error(`Unknown or unsupported grep file type: ${p.type}`)
+        }
         break
       case '--sort=modified':
         p.sortModified = true
         break
       case '-e':
+        if (structured && p.pattern !== undefined) {
+          throw new Error('Grep fallback does not support multiple patterns')
+        }
         p.pattern = rawArgs[++i]
         break
       case '--glob': {
@@ -175,6 +194,7 @@ function parseArgs(rawArgs: string[]): ParsedArgs {
         break
       }
       default:
+        if (structured) throw new Error(`Unsupported grep argument: ${a}`)
         if (a.startsWith('--sort=')) {
           p.sortModified = a === '--sort=modified'
           break
@@ -183,6 +203,14 @@ function parseArgs(rawArgs: string[]): ParsedArgs {
         // would mis-parse — but the only flags we emit are listed above.
         break
     }
+  }
+
+  if (structured) {
+    if (p.filesMode || p.sortModified || (p.countMode && p.filesWithMatches))
+      throw new Error('Unsupported grep fallback mode')
+    if (p.pattern === undefined) throw new Error('Missing grep pattern (-e)')
+    p.onlyMatching &&= !p.countMode && !p.filesWithMatches
+    return p
   }
 
   // Pattern extraction. ripGrepRaw appends `target` to args when spawning
@@ -222,6 +250,7 @@ function parseArgs(rawArgs: string[]): ParsedArgs {
 
 interface MiniMatchOptions {
   dot: boolean
+  strict?: boolean
 }
 
 function patternToRegex(globPat: string, opts: MiniMatchOptions): RegExp {
@@ -235,6 +264,11 @@ function patternToRegex(globPat: string, opts: MiniMatchOptions): RegExp {
     if (c === '*') {
       if (globPat[i + 1] === '*') {
         // ** = any number of path segments
+        if (opts.strict && globPat[i + 2] === '/') {
+          re += '(?:.*/)?'
+          i += 3
+          continue
+        }
         re += '.*'
         i += 2
         if (globPat[i] === '/') i++
@@ -245,16 +279,24 @@ function patternToRegex(globPat: string, opts: MiniMatchOptions): RegExp {
       re += '[^/]'
     } else if (c === '[') {
       const close = globPat.indexOf(']', i + 1)
+      if (opts.strict && (close < 0 || close === i + 1))
+        throw new Error('unclosed or empty character class')
       if (close === -1) {
         re += '\\['
         i++
         continue
       }
-      re += globPat.slice(i, close + 1)
+      const cls = globPat.slice(i, close + 1)
+      re += opts.strict ? cls.replace(/^\[!/, '[^') : cls
       i = close + 1
       continue
     } else if (c === '{') {
       const close = globPat.indexOf('}', i + 1)
+      if (
+        opts.strict &&
+        (close < 0 || globPat.slice(i + 1, close).includes('{'))
+      )
+        throw new Error('unclosed or unsupported nested braces')
       if (close === -1) {
         re += '\\{'
         i++
@@ -267,6 +309,10 @@ function patternToRegex(globPat: string, opts: MiniMatchOptions): RegExp {
         ')'
       i = close + 1
       continue
+    } else if (opts.strict && c === '}') {
+      throw new Error('unexpected closing brace')
+    } else if (opts.strict && c === '\\') {
+      throw new Error('backslash escapes are unsupported')
     } else if (/[.+^$()|\\]/.test(c)) {
       re += '\\' + c
     } else {
@@ -274,7 +320,33 @@ function patternToRegex(globPat: string, opts: MiniMatchOptions): RegExp {
     }
     i++
   }
-  return new RegExp('^' + re + '$')
+  return new RegExp('^' + re + '$', opts.strict ? 'su' : '')
+}
+
+// Validate even for empty directories or explicit file targets. Compile once,
+// since a scan can apply dozens of exclusion globs to every candidate.
+function grepFileFilter(parsed: ParsedArgs) {
+  function compile(glob: string) {
+    try {
+      if (!glob) throw new Error('empty pattern')
+      const pattern = glob.includes('/')
+        ? glob.replace(/^\//, '')
+        : `**/${glob}`
+      return patternToRegex(pattern, { dot: parsed.hidden, strict: true })
+    } catch (error) {
+      throw new Error(`Invalid or unsupported grep glob "${glob}": ${error}`, {
+        cause: error,
+      })
+    }
+  }
+  const includes = [
+    ...parsed.includeGlobs,
+    ...(parsed.type ? TYPE_GLOBS[parsed.type] : []),
+  ].map(compile)
+  const excludes = parsed.excludeGlobs.map(compile)
+  return ({ rel }: { rel: string }) =>
+    (!includes.length || includes.some(re => re.test(rel))) &&
+    !excludes.some(re => re.test(rel))
 }
 
 function matchesAnyGlob(
@@ -305,36 +377,37 @@ function matchesAnyGlob(
  * fallback without parsing .gitignore ourselves: let git decide what's
  * ignored, never re-implement the .gitignore precedence rules.
  */
-function gitListFiles(
+async function gitListFiles(
   targetAbs: string,
   includeHidden: boolean,
-): string[] | null {
+  signal?: AbortSignal,
+): Promise<string[] | null> {
   try {
     // `git ls-files` outputs paths relative to the repo root, not to
     // `target`. We pass `target` as the path filter so we only get what's
     // under it, then make paths relative to `target` ourselves.
-    const out = execFileSync(
-      'git',
-      [
-        '-C',
-        targetAbs,
-        'ls-files',
-        '--cached',
-        '--others',
-        '--exclude-standard',
-        '-z',
-      ],
-      {
-        encoding: 'utf-8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-        maxBuffer: 50 * 1024 * 1024,
-      },
-    )
+    const args = [
+      '-C',
+      targetAbs,
+      'ls-files',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '-z',
+    ]
+    const options = { encoding: 'utf-8', maxBuffer: 50 * 1024 * 1024 } as const
+    const out = signal
+      ? (await promisify(execFile)('git', args, { ...options, signal })).stdout
+      : execFileSync('git', args, {
+          ...options,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        })
     const rels = out.split('\0').filter(Boolean)
     return includeHidden
       ? rels
       : rels.filter(r => !r.split('/').some(seg => seg.startsWith('.')))
   } catch {
+    signal?.throwIfAborted()
     return null // not a git repo, or git not installed
   }
 }
@@ -342,16 +415,31 @@ function gitListFiles(
 async function enumerateFiles(
   targetAbs: string,
   parsed: ParsedArgs,
+  scan?: { result: GrepScan; signal: AbortSignal },
 ): Promise<{ abs: string; rel: string }[]> {
+  const filter = scan && grepFileFilter(parsed)
+  function select(paths: string[]) {
+    if (scan && paths.length > MAX_FILES_SCANNED) scan.result.incomplete = true
+    const entries = paths.slice(0, MAX_FILES_SCANNED).map(rel => ({
+      abs: path.join(targetAbs, rel),
+      rel: rel.replaceAll('\\', '/'),
+    }))
+    return filter
+      ? entries.filter(filter)
+      : applyIncludeExcludeFilters(entries, parsed)
+  }
+
   let st: fs.Stats
   try {
-    st = fs.statSync(targetAbs)
-  } catch {
+    st = scan ? fs.lstatSync(targetAbs) : fs.statSync(targetAbs)
+  } catch (error) {
+    if (scan) throw error
     return []
   }
   if (st.isFile()) {
     return [{ abs: targetAbs, rel: path.basename(targetAbs) }]
   }
+  if (scan && !st.isDirectory()) return []
 
   // ── Respect .gitignore path ────────────────────────────────────────
   // rg defaults to honoring .gitignore. Our caller suppresses that by
@@ -359,18 +447,8 @@ async function enumerateFiles(
   // GLOB_NO_IGNORE=true, its default). When the flag is absent, defer
   // to git for the file list.
   if (!parsed.noIgnore) {
-    const gitFiles = gitListFiles(targetAbs, parsed.hidden)
-    if (gitFiles !== null) {
-      let entries = gitFiles.map(rel => ({
-        abs: path.join(targetAbs, rel),
-        rel: rel.replaceAll('\\', '/'),
-      }))
-      if (entries.length > MAX_FILES_SCANNED)
-        entries = entries.slice(0, MAX_FILES_SCANNED)
-      // Caller still applies --glob include/exclude + --type filters below;
-      // fall through into the existing post-filter block.
-      return applyIncludeExcludeFilters(entries, parsed)
-    }
+    const gitFiles = await gitListFiles(targetAbs, parsed.hidden, scan?.signal)
+    if (gitFiles !== null) return select(gitFiles)
     // Not in a git repo → fall through to full walk. Matches rg behavior:
     // outside a git repo, .gitignore has nothing to consult, so default is
     // "see everything".
@@ -380,27 +458,20 @@ async function enumerateFiles(
   // Ignore patterns mirror `constants/file_filters.ts` (VCS + dependency dirs).
   // Built here as `**/<name>/**` patterns because `glob`'s `ignore` option
   // uses gitignore-style globs — same shape we'd emit for ripgrep.
-  const fullWalkIgnore = [...VCS_DIRECTORIES, ...DEPENDENCY_DIRECTORIES].map(
-    d => `**/${d}/**`,
-  )
+  const ignored = scan
+    ? VCS_DIRECTORIES
+    : [...VCS_DIRECTORIES, ...DEPENDENCY_DIRECTORIES]
+  const fullWalkIgnore = ignored.map(d => `**/${d}/**`)
   const found = await globPkg('**/*', {
     cwd: targetAbs,
     nodir: true,
     dot: parsed.hidden,
     absolute: false,
     ignore: fullWalkIgnore,
+    signal: scan?.signal,
   })
 
-  let entries = found.map(rel => ({
-    abs: path.join(targetAbs, rel),
-    rel: rel.replaceAll('\\', '/'),
-  }))
-
-  if (entries.length > MAX_FILES_SCANNED) {
-    entries = entries.slice(0, MAX_FILES_SCANNED)
-  }
-
-  return applyIncludeExcludeFilters(entries, parsed)
+  return select(found)
 }
 
 function applyIncludeExcludeFilters(
@@ -426,18 +497,166 @@ function applyIncludeExcludeFilters(
   return out
 }
 
-function readUtf8OrNull(abs: string): string | null {
+function readUtf8OrNull(abs: string, scan?: GrepScan): string | null {
   let buf: Buffer
   try {
-    const st = fs.statSync(abs)
-    if (!st.isFile() || st.size > MAX_FILE_BYTES) return null
+    const st = scan ? fs.lstatSync(abs) : fs.statSync(abs)
+    if (!st.isFile()) return null
+    if (st.size > MAX_FILE_BYTES) {
+      if (scan) scan.incomplete = true
+      return null
+    }
     buf = fs.readFileSync(abs)
   } catch {
+    if (scan) scan.incomplete = true
     return null
   }
-  const sniff = Math.min(buf.length, 8192)
-  for (let i = 0; i < sniff; i++) if (buf[i] === 0) return null
+  if ((scan ? buf : buf.subarray(0, 8192)).includes(0)) return null
   return buf.toString('utf-8')
+}
+
+function grepRegex(parsed: ParsedArgs): RegExp {
+  const pattern = parsed.pattern!
+  // JS accepts lookarounds and backreferences that rg's Rust engine rejects.
+  // Consume escaped pairs together so literal backslashes stay literal.
+  let inClass = false
+  for (const [token] of pattern.matchAll(/\\.|[[\]]|\(\?<?[=!]/gs)) {
+    if (token === '[') inClass = true
+    if (token === ']') inClass = false
+    if (!inClass && (token.startsWith('(') || /^\\[1-9k]/.test(token)))
+      throw new Error('Unsupported grep regex: lookaround or backreference')
+    if (!parsed.multiline && (token === '\\n' || token === '\\r'))
+      throw new Error('Newline in grep regex requires multiline mode')
+  }
+  if (!parsed.multiline && /[\r\n]/.test(pattern))
+    throw new Error('Newline in grep regex requires multiline mode')
+  try {
+    return new RegExp(
+      pattern,
+      `gu${parsed.caseInsensitive ? 'i' : ''}${parsed.multiline ? 'ms' : ''}`,
+    )
+  } catch (error) {
+    throw new Error(`Invalid or unsupported grep regex: ${error}`, {
+      cause: error,
+    })
+  }
+}
+
+async function scanFile(
+  path: string,
+  text: string,
+  regex: RegExp,
+  parsed: ParsedArgs,
+  scan: GrepScan,
+  signal: AbortSignal,
+) {
+  const lines = text.split(/\r?\n/)
+  if (lines.at(-1) === '') lines.pop()
+  const before = parsed.context || parsed.before
+  const after = parsed.context || parsed.after
+  let next = 0
+  let afterEnd = 0
+
+  // Delay trailing context until the next match is known: a later match
+  // inside the window must never be emitted as context or duplicated.
+  function context(end: number) {
+    while (next < end) {
+      scan.rows.push({
+        path,
+        lineNo: next + 1,
+        kind: 'context',
+        text: lines[next],
+      })
+      next++
+    }
+  }
+  function emit(line: number, fragment: string) {
+    if (line >= next) {
+      context(Math.min(line, afterEnd))
+      next = Math.max(next, line - before)
+      context(line)
+      next = line + 1
+      afterEnd = next + after
+    } else if (!parsed.onlyMatching) return
+    scan.rows.push({ path, lineNo: line + 1, kind: 'match', text: fragment })
+  }
+
+  let matchCount = 0
+  let line = 0
+  // Even with -U, rg uses its matching-line counter for patterns that
+  // cannot span lines. Keep simple literal/anchored patterns on that path.
+  const multiline = parsed.multiline && /[.[\\\r\n]/.test(parsed.pattern!)
+  let newline = multiline ? text.indexOf('\n') : -1
+  let previousEnd = -1
+  let steps = 0
+  const inputs = multiline ? [text] : lines
+  for (let i = 0; i < inputs.length; i++) {
+    if (++steps % 16384 === 0) await setImmediate(undefined, { signal })
+    if (parsed.filesWithMatches || (!multiline && !parsed.onlyMatching)) {
+      regex.lastIndex = 0
+      if (!regex.test(inputs[i])) continue
+      if (parsed.filesWithMatches) {
+        scan.files.push({ path, matchCount: 1 })
+        return
+      }
+      if (parsed.countMode) matchCount++
+      else emit(i, lines[i])
+      continue
+    }
+
+    // matchAll advances even for zero-width matches, including astral Unicode.
+    for (const match of inputs[i].matchAll(regex)) {
+      if (++steps % 16384 === 0) await setImmediate(undefined, { signal })
+      if (parsed.onlyMatching && !match[0].length) continue
+      if (!multiline) {
+        emit(i, match[0])
+        continue
+      }
+
+      if (match.index === text.length && text.endsWith('\n')) break
+      if (!match[0].length && match.index === previousEnd) continue
+      previousEnd = match.index + match[0].length
+      if (parsed.countMode) {
+        matchCount++
+        continue
+      }
+      // Offsets and indexOf both use UTF-16 units. Advance monotonically,
+      // without slicing and re-counting the entire prefix for each match.
+      while (newline !== -1 && newline < match.index) {
+        line++
+        newline = text.indexOf('\n', newline + 1)
+      }
+      const parts = match[0].replace(/\r?\n$/, '').split(/\r?\n/)
+      for (let j = 0; j < parts.length; j++)
+        emit(line + j, parsed.onlyMatching ? parts[j] : lines[line + j])
+    }
+  }
+  context(Math.min(afterEnd, lines.length))
+  if (matchCount) scan.files.push({ path, matchCount })
+}
+
+/** Structured Grep records, before sorting, paging or display truncation. */
+export async function grepFallback(
+  args: string[],
+  target: string,
+  signal: AbortSignal,
+): Promise<GrepScan> {
+  signal.throwIfAborted()
+  const parsed = parseArgs(args, true)
+  const regex = grepRegex(parsed)
+  const result: GrepScan = { files: [], rows: [] }
+  const entries = await enumerateFiles(path.resolve(target), parsed, {
+    result,
+    signal,
+  })
+  for (let i = 0; i < entries.length; i++) {
+    if (i % 64 === 0) await setImmediate(undefined, { signal })
+    const { abs } = entries[i]
+    const text = readUtf8OrNull(abs, result)
+    if (text) await scanFile(abs, text, regex, parsed, result, signal)
+  }
+  signal.throwIfAborted()
+  return result
 }
 
 export async function ripGrepFallback(

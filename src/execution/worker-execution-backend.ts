@@ -3,6 +3,7 @@
  */
 import * as path from 'path'
 import { randomUUID } from 'node:crypto'
+import type { GrepOutput, GrepRequest } from '../utils/grep/types.js'
 import type {
   TextRange,
   TextRangeResult,
@@ -174,7 +175,7 @@ export class WorkerExecutionBackend implements ExecutionBackend {
     const cancel =
       op.op === 'exec'
         ? 'exec_cancel'
-        : op.op === 'readTextRange'
+        : op.op === 'readTextRange' || op.op === 'grep'
           ? 'read_cancel'
           : undefined
     return new Promise<T>((resolve, reject) => {
@@ -309,33 +310,48 @@ export class WorkerExecutionBackend implements ExecutionBackend {
     return this.requestFs<string>({ op: 'readText', path: absPath })
   }
 
-  async readTextRange(
-    absPath: string,
-    range: TextRange,
+  private async requestRead<T>(
+    op: Extract<WorkerFsOp, { op: 'readTextRange' | 'grep' }>,
     signal?: AbortSignal,
-  ): Promise<TextRangeResult> {
+  ): Promise<T> {
     signal?.throwIfAborted()
     try {
-      const result = await this.requestFs<TextRangeResult>(
-        { op: 'readTextRange', path: absPath, range },
-        undefined,
-        signal,
-      )
+      const result = await this.requestFs<T>(op, undefined, signal)
       signal?.throwIfAborted()
       return result
     } catch (err) {
       signal?.throwIfAborted()
       if (
         err instanceof Error &&
-        /unknown op.*readTextRange/i.test(err.message)
+        new RegExp(`^unknown op\\b.*\\b${op.op}\\b`, 'i').test(err.message)
       ) {
         throw new Error(
-          'Worker does not support readTextRange. Upgrade the Worker to read text files.',
+          op.op === 'grep'
+            ? 'Worker does not support grep. Upgrade the Worker to search files.'
+            : 'Worker does not support readTextRange. Upgrade the Worker to read text files.',
           { cause: err },
         )
       }
       throw err
     }
+  }
+
+  readTextRange(
+    absPath: string,
+    range: TextRange,
+    signal?: AbortSignal,
+  ): Promise<TextRangeResult> {
+    return this.requestRead(
+      { op: 'readTextRange', path: absPath, range },
+      signal,
+    )
+  }
+
+  grep(
+    request: GrepRequest,
+    options?: { signal?: AbortSignal },
+  ): Promise<GrepOutput> {
+    return this.requestRead({ op: 'grep', request }, options?.signal)
   }
 
   async readBytes(absPath: string, maxBytes: number): Promise<Buffer> {

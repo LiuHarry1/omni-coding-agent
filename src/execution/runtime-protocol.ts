@@ -8,6 +8,7 @@
 
 import type { ShellKind } from '../utils/shell/spawn-shell.js'
 import type { TextRange } from '../utils/read/read-text-range.js'
+import type { GrepRequest } from '../utils/grep/types.js'
 
 export type PermissionDecision =
   | { behavior: 'allow'; updatedInput?: Record<string, unknown> }
@@ -17,6 +18,9 @@ export type PermissionDecision =
 export type WorkerFsOp =
   | { op: 'readText'; path: string }
   | { op: 'readTextRange'; path: string; range: TextRange }
+  /** Parse and paginate on the Worker; raw rg records stay off the wire. */
+  | { op: 'grep'; request: GrepRequest }
+  /** Idempotently cancel a readTextRange or grep by its original request ID. */
   | { op: 'read_cancel'; targetRequestId: string }
   /** Raw bytes as base64 (NDJSON carries strings only); rejects above maxBytes. */
   | { op: 'readBytes'; path: string; maxBytes: number }

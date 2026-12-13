@@ -8,6 +8,16 @@
 import * as fs from 'fs'
 import * as path from 'path'
 
+/** Path shown to the model: cwd-relative inside cwd, absolute otherwise. */
+export function displayPathFromCwd(cwd: string, abs: string): string {
+  const rel = path.relative(cwd, abs)
+  if (rel === '') return abs.replaceAll('\\', '/')
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return abs.replaceAll('\\', '/')
+  }
+  return rel.replaceAll('\\', '/')
+}
+
 function existingWindowsDir(p: string): string | undefined {
   if (process.platform !== 'win32') return undefined
   try {

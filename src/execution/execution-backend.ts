@@ -3,6 +3,7 @@
  */
 import type { EnvironmentId, FsPort } from './types.js'
 import type { ShellKind } from '../utils/shell/spawn-shell.js'
+import type { GrepOutput, GrepRequest } from '../utils/grep/types.js'
 import type {
   TextRange,
   TextRangeResult,
@@ -69,6 +70,11 @@ export interface ExecutionBackend {
     unknown?: boolean
   }>
   execBgKill?(taskId: string): Promise<void>
+  /** Search on the file host and return only the requested page and summary. */
+  grep(
+    request: GrepRequest,
+    options?: { signal?: AbortSignal },
+  ): Promise<GrepOutput>
   /**
    * Ripgrep: argv spawn on the Worker.
    * Exit codes 0 and 1 both succeed (1 = no matches → empty lines).

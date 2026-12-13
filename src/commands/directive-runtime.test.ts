@@ -27,6 +27,7 @@ function backend(): ExecutionBackend {
       stderr: '',
       code: 0,
     })),
+    grep: vi.fn(),
     rg: vi.fn(),
   }
 }

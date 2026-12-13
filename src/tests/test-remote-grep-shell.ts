@@ -1,5 +1,5 @@
 /**
- * Ensure remote Grep/Glob use Worker `rg` RPC, not shell fallthrough.
+ * Grep returns a structured page; Glob still uses the line-based rg RPC.
  * Run: npx tsx src/tests/test-remote-grep-shell.ts
  */
 import assert from 'node:assert/strict'
@@ -29,9 +29,13 @@ assert.ok(
   runRg.includes('error.code === 1'),
   'run-rg must treat exit 1 as success',
 )
+assert.ok(protocolSrc.includes("op: 'grep'"))
+assert.ok(workerMain.includes("case 'grep':"))
+assert.ok(runRg.includes('runGrepSearch('))
+assert.ok(grepSrc.includes('execution.grep('))
 assert.ok(
-  grepSrc.includes('execution.rg('),
-  'Grep remote path must call execution.rg',
+  !grepSrc.includes('execution.rg('),
+  'raw JSON must not cross the Worker channel',
 )
 assert.ok(
   globSrc.includes('execution.rg('),
@@ -56,4 +60,4 @@ assert.ok(
   'Glob should skip remote rg for local Worker',
 )
 
-console.log('ok remote grep/glob use Worker rg RPC')
+console.log('ok remote Grep/Glob use Worker grep/rg RPCs')

@@ -7,7 +7,10 @@ import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { bindStdioRuntime, StdioRuntimePort } from './stdio-runtime-port.js'
 import { WorkerExecutionBackend } from './worker-execution-backend.js'
-import type { RuntimeServerMessage } from './runtime-protocol.js'
+import type {
+  RuntimeClientMessage,
+  RuntimeServerMessage,
+} from './runtime-protocol.js'
 
 const describePosix = process.platform === 'win32' ? describe.skip : describe
 
@@ -64,12 +67,19 @@ describePosix('real Worker process cancellation', () => {
 
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-worker-cancel-'))
+    // A controllable rg lets us distinguish aborting a live search from
+    // merely discarding its eventual response. Bound its life on test failure.
+    const rg = path.join(dir, 'rg')
+    fs.writeFileSync(rg, '#!/bin/sh\necho $$ > rg.pid\nexec sleep 15\n', {
+      mode: 0o755,
+    })
     child = spawn(
       path.resolve('node_modules/.bin/tsx'),
       ['src/worker/entry.ts', '--stdio'],
       {
         cwd: path.resolve('.'),
         stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, BUNDLED_RG_PATH: rg, RG_FALLBACK: 'force' },
       },
     )
     if (!child.stdin || !child.stdout) {
@@ -94,6 +104,68 @@ describePosix('real Worker process cancellation', () => {
     }
     fs.rmSync(dir, { recursive: true, force: true })
   })
+
+  it('cancels grep in the same stdio chunk and forgets the settled request', async () => {
+    const frames: RuntimeServerMessage[] = []
+    const off = port.onMessage(msg => {
+      if (msg.type === 'fs_op_result') frames.push(msg)
+    })
+    const request = { cwd: dir, target: dir, args: { pattern: 'needle' } }
+    const cancel = { op: 'read_cancel', targetRequestId: 'search' } as const
+    const batch: RuntimeClientMessage[] = [
+      { type: 'fs_op', requestId: 'search', op: { op: 'grep', request } },
+      { type: 'fs_op', requestId: 'cancel', op: cancel },
+    ]
+    child.stdin!.write(batch.map(msg => `${JSON.stringify(msg)}\n`).join(''))
+    await waitFor(() => frames.length === 2, 'grep cancellation did not settle')
+    expect(frames).toContainEqual(
+      expect.objectContaining({
+        requestId: 'cancel',
+        ok: true,
+        data: { acknowledged: true, found: true },
+      }),
+    )
+    expect(frames).toContainEqual(
+      expect.objectContaining({
+        requestId: 'search',
+        ok: false,
+        error: expect.stringMatching(/abort/i),
+      }),
+    )
+    expect(fs.existsSync(path.join(dir, 'rg.pid'))).toBe(false)
+
+    port.send({ type: 'fs_op', requestId: 'again', op: cancel })
+    await waitFor(
+      () => frames.length === 3,
+      'missing late cancel acknowledgment',
+    )
+    off()
+    expect(frames[2]).toMatchObject({
+      requestId: 'again',
+      ok: true,
+      data: { acknowledged: true, found: false },
+    })
+  }, 15_000)
+
+  it('aborts an in-flight grep process without closing the Worker', async () => {
+    const controller = new AbortController()
+    const pidFile = path.join(dir, 'rg.pid')
+    const search = backend
+      .grep(
+        { cwd: dir, target: dir, args: { pattern: 'needle' } },
+        { signal: controller.signal },
+      )
+      .catch(error => error)
+    await waitFor(
+      () => fs.existsSync(pidFile) && fs.statSync(pidFile).size > 0,
+      'worker did not start rg',
+    )
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'))
+    controller.abort()
+    await expect(search).resolves.toMatchObject({ name: 'AbortError' })
+    await waitFor(() => !isProcessAlive(pid), 'rg survived cancellation')
+    await expect(port.health()).resolves.toBe('ok')
+  }, 15_000)
 
   it('reads only a 100-line window of a 100 MiB log and cancels a sibling scan', async () => {
     const file = path.join(dir, 'large.log')

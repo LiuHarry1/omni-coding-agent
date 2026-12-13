@@ -3,12 +3,22 @@
  * No shell, no `rg || grep` fallthrough.
  */
 import { execFile, type ExecFileException } from 'node:child_process'
+import { runGrepSearch } from '../utils/grep/search.js'
+import type { GrepOutput, GrepRequest } from '../utils/grep/types.js'
 import { isWindows } from '../utils/platform.js'
 import { resolveRgCommand } from '../utils/resolve-rg-command.js'
 
 const MAX_BUFFER_SIZE = 20 * 1024 * 1024
 const DEFAULT_TIMEOUT_MS = 20_000
 const RG_COMMAND = resolveRgCommand()
+
+/** Worker searches require rg; the Node fallback is local-only. */
+export function runGrep(
+  request: GrepRequest,
+  signal: AbortSignal,
+): Promise<GrepOutput> {
+  return runGrepSearch(request, signal, false)
+}
 
 function parseLines(stdout: string): string[] {
   return stdout

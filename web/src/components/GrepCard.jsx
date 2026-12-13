@@ -14,7 +14,7 @@ import { toolActionLabel, toolErrorDetails } from '../lib/tool-action-labels.js'
 
 /**
  * Grep — compact file hit list.
- * files_with_matches: filename + `dir -- N matches`
+ * files_with_matches and count: filename + directory and per-file totals
  * content: path header + match/context lines (path + line + snippet)
  */
 
@@ -29,62 +29,124 @@ function splitPathParts(filePath) {
 
 /**
  * Parse one ripgrep content line (match `:` or context `-`).
- *   path:line:text | path:line-text | line:text | line-text
+ *   path:line:text | path:line-text | path-line-text | line:text | line-text
  */
 function parseRgContentLine(raw, fallbackPath) {
-  if (!raw || raw === '--') return null
-  if (raw.startsWith('[Showing results with pagination')) return null
-  if (raw === 'No matches found') return null
-
-  const m = raw.match(/^(?:(.+?):)?(\d+)([:-])(.*)$/)
+  const m =
+    raw.match(/^(?:(.+?):)?(\d+)([:-])(.*)$/) ||
+    raw.match(/^(.+?)-(\d+)(-)(.*)$/)
   if (!m) return null
   const filePath = m[1] || fallbackPath || '(file)'
   return {
-    file: filePath,
+    path: filePath,
     lineNo: m[2],
     kind: m[3] === ':' ? 'match' : 'context',
     text: m[4] ?? '',
   }
 }
 
-function parseContentLines(content, fallbackPath) {
-  const groups = new Map()
-  if (!content || content === 'No matches found') return []
-  for (const raw of content.split('\n')) {
-    const row = parseRgContentLine(raw, fallbackPath)
-    if (!row) continue
-    if (!groups.has(row.file)) groups.set(row.file, [])
-    groups.get(row.file).push(row)
+function contentPage(output, fallbackPath) {
+  // Even an empty structured page is authoritative. Old transcripts only
+  // have formatted text, sometimes without parseable line numbers.
+  let rows = output.rows
+  let rawContent
+  if (!Array.isArray(rows)) {
+    const lines = (output.content || '')
+      .split(/\r?\n/)
+      .filter(
+        line =>
+          line &&
+          line !== '--' &&
+          line !== 'No matches found' &&
+          !line.startsWith('[Showing results with pagination'),
+      )
+    rows = lines
+      .map(line => parseRgContentLine(line, fallbackPath))
+      .filter(Boolean)
+    if (!rows.length) rawContent = lines.join('\n')
   }
-  return [...groups.entries()].map(([file, matches]) => ({ file, matches }))
+
+  const groups = new Map()
+  for (const row of rows) {
+    if (!groups.has(row.path)) {
+      groups.set(row.path, { path: row.path, matchCount: 0, rows: [] })
+    }
+    const group = groups.get(row.path)
+    group.rows.push(row)
+    if (row.kind === 'match') group.matchCount++
+  }
+  return {
+    files: [...groups.values()],
+    rawContent,
+    pageSize: output.numLines ?? rows.length,
+    total: output.totalLines,
+  }
 }
 
-function fromToolUseResult(toolUseResult) {
-  if (!toolUseResult || typeof toolUseResult !== 'object') return null
+function filePage(output) {
+  const isCount = output.mode === 'count'
+  const files = Array.isArray(output.files)
+    ? output.files
+    : (output.filenames || []).map(path => ({ path }))
+  // Only count reports numFiles before pagination.
+  return {
+    files,
+    pageSize: isCount ? files.length : (output.numFiles ?? files.length),
+    total: isCount ? (output.numFiles ?? output.totalFiles) : output.totalFiles,
+  }
+}
+
+function hitLabel(matches, files) {
+  const fileLabel = `${files} ${files === 1 ? 'file' : 'files'}`
+  return matches > 0
+    ? `${matches} ${matches === 1 ? 'match' : 'matches'} in ${fileLabel}`
+    : fileLabel
+}
+
+function fromToolUseResult(output, fallbackPath, offset) {
+  if (!output || typeof output !== 'object') return null
+  const warning = output.timedOut
+    ? 'Search timed out'
+    : output.incomplete
+      ? 'Results incomplete'
+      : null
+  const isContent = output.mode === 'content'
+  const isCount = output.mode === 'count'
   if (
-    !Array.isArray(toolUseResult.filenames) &&
-    !Array.isArray(toolUseResult.files)
+    !isContent &&
+    !warning &&
+    !Array.isArray(output.files) &&
+    !Array.isArray(output.filenames)
   ) {
     return null
   }
-  const mode = toolUseResult.mode || 'files_with_matches'
-  const files = Array.isArray(toolUseResult.files)
-    ? toolUseResult.files
-    : (toolUseResult.filenames || []).map(p => ({
-        path: p,
-        matchCount: 1,
-      }))
-  return {
-    mode,
-    files,
-    numFiles: toolUseResult.numFiles ?? files.length,
-    numMatches: toolUseResult.numMatches,
-    numLines: toolUseResult.numLines,
-    content: toolUseResult.content,
-    empty:
-      (toolUseResult.numFiles ?? files.length) === 0 &&
-      !(toolUseResult.content && toolUseResult.content !== 'No matches found'),
+
+  const { files, rawContent, pageSize, total } = isContent
+    ? contentPage(output, fallbackPath)
+    : filePage(output)
+  const pageMatches = files.reduce((n, f) => n + (f.matchCount ?? 0), 0)
+  let countLabel
+  if (isCount && (total || files.length)) {
+    countLabel = hitLabel(
+      output.numMatches ?? pageMatches,
+      total ?? files.length,
+    )
+    if (total > pageSize) countLabel += ` · ${pageSize} shown`
+  } else if (total > pageSize) {
+    const unit = isContent ? 'line' : 'file'
+    countLabel = `${pageSize} of ${total} ${unit}${total === 1 ? '' : 's'}`
+  } else if (isContent && files.length && !pageMatches) {
+    countLabel = `${pageSize} context ${pageSize === 1 ? 'line' : 'lines'}`
+  } else if (files.length) {
+    countLabel = hitLabel(isContent || !warning ? pageMatches : 0, files.length)
   }
+
+  const noRows = !files.length && !rawContent
+  const emptyPage =
+    noRows &&
+    (total > 0 || (total == null && (output.appliedOffset ?? offset) > 0))
+  const notice = warning || (emptyPage ? 'No results on this page' : null)
+  return { files, rawContent, countLabel, notice, noRows }
 }
 
 /** Secondary: `dir -- N matches` | `N matches` | `dir` */
@@ -96,13 +158,14 @@ function fileSecondary(dir, matchCount) {
   return dir || null
 }
 
-function GrepFileRow({ path: filePath, matchCount, onOpen }) {
-  const { base, dir, full } = splitPathParts(filePath)
-  const secondary = fileSecondary(dir, matchCount)
+function GrepFileRow({ file, showLineNumbers, showCounts, onOpen }) {
+  const { base, dir, full } = splitPathParts(file.path)
+  // An interrupted -l scan can only confirm presence, not exact counts.
+  const secondary = fileSecondary(dir, showCounts ? file.matchCount : null)
   const clickable = typeof onOpen === 'function'
 
   return (
-    <li>
+    <li className={file.rows ? 'grep-content-group' : undefined}>
       <button
         type='button'
         className={`grep-file-row ${clickable ? 'grep-file-row--clickable' : ''}`}
@@ -118,53 +181,30 @@ function GrepFileRow({ path: filePath, matchCount, onOpen }) {
           ) : null}
         </span>
       </button>
-    </li>
-  )
-}
-
-function GrepContentGroup({ file, matches, onOpen }) {
-  const { base, dir, full } = splitPathParts(file)
-  const matchCount = matches.filter(m => m.kind === 'match').length
-  const secondary = fileSecondary(dir, matchCount)
-  const clickable = typeof onOpen === 'function'
-
-  return (
-    <li className='grep-content-group'>
-      <button
-        type='button'
-        className={`grep-file-row ${clickable ? 'grep-file-row--clickable' : ''}`}
-        onClick={clickable ? () => onOpen(full) : undefined}
-        title={full}
-        disabled={!clickable}
-      >
-        <span className='grep-path'>
-          <FileIcon size={12} />
-          <span className='grep-file-name'>{base}</span>
-          {secondary ? (
-            <span className='grep-file-secondary'>{secondary}</span>
-          ) : null}
-        </span>
-      </button>
-      <ul className='grep-match-lines'>
-        {matches.map((row, i) => (
-          <li
-            key={`${row.lineNo}-${i}`}
-            className={`grep-match-line grep-match-line--${row.kind}`}
-            title={`${full}:${row.lineNo}`}
-            onClick={
-              clickable
-                ? e => {
-                    e.stopPropagation()
-                    onOpen(full)
-                  }
-                : undefined
-            }
-          >
-            <span className='grep-match-line-no'>{row.lineNo}</span>
-            <span className='grep-match-text'>{row.text}</span>
-          </li>
-        ))}
-      </ul>
+      {file.rows && (
+        <ul className='grep-match-lines'>
+          {file.rows.map((row, i) => (
+            <li
+              key={`${row.lineNo}-${i}`}
+              className={`grep-match-line grep-match-line--${row.kind}`}
+              title={showLineNumbers ? `${full}:${row.lineNo}` : full}
+              onClick={
+                clickable
+                  ? e => {
+                      e.stopPropagation()
+                      onOpen(full)
+                    }
+                  : undefined
+              }
+            >
+              {showLineNumbers && (
+                <span className='grep-match-line-no'>{row.lineNo}</span>
+              )}
+              <span className='grep-match-text'>{row.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </li>
   )
 }
@@ -173,38 +213,18 @@ export default function GrepCard({ part, nested = false }) {
   const args = part.args || {}
   const result = part.result
   const isDone = part.status === 'done'
-  const isError =
-    isDone &&
-    (part.isError === true ||
-      (typeof result === 'string' && result.startsWith('Error:')))
   const openFile = useWorkspaceIdeStore(s => s.openFile)
 
   const parsed = useMemo(
-    () => fromToolUseResult(part.toolUseResult),
-    [part.toolUseResult],
+    () => fromToolUseResult(part.toolUseResult, args.path, args.offset),
+    [part.toolUseResult, args.path, args.offset],
   )
-
-  const contentGroups = useMemo(() => {
-    if (!parsed || parsed.mode !== 'content') return []
-    return parseContentLines(parsed.content, args.path)
-  }, [parsed, args.path])
-
-  /** Unified file-hit list for all modes. */
-  const fileHits = useMemo(() => {
-    if (!parsed || parsed.empty) return []
-    if (parsed.mode === 'content') {
-      return contentGroups.map(g => ({
-        path: g.file,
-        matchCount: g.matches.filter(m => m.kind === 'match').length,
-      }))
-    }
-    return (parsed.files || []).map(f => ({
-      path: f.path,
-      matchCount: f.matchCount ?? 0,
-    }))
-  }, [parsed, contentGroups])
-
-  const hasBody = isError || (!!parsed && (parsed.empty || fileHits.length > 0))
+  const isError =
+    isDone &&
+    (part.isError === true ||
+      (!parsed && typeof result === 'string' && result.startsWith('Error:')))
+  const page = isDone && !isError ? parsed : null
+  const hasBody = isError || !!page
 
   const [expanded, toggleExpanded, chevron] = useToolDensityExpand(
     'explore-line',
@@ -229,19 +249,8 @@ export default function GrepCard({ part, nested = false }) {
     .filter(Boolean)
     .join('\n')
 
-  let countLabel = null
-  if (isDone && !isError && parsed && !parsed.empty && fileHits.length > 0) {
-    const fileN = fileHits.length
-    const matchN = fileHits.reduce((s, f) => s + (f.matchCount || 0), 0)
-    if (matchN > 0) {
-      countLabel = `${matchN} ${matchN === 1 ? 'match' : 'matches'} in ${fileN} ${fileN === 1 ? 'file' : 'files'}`
-    } else {
-      countLabel = `${fileN} ${fileN === 1 ? 'file' : 'files'}`
-    }
-  }
-
   const subtitle = filterBits.length > 0 ? filterBits.join(' \u00B7 ') : null
-  const emptyHint = isDone && !isError && parsed?.empty ? 'No matches' : null
+  const emptyHint = page?.noRows && !page.notice ? 'No matches' : null
 
   const action = toolActionLabel('grep', {
     loading: !isDone,
@@ -262,8 +271,6 @@ export default function GrepCard({ part, nested = false }) {
     if (typeof openFile !== 'function') return
     void openFile(filePath)
   }
-
-  const isContentMode = parsed?.mode === 'content' && contentGroups.length > 0
 
   return (
     <ToolChrome
@@ -286,9 +293,14 @@ export default function GrepCard({ part, nested = false }) {
       subtitle={nested ? null : subtitle}
       subtitleTooltip={filterTooltip || undefined}
       meta={
-        !nested && countLabel ? (
-          <span className='grep-count-label'>{countLabel}</span>
-        ) : null
+        <>
+          {!nested && page?.countLabel && (
+            <span className='grep-count-label'>{page.countLabel}</span>
+          )}
+          {page?.notice && (!expanded || !page.noRows) && (
+            <span className='tool-row-label'>{page.notice}</span>
+          )}
+        </>
       }
       duration={undefined}
       showSuccess={false}
@@ -304,34 +316,29 @@ export default function GrepCard({ part, nested = false }) {
         ) : null
       }
     >
-      {isDone && !isError && isContentMode && (
+      {page?.files.length > 0 && (
         <ul className='grep-results'>
-          {contentGroups.map(g => (
-            <GrepContentGroup
-              key={g.file}
-              file={g.file}
-              matches={g.matches}
-              onOpen={handleOpen}
-            />
-          ))}
-        </ul>
-      )}
-
-      {isDone && !isError && !isContentMode && fileHits.length > 0 && (
-        <ul className='grep-results'>
-          {fileHits.map(f => (
+          {page.files.map(file => (
             <GrepFileRow
-              key={f.path}
-              path={f.path}
-              matchCount={f.matchCount}
+              key={file.path}
+              file={file}
+              showLineNumbers={args['-n'] !== false}
+              showCounts={
+                !!file.rows ||
+                part.toolUseResult.mode === 'count' ||
+                !page.notice
+              }
               onOpen={handleOpen}
             />
           ))}
         </ul>
       )}
 
-      {isDone && !isError && parsed?.empty && (
-        <div className='grep-empty'>No matches</div>
+      {page?.rawContent && (
+        <div className='tool-row-body'>{page.rawContent}</div>
+      )}
+      {page?.noRows && (
+        <div className='grep-empty'>{page.notice || emptyHint}</div>
       )}
 
       {isError && (

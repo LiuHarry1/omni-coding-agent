@@ -1,4 +1,4 @@
-import { EventEmitter } from 'node:events'
+import { EventEmitter, getEventListeners } from 'node:events'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -74,7 +74,46 @@ describe('Worker channel loss', () => {
     fs.rmSync(agentHome, { recursive: true, force: true })
   })
 
-  it('reports an old Worker instead of fetching an unbounded text fallback', async () => {
+  const grepRequest = {
+    cwd: '/workspace',
+    target: '/workspace/a.txt',
+    args: { pattern: 'foo', '-o': true, head_limit: 3 },
+  }
+
+  it.each(['readTextRange', 'grep'] as const)(
+    'reports an old Worker for %s without an unbounded fallback',
+    async op => {
+      const runtime = new FakeRuntime()
+      const backend = new WorkerExecutionBackend(
+        'ssh:test',
+        runtime,
+        'posix',
+        '/workspace',
+      )
+      const read =
+        op === 'grep'
+          ? backend.grep(grepRequest)
+          : backend.readTextRange('/workspace/a.txt', {
+              limit: 2,
+              maxBytes: 100,
+            })
+      const request = runtime.messages[0]
+      if (request?.type !== 'fs_op') throw new Error('missing fs_op')
+      expect(request.op.op).toBe(op)
+      runtime.emit({
+        type: 'fs_op_result',
+        requestId: request.requestId,
+        ok: false,
+        error: `Unknown op: ${JSON.stringify(request.op)}`,
+      })
+      await expect(read).rejects.toThrow(/Upgrade the Worker/)
+      expect(runtime.messages).toHaveLength(1)
+      backend.dispose()
+    },
+  )
+
+  it('skips pre-aborted grep and ignores a success racing cancellation', async () => {
+    vi.useFakeTimers()
     const runtime = new FakeRuntime()
     const backend = new WorkerExecutionBackend(
       'ssh:test',
@@ -82,20 +121,55 @@ describe('Worker channel loss', () => {
       'posix',
       '/workspace',
     )
-    const read = backend.readTextRange('/workspace/a.txt', {
-      limit: 2,
-      maxBytes: 100,
-    })
+    await expect(
+      backend.grep(grepRequest, { signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(runtime.messages).toHaveLength(0)
+
+    const controller = new AbortController()
+    const search = backend.grep(grepRequest, { signal: controller.signal })
     const request = runtime.messages[0]
     if (request?.type !== 'fs_op') throw new Error('missing fs_op')
+    expect(request.op).toEqual({ op: 'grep', request: grepRequest })
+    controller.abort()
+    expect(runtime.messages[1]).toMatchObject({
+      op: { op: 'read_cancel', targetRequestId: request.requestId },
+    })
     runtime.emit({
       type: 'fs_op_result',
       requestId: request.requestId,
-      ok: false,
-      error: `Unknown op: ${JSON.stringify(request.op)}`,
+      ok: true,
+      data: { mode: 'content', files: [], filenames: [], numFiles: 0 },
     })
-    await expect(read).rejects.toThrow(/Upgrade the Worker/)
-    expect(runtime.messages).toHaveLength(1)
+    await expect(search).rejects.toMatchObject({ name: 'AbortError' })
+    expect(vi.getTimerCount()).toBe(0)
+    backend.dispose()
+  })
+
+  it('cancels a timed-out grep and releases its abort listener', async () => {
+    vi.useFakeTimers()
+    const runtime = new FakeRuntime()
+    const backend = new WorkerExecutionBackend(
+      'ssh:test',
+      runtime,
+      'posix',
+      '/workspace',
+    )
+    const controller = new AbortController()
+    const rejected = expect(
+      backend.grep(grepRequest, { signal: controller.signal }),
+    ).rejects.toThrow('Worker fs_op timed out: grep')
+    const request = runtime.messages[0]
+    if (request?.type !== 'fs_op') throw new Error('missing fs_op')
+    await vi.advanceTimersToNextTimerAsync()
+    await rejected
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
+    expect(runtime.messages).toHaveLength(2)
+    expect(runtime.messages[1]).toMatchObject({
+      op: { op: 'read_cancel', targetRequestId: request.requestId },
+    })
+    expect(runtime.closed).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
     backend.dispose()
   })
 

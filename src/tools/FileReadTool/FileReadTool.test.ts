@@ -103,6 +103,7 @@ describe('model-facing Read pages', () => {
     const result = await read()
     expect(snapshot()?.content).toBe('a'.repeat(84_999))
     expect(result.result).toContain('last line is incomplete')
+    expect(result.result).toContain('output_mode: "content", "-o": true')
     expect(result.result).not.toContain('offset=2')
   })
 
