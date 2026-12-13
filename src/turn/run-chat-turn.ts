@@ -12,7 +12,6 @@ import type {
   ChatInputPart,
   Message,
   IEventBus,
-  AgentDefinition,
   UserFileAttachment,
 } from '../core/types.js'
 import type { QueryStopReason } from '../core/query/types.js'
@@ -41,11 +40,13 @@ import {
   appendModeChange,
   getSessionTranscriptPath,
 } from '../session/index.js'
-import { prepareChatTurn, type PreparedChatTurn } from './prepare-chat-turn.js'
+import { prepareChatTurn } from './prepare-chat-turn.js'
 import { createCanUseTool } from '../utils/permissions/can-use-tool.js'
 import { createTurnProfiler, profileSpan } from '../utils/startupProfiler.js'
-import { systemPrompt as defaultSystemPrompt } from '../prompts/system.js'
-import { getSystemPromptForAgentProfile } from '../prompts/agent-profile.js'
+import {
+  bindSystemTurns,
+  createTurnPromptResolver,
+} from './turn-system-prompt.js'
 import { withModeGate } from '../utils/permissions/mode-restrictions.js'
 import { isToolReadOnly } from '../core/tool-definition.js'
 import { createMemoryLifecycleHooks } from './memory-lifecycle.js'
@@ -158,41 +159,6 @@ const noopTransport: SSETransport = {
   end() {},
 }
 
-/**
- * Primary profile REPLACE when in agent mode (overrides default system prompt).
- * Ask and plan mode use the default prompt; their rules come as reminders.
- */
-async function resolveTurnSystemPrompt(
-  session: Session,
-  cwd: string,
-  projectRules: string | undefined,
-  profile: AgentDefinition | null,
-  memoryAppend?: string,
-): Promise<string> {
-  if (session.permissionMode.mode === 'agent' && profile) {
-    return getSystemPromptForAgentProfile(
-      profile,
-      cwd,
-      projectRules,
-      session.id,
-      '',
-      memoryAppend,
-    )
-  }
-  return defaultSystemPrompt(cwd, projectRules)
-}
-
-/** Private-primary memory guide; dropped with the profile when mode leaves agent. */
-function turnMemoryAppend(
-  session: Session,
-  prepared: PreparedChatTurn,
-): string | undefined {
-  if (session.permissionMode.mode === 'agent' && session.agentType) {
-    return prepared.memoryPromptSegment || undefined
-  }
-  return undefined
-}
-
 /** Buffered JSON responses -- wire emits are dropped. */
 export function createNoopTransport(): SSETransport {
   return noopTransport
@@ -260,7 +226,7 @@ export async function runChatTurn(
   const models = createModelRegistry(resolvedSettings.config.models, {
     fallbackTier: resolvedSettings.config.fallbackModelTier,
   })
-  const provider = models.provider('large')
+  const baseProvider = models.provider('large')
 
   if (!session.permissionMode) {
     session.permissionMode = { mode: 'agent' }
@@ -324,7 +290,7 @@ export async function runChatTurn(
         : attachments,
       {
         sessionId: session.id,
-        provider,
+        provider: baseProvider,
         stageForShell: cloudSandboxSeesSessionFiles(
           session.workspace,
           session.id,
@@ -373,7 +339,7 @@ export async function runChatTurn(
       session,
       registry: defaultRegistry.fork(),
       config: resolvedSettings.config,
-      provider,
+      provider: baseProvider,
       models,
       eventBus,
       middleware,
@@ -406,7 +372,7 @@ export async function runChatTurn(
       inputParts: projected.inputParts,
       cwd,
       runAgent,
-      provider,
+      provider: baseProvider,
       models,
       config: resolvedSettings.config,
       wantsStream: true,
@@ -458,6 +424,45 @@ export async function runChatTurn(
     }
   })
 
+  const mainModel = models.profile('large')
+  const mainModelId = mainModel.model
+  const provider = await bindSystemTurns(
+    baseProvider,
+    mainModel,
+    cwd,
+    turnStartTime,
+  )
+  const fallbackTier = resolvedSettings.config.fallbackModelTier
+  const fallback = models.fallbackProvider('large')
+  const fallbackProvider =
+    fallback && fallbackTier
+      ? await bindSystemTurns(
+          fallback,
+          models.profile(fallbackTier),
+          cwd,
+          turnStartTime,
+        )
+      : undefined
+  const refreshSystemPrompt = createTurnPromptResolver({
+    session,
+    cwd,
+    prepared,
+    activeAgents: prepared.toolUseContext.agentDefinitions?.activeAgents ?? [],
+    primary: mainModel.promptProfile,
+    primaryTurns: provider.systemTurns,
+    fallbackTurns: fallbackProvider?.systemTurns,
+    fallback: fallbackTier
+      ? models.profile(fallbackTier).promptProfile
+      : undefined,
+  })
+  const initialPrompt = () =>
+    refreshSystemPrompt({
+      modelId: mainModelId,
+      usingFallback: false,
+      tools: prepared.tools,
+      deferredToolPool: prepared.deferredToolPool,
+    })
+
   if (prepared.manualCompact) {
     const instructions = prepared.manualCompact.instructions.trim()
     const msgsBefore = session.messages.length
@@ -468,14 +473,8 @@ export async function runChatTurn(
     const tokensBefore = tokenCountWithEstimation(manualActiveMessages).total
     let replyText: string
     try {
-      const model = models.profile('large').model
-      const compactSystemPrompt = await resolveTurnSystemPrompt(
-        session,
-        cwd,
-        prepared.projectRules || undefined,
-        prepared.mainThreadProfile,
-        turnMemoryAppend(session, prepared),
-      )
+      const model = mainModelId
+      const compactSystemPrompt = await initialPrompt()
       const cacheSafeParams = createCacheSafeParams({
         systemPrompt: compactSystemPrompt,
         tools: prepared.tools,
@@ -557,14 +556,7 @@ export async function runChatTurn(
     if (!sm.enabled) {
       replyText = 'Session memory is disabled in settings.'
     } else {
-      const systemPrompt = await resolveTurnSystemPrompt(
-        session,
-        cwd,
-        prepared.projectRules || undefined,
-        prepared.mainThreadProfile,
-        turnMemoryAppend(session, prepared),
-      )
-      const mainModelId = models.profile('large').model
+      const systemPrompt = await initialPrompt()
       const side = resolveSidePathModel({
         models,
         cacheSafe: sm.cacheSafe,
@@ -670,29 +662,10 @@ export async function runChatTurn(
   }
 
   wire.turnState('preparing', 'prompt.resolve', 'Preparing context')
-  const systemPrompt = await resolveTurnSystemPrompt(
-    session,
-    cwd,
-    prepared.projectRules || undefined,
-    prepared.mainThreadProfile,
-    turnMemoryAppend(session, prepared),
-  )
+  const systemPrompt = await initialPrompt()
   turnProfile.checkpoint('prompt_ready')
 
-  const refreshSystemPrompt = () =>
-    resolveTurnSystemPrompt(
-      session,
-      cwd,
-      prepared.projectRules || undefined,
-      // Mid-turn mode change to ask/plan clears agentType; drop profile prompt.
-      session.permissionMode.mode === 'agent' && session.agentType
-        ? prepared.mainThreadProfile
-        : null,
-      turnMemoryAppend(session, prepared),
-    )
-
   try {
-    const mainModelId = models.profile('large').model
     const sessionMemorySide = resolveSidePathModel({
       models,
       cacheSafe: resolvedSettings.config.sessionMemory.cacheSafe,
@@ -832,7 +805,7 @@ export async function runChatTurn(
           eventBus,
           wire,
           provider,
-          fallbackProvider: models.fallbackProvider('large'),
+          fallbackProvider,
           toolUseSummary:
             resolvedSettings.config.toolUseSummaries === false
               ? undefined

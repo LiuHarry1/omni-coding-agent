@@ -33,6 +33,7 @@ import {
   getManagedSettingsPath,
 } from '../managed-path.js'
 import type { SettingsFileJson } from './schema.js'
+import { promptProfileSchema } from '../../prompts/model-profile.js'
 import { validateSettingsFile, type ValidationError } from './validation.js'
 import { isAuthEnabled } from '../env.js'
 
@@ -312,6 +313,29 @@ export function loadManagedFileSettings(): {
   return { settings: found ? merged : null, errors, validationErrors, files }
 }
 
+/** A template override belongs to the model for which it was selected. */
+function mergeModelLayer(base: unknown, overlay: unknown) {
+  const previous = isRecord(base) ? base : {}
+  const patch = isRecord(overlay) ? overlay : {}
+  const merged = { ...previous, ...patch }
+  if (
+    patch.model !== undefined &&
+    patch.model !== previous.model &&
+    patch.promptProfile === undefined
+  ) {
+    delete merged.promptProfile
+  }
+  if (
+    patch.midConversationSystem === undefined &&
+    ['model', 'baseURL', 'provider'].some(
+      key => patch[key] !== undefined && patch[key] !== previous[key],
+    )
+  ) {
+    delete merged.midConversationSystem
+  }
+  return merged
+}
+
 /** Merge two partial settings objects (drop-in over base). */
 function deepMergeSettingsLayer(
   base: PartialAppConfig,
@@ -327,10 +351,7 @@ function deepMergeSettingsLayer(
       const b = (base.models as Record<string, unknown> | undefined)?.[tier]
       const o = (overlay.models as Record<string, unknown> | undefined)?.[tier]
       if (b || o) {
-        ;(out.models as Record<string, unknown>)[tier] = {
-          ...((b as object) ?? {}),
-          ...((o as object) ?? {}),
-        }
+        ;(out.models as Record<string, unknown>)[tier] = mergeModelLayer(b, o)
       }
     }
   }
@@ -671,23 +692,13 @@ function applyLayer(config: AppConfig, layer: PartialAppConfig): void {
 
     // Only pass tiers that are being set this layer or were previously explicit,
     // so resolveModelProfiles can fall back medium/small → large.
-    const modelsArg: Record<string, unknown> = {
-      large: {
-        ...profileToRecord(config.models.large),
-        ...(isRecord(layerModels.large) ? layerModels.large : {}),
-      },
-    }
-    if (isRecord(layerModels.medium) || tierExplicitlySet(config, 'medium')) {
-      modelsArg.medium = {
-        ...profileToRecord(config.models.medium),
-        ...(isRecord(layerModels.medium) ? layerModels.medium : {}),
-      }
-    }
-    if (isRecord(layerModels.small) || tierExplicitlySet(config, 'small')) {
-      modelsArg.small = {
-        ...profileToRecord(config.models.small),
-        ...(isRecord(layerModels.small) ? layerModels.small : {}),
-      }
+    const modelsArg: Record<string, unknown> = {}
+    for (const tier of ['large', 'medium', 'small'] as const) {
+      if (tier !== 'large' && !tierExplicitlySet(config, tier)) continue
+      modelsArg[tier] = mergeModelLayer(
+        profileToRecord(config.models[tier]),
+        layerModels[tier],
+      )
     }
 
     config.models = resolveModelProfiles({ models: modelsArg })
@@ -1094,16 +1105,25 @@ function mergePatch(
   delete next.provider
   if (patch.models) {
     const models = isRecord(next.models) ? { ...next.models } : {}
+    // The on-disk schema requires a large entry even for a fallback-only PATCH.
+    models.large ??= {}
     for (const tier of ['large', 'medium', 'small'] as const) {
       const tierPatch = (patch.models as ModelProfiles)[tier]
       if (!tierPatch) continue
-      models[tier] = {
-        ...((isRecord(models[tier]) ? models[tier] : {}) as Record<
-          string,
-          unknown
-        >),
-        ...profileToRecord(tierPatch),
-      }
+      if (tierPatch.promptProfile !== undefined)
+        promptProfileSchema.parse(tierPatch.promptProfile)
+      if (
+        tierPatch.midConversationSystem !== undefined &&
+        typeof tierPatch.midConversationSystem !== 'boolean'
+      )
+        throw new Error('midConversationSystem must be a boolean')
+      // A PATCH may set just the template; don't erase endpoint fields.
+      const changes = Object.fromEntries(
+        Object.entries(profileToRecord(tierPatch)).filter(([key]) =>
+          Object.hasOwn(tierPatch, key),
+        ),
+      )
+      models[tier] = mergeModelLayer(models[tier], changes)
     }
     next.models = models
   }

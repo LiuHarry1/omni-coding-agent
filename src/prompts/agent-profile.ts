@@ -57,10 +57,12 @@ export async function getSystemPromptForAgentProfile(
   sessionId?: string,
   modelId = '',
   memoryAppend?: string,
+  separateEnvironment = false,
 ): Promise<string> {
   setCwd(cwd)
   const env =
-    (await computeSimpleEnvInfo(modelId)) + workspaceBoundaryPromptSection(cwd)
+    (separateEnvironment ? '' : await computeSimpleEnvInfo(modelId)) +
+    workspaceBoundaryPromptSection(cwd)
 
   // Other primaries read the tab rules from the web-browser skill and the
   // backend mode from browser_tabs; only the per-chat handoff is runtime state.
@@ -85,5 +87,5 @@ export async function getSystemPromptForAgentProfile(
     !profile.omitProjectRules && projectRules ? `\n\n${projectRules}` : ''
   const memorySection = memoryAppend?.trim() ? `\n\n${memoryAppend}` : ''
 
-  return `${profile.systemPrompt}${session}\n\n${env}${rulesAppend}${memorySection}`
+  return `${profile.systemPrompt}${session}${env ? `\n\n${env}` : ''}${rulesAppend}${memorySection}`
 }

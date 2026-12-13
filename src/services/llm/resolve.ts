@@ -1,4 +1,5 @@
 import type { LlmProfile, ProviderId, ThinkingConfig } from './types.js'
+import { promptProfileSchema } from '../../prompts/model-profile.js'
 
 const PROVIDERS: ProviderId[] = ['openai', 'anthropic', 'openai-compatible']
 
@@ -82,6 +83,11 @@ export function resolveProfile(raw: unknown): LlmProfile {
     baseURL: merged.baseURL as string,
     apiKey: merged.apiKey as string,
     model: merged.model as string,
+    promptProfile: promptProfileSchema.optional().parse(merged.promptProfile),
+    midConversationSystem:
+      typeof merged.midConversationSystem === 'boolean'
+        ? merged.midConversationSystem
+        : undefined,
     thinking: parseThinking(merged.thinking),
     vision: typeof merged.vision === 'boolean' ? merged.vision : undefined,
     maxOutputTokens:
@@ -103,6 +109,10 @@ export function profileToRecord(p: LlmProfile): Record<string, unknown> {
     baseURL: p.baseURL,
     apiKey: p.apiKey,
     model: p.model,
+    ...(p.promptProfile !== undefined && { promptProfile: p.promptProfile }),
+    ...(p.midConversationSystem !== undefined && {
+      midConversationSystem: p.midConversationSystem,
+    }),
     thinking: p.thinking,
     vision: p.vision,
     maxOutputTokens: p.maxOutputTokens,

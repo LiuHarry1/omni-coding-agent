@@ -21,6 +21,8 @@ import { instantiateTool } from '../tool-definition.js'
 import type { Message } from '../types.js'
 import { noopWireEmitter } from '../wire-emitter.js'
 import { MAX_REQUEST_RETRIES } from '../../services/llm/with-retry.js'
+import { createTurnPromptResolver } from '../../turn/turn-system-prompt.js'
+import { postTurn } from './post-turn.js'
 import { runStep, withExecutorToolCalls, type RunStepArgs } from './run-step.js'
 
 type DoStream = NonNullable<
@@ -699,6 +701,133 @@ describe('runStep request retries', () => {
       { toolCallId: 'id-Read', output: { value: 'file contents' } },
       { toolCallId: 'id-Grep', output: { value: 'search match' } },
     ])
+  })
+
+  it('uses the Qwen prompt on the first fallback request, subsequent steps and memory snapshots', async () => {
+    const main = stepArgs(() => {
+      throw overloaded()
+    })
+    const backup = stepArgs(() => {
+      if (backup.requests.length > 1) return textStream('Done.')
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'stream-start', warnings: [] },
+            {
+              type: 'tool-call',
+              toolCallId: 'r1',
+              toolName: 'Read',
+              input: '{}',
+            },
+            {
+              type: 'finish',
+              finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+              usage,
+            },
+          ] as never,
+        }),
+      }
+    })
+    const tools = {
+      Read: tool({ inputSchema: z.object({}), execute: async () => 'ok' }),
+    } as unknown as RunStepArgs['tools']
+    const model = 'claude-opus-5.5'
+    const primaryTurns = {
+      modelId: model,
+      environment: 'Main environment',
+      date: 'Today',
+      describesTurns: true,
+      effort: 'medium',
+      betas: true,
+    } as const
+    const refreshSystemPrompt = createTurnPromptResolver({
+      primaryTurns,
+      cwd: process.cwd(),
+      session: {
+        id: 'fallback',
+        permissionMode: { mode: 'agent' },
+        agentType: null,
+      },
+      prepared: {
+        projectRules: 'One rule',
+        mainThreadProfile: null,
+        memoryPromptSegment: '',
+      },
+      activeAgents: [],
+    })
+    const systemPrompt = await refreshSystemPrompt({
+      modelId: model,
+      usingFallback: false,
+      tools,
+    })
+    const snapshots: { model: string; systemPrompt: string }[] = []
+    const h = createQueryHarness({
+      provider: { ...main.args.provider, systemTurns: primaryTurns },
+      model,
+      tools,
+      systemPrompt,
+      refreshSystemPrompt,
+      fallbackProvider: {
+        ...backup.args.provider,
+        defaultModelId: () => 'qwen3.8',
+      },
+      sessionId: 'fallback',
+      onAfterStep: snapshot => snapshots.push(snapshot),
+      onTurnEnd: snapshot => snapshots.push(snapshot),
+    })
+    h.deps.runStep.mockImplementation(runStep)
+    h.deps.postTurn.mockImplementation(postTurn)
+    const result = await settled(query(h.options))
+    expect(result.finalText).toBe('Done.')
+    expect(systemPrompt).toContain('# Harness')
+    expect(systemPrompt).toContain('Do build original games')
+    expect(systemPrompt).toContain('mid-conversation system turns')
+    for (const { prompt } of main.requests) {
+      expect(prompt.at(-1)).toMatchObject({
+        role: 'system',
+        content: 'Main environment\n\nToday',
+      })
+    }
+    for (const { prompt } of backup.requests) {
+      expect(prompt.filter(m => m.role === 'system')).toHaveLength(1)
+      expect(JSON.stringify(prompt)).not.toContain('Main environment')
+    }
+    expect(main.requests.map(r => r.prompt[0]?.content)).toEqual(
+      Array(3).fill(systemPrompt),
+    )
+    const actual = backup.requests[0]!.prompt[0]!.content as string
+    expect(actual).toContain('# Doing tasks')
+    expect(actual).toContain('qwen3.8')
+    expect(actual).not.toMatch(
+      /# Harness|claude-opus|Do build original games|mid-conversation system turns|Baize/,
+    )
+    expect(actual.match(/One rule/g)).toHaveLength(1)
+    expect(backup.requests.map(r => r.prompt[0]?.content)).toEqual([
+      actual,
+      actual,
+    ])
+    expect(snapshots.map(s => [s.model, s.systemPrompt])).toEqual(
+      Array(3).fill(['qwen3.8', actual]),
+    )
+  })
+
+  it('never sends the original instructions when fallback prompt assembly fails', async () => {
+    const { fallback, requests } = fallbackModel()
+    const { args } = stepArgs(
+      () => {
+        throw overloaded()
+      },
+      {
+        fallback,
+        getFallbackSystemPrompt: async () => {
+          throw new Error('prompt unavailable')
+        },
+      },
+    )
+    const result = await settled(runStep(args))
+    expect(requests).toHaveLength(0)
+    expect(result.completedCleanly).toBe(false)
+    expect(result.completionError).toContain('prompt unavailable')
   })
 
   it('switches to the fallback after three overloaded responses in a row', async () => {

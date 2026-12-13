@@ -33,6 +33,24 @@ function needsAdaptive(modelId: string): boolean {
 
 const DEFAULT_BUDGETS = { low: 4_000, medium: 12_000, high: 32_000 } as const
 
+const PER_TURN_CONTROL = 'per-turn-control-2026-07-01'
+const MID_TURN_TOOLS = 'mid-conversation-tool-changes-2026-07-01'
+
+// The SDK handles system roles, blocks and cache controls natively, but only
+// emits top-level effort. Mirror it on the opening environment turn alone.
+function withOpeningEffort(init?: RequestInit): RequestInit | undefined {
+  if (
+    typeof init?.body !== 'string' ||
+    !new Headers(init.headers).get('anthropic-beta')?.includes(PER_TURN_CONTROL)
+  )
+    return init
+  const body = JSON.parse(init.body)
+  const opening = body.messages?.[1]
+  if (opening?.role !== 'system' || !body.output_config?.effort) return init
+  opening.output_config = { effort: body.output_config.effort }
+  return { ...init, body: JSON.stringify(body) }
+}
+
 function thinkingToExtras(
   t: ThinkingConfig,
   modelId: string,
@@ -114,7 +132,10 @@ export const anthropicStrategy: ProviderStrategy = {
       baseURL: p.baseURL,
       apiKey: p.apiKey,
       fetch: async (input, init) =>
-        watchAnthropicResponse(await fetch(input, init), p.baseURL),
+        watchAnthropicResponse(
+          await fetch(input, withOpeningEffort(init)),
+          p.baseURL,
+        ),
     })
     return {
       chatModel: id => client.languageModel(id),
@@ -127,7 +148,24 @@ export const anthropicStrategy: ProviderStrategy = {
               model: client.languageModel(id),
               middleware: nonStreamingFallback,
             }),
-      streamTextExtras: () => thinkingToExtras(p.thinking, p.model),
+      streamTextExtras: turns => {
+        const extras = thinkingToExtras(p.thinking, p.model)
+        if (!turns) return extras
+        const betas = turns.describesTurns
+          ? [PER_TURN_CONTROL, MID_TURN_TOOLS]
+          : [MID_TURN_TOOLS]
+        return {
+          ...(turns.betas && {
+            headers: { 'anthropic-beta': betas.join(',') },
+          }),
+          providerOptions: {
+            anthropic: {
+              ...extras.providerOptions?.anthropic,
+              effort: turns.effort,
+            },
+          },
+        }
+      },
       defaultModelId: () => p.model,
       // Single 5-minute "ephemeral" breakpoint, attached by the agent to
       // the last message of each request. Anthropic then caches the full

@@ -83,7 +83,7 @@ type State = {
   usingFallbackModel: boolean
   /** The user approved a plan and no implementation tool has run since. */
   planBuildPending: boolean
-  /** Changes when the permission mode does. */
+  /** Matches the current model, mode and tool capabilities. */
   systemPrompt: string
   /** Text of the latest step that produced any. */
   finalText: string
@@ -264,29 +264,40 @@ export async function* queryEvents(
     pendingEvents.mode = newMode
   })
 
+  const promptContext = (usingFallback: boolean) => ({
+    modelId: modelFor(usingFallback).model,
+    usingFallback,
+    tools: activeTools,
+    deferredToolPool: pool,
+  })
+
+  const refreshCurrentPrompt = async (current: State): Promise<string> => {
+    if (!refreshSystemPrompt) return current.systemPrompt
+    try {
+      return await refreshSystemPrompt(
+        promptContext(current.usingFallbackModel),
+      )
+    } catch (err) {
+      console.warn(
+        `[${agentLogTag(logLabel)}] system prompt refresh failed -- keeping the previous prompt: ${err instanceof Error ? err.message : String(err)}`,
+      )
+      return current.systemPrompt
+    }
+  }
+
   const applyPendingEvents = async (current: State): Promise<State> => {
     const { planApproved, mode } = pendingEvents
     if (!planApproved && mode === undefined) return current
     pendingEvents.planApproved = false
     pendingEvents.mode = undefined
 
-    let nextSystemPrompt = current.systemPrompt
-    if (mode !== undefined && refreshSystemPrompt) {
-      try {
-        nextSystemPrompt = await refreshSystemPrompt()
-        console.log(
-          `[${agentLogTag(logLabel)}] refreshed system prompt for mode=${mode}`,
-        )
-      } catch (err) {
-        console.warn(
-          `[${agentLogTag(logLabel)}] system prompt refresh for mode=${mode} failed -- keeping the previous prompt: ${err instanceof Error ? err.message : String(err)}`,
-        )
-      }
-    }
     return {
       ...current,
       planBuildPending: current.planBuildPending || planApproved,
-      systemPrompt: nextSystemPrompt,
+      systemPrompt:
+        mode !== undefined
+          ? await refreshCurrentPrompt(current)
+          : current.systemPrompt,
     }
   }
 
@@ -433,7 +444,6 @@ export async function* queryEvents(
         outputCapRejected: capRejectedBefore,
         usingFallbackModel,
         planBuildPending,
-        systemPrompt: activeSystemPrompt,
         finalText: priorText,
         stopHookActive,
         pendingToolUseSummary,
@@ -461,7 +471,7 @@ export async function* queryEvents(
         )
         const summary = await deps.forceFinalAnswerOnMaxSteps({
           messages,
-          systemPrompt: activeSystemPrompt,
+          systemPrompt: state.systemPrompt,
           provider: requestModel.provider,
           resolvedModel: requestModel.model,
           eventBus: loopBus,
@@ -493,6 +503,7 @@ export async function* queryEvents(
         pool = refreshed.deferredToolPool
           ? { ...refreshed.deferredToolPool }
           : undefined
+        state.systemPrompt = await refreshCurrentPrompt(state)
         if (toolUseContext) {
           toolUseContext.options.tools = activeTools
           toolUseContext.deferredToolNames = Object.keys(pool ?? {})
@@ -523,7 +534,7 @@ export async function* queryEvents(
         logLabel,
         readFileState: toolUseContext?.readFileState,
         runAgent,
-        systemPrompt: activeSystemPrompt,
+        systemPrompt: state.systemPrompt,
         tools: activeTools,
       })
 
@@ -564,10 +575,14 @@ export async function* queryEvents(
         modelMessages: activeMessages,
         expectVisibleResponse: opts.expectVisibleResponse,
         tools: activeTools,
-        systemPrompt: activeSystemPrompt,
+        systemPrompt: state.systemPrompt,
         provider: requestModel.provider,
         resolvedModel: requestModel.model,
         fallback: usingFallbackModel ? undefined : fallback,
+        getFallbackSystemPrompt:
+          !usingFallbackModel && fallback && refreshSystemPrompt
+            ? () => refreshSystemPrompt(promptContext(true))
+            : undefined,
         eventBus: loopBus,
         wire,
         subagentNames,
@@ -621,7 +636,14 @@ export async function* queryEvents(
       const stepModel = modelFor(onFallbackModel)
       // Recorded at once so an exit from this very step reports the model
       // that actually answered.
-      if (fellBack) state = { ...state, usingFallbackModel: true }
+      if (fellBack) {
+        state = {
+          ...state,
+          usingFallbackModel: true,
+          systemPrompt: stepResult.fallbackSystemPrompt ?? state.systemPrompt,
+        }
+      }
+      const activeSystemPrompt = state.systemPrompt
 
       // A truncated step is recoverable even when a tool input was cut off:
       // fall through so the committed prefix gets a continuation nudge below.

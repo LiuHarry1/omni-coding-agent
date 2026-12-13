@@ -12,6 +12,7 @@ import type {
   UserMessage,
 } from '../core/types.js'
 import { isAttachmentMessage, isRoleMessage } from '../core/types.js'
+import { isTurnBlock, turnBlock } from '../core/agent/systemTurns.js'
 import {
   createMetaUserMessage,
   createToolMessage,
@@ -117,7 +118,15 @@ function getPlanModeInstructions(
   return wrapMessagesInSystemReminder([createMetaUserMessage(content)])
 }
 
-function normalizeAttachmentForAPI(attachment: Attachment): UserMessage[] {
+function normalizeAttachmentForAPI(
+  attachment: Attachment,
+  systemTurns: boolean,
+): UserMessage[] {
+  function reminder(source: 'skills' | 'memory' | 'hook', text: string) {
+    return createMetaUserMessage(
+      systemTurns ? [turnBlock(source, text)] : wrapInSystemReminder(text),
+    )
+  }
   switch (attachment.type) {
     case 'directory':
     case 'file':
@@ -181,11 +190,12 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
 
     case 'skill_listing': {
       if (!attachment.content) return []
-      return wrapMessagesInSystemReminder([
-        createMetaUserMessage(
+      return [
+        reminder(
+          'skills',
           `The following skills are available for use with the Skill tool:\n\n${attachment.content}`,
         ),
-      ])
+      ]
     }
 
     case 'invoked_skills': {
@@ -274,9 +284,12 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
     }
 
     case 'relevant_memories': {
-      return wrapMessagesInSystemReminder(
-        attachment.memories.map(m =>
-          createMetaUserMessage(`${m.header}\n\n${m.content}`),
+      return attachment.memories.map((m, index) =>
+        reminder(
+          'memory',
+          (systemTurns && index === 0 && !m.path.startsWith('<synthesis:')
+            ? 'Retrieved for possible relevance — use only if it actually applies to what the user asked.\n\n'
+            : '') + `${m.header}\n\n${m.content}`,
         ),
       )
     }
@@ -310,19 +323,21 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
 
     case 'hook_success':
       if (attachment.content === '') return []
-      return wrapMessagesInSystemReminder([
-        createMetaUserMessage(
+      return [
+        reminder(
+          'hook',
           `${attachment.hookName} hook success: ${attachment.content}`,
         ),
-      ])
+      ]
 
     case 'hook_additional_context':
       if (attachment.content.length === 0) return []
-      return wrapMessagesInSystemReminder([
-        createMetaUserMessage(
+      return [
+        reminder(
+          'hook',
           `${attachment.hookName} hook additional context: ${attachment.content.join('\n')}`,
         ),
-      ])
+      ]
 
     case 'turn_error':
     case 'tool_use_summary':
@@ -338,11 +353,14 @@ You have exited plan mode. You can now make edits, run tools, and take actions.$
   }
 }
 
-export function expandAttachmentMessagesForAPI(messages: Message[]): Message[] {
+export function expandAttachmentMessagesForAPI(
+  messages: Message[],
+  systemTurns = false,
+): Message[] {
   const out: Message[] = []
   for (const msg of messages) {
     if (isAttachmentMessage(msg)) {
-      out.push(...normalizeAttachmentForAPI(msg.attachment))
+      out.push(...normalizeAttachmentForAPI(msg.attachment, systemTurns))
     } else {
       out.push(msg)
     }
@@ -362,19 +380,28 @@ function normalizeUserContent(
 function denormalizeUserContent(
   parts: UserContentPart[],
 ): string | UserContentPart[] {
-  if (parts.length === 1 && parts[0]!.type === 'text') {
+  if (
+    parts.length === 1 &&
+    parts[0]!.type === 'text' &&
+    !isTurnBlock(parts[0]!)
+  ) {
     return parts[0]!.text
   }
   return parts
 }
 
 function isSystemReminderText(part: UserContentPart): part is TextPart {
-  return part.type === 'text' && part.text.startsWith(SR_PREFIX)
+  return (
+    part.type === 'text' &&
+    !isTurnBlock(part) &&
+    part.text.startsWith(SR_PREFIX)
+  )
 }
 
 function isSimulatedToolResultAnchor(part: UserContentPart): part is TextPart {
   return (
     part.type === 'text' &&
+    !isTurnBlock(part) &&
     part.text.includes('Result of calling the') &&
     part.text.startsWith(SR_PREFIX)
   )
@@ -408,7 +435,12 @@ function joinTextAtSeam(
 ): UserContentPart[] {
   const lastA = a.at(-1)
   const firstB = b[0]
-  if (lastA?.type === 'text' && firstB?.type === 'text') {
+  if (
+    lastA?.type === 'text' &&
+    firstB?.type === 'text' &&
+    !isTurnBlock(lastA) &&
+    !isTurnBlock(firstB)
+  ) {
     return [...a.slice(0, -1), { ...lastA, text: lastA.text + '\n' }, ...b]
   }
   return [...a, ...b]

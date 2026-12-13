@@ -493,7 +493,10 @@ export function isAttachmentMessage(msg: Message): msg is AttachmentMessage {
 export type RoleMessage = UserMessage | AssistantMessage | ToolMessage
 
 export function isRoleMessage(msg: Message): msg is RoleMessage {
-  return 'role' in msg
+  return (
+    'role' in msg &&
+    (msg.role === 'user' || msg.role === 'assistant' || msg.role === 'tool')
+  )
 }
 
 /** minimal fields for attachment collection. */
@@ -660,8 +663,13 @@ export interface AgentOptions {
   sessionId?: string
   /** Request-scoped context for getAttachmentMessages. */
   toolUseContext?: ToolUseContext
-  /** Rebuild system prompt when permission mode changes mid-turn. */
-  refreshSystemPrompt?: () => string | Promise<string>
+  /** Rebuild main-thread instructions for the request about to be sent. */
+  refreshSystemPrompt?: (context: {
+    modelId: string
+    usingFallback: boolean
+    tools: Record<string, AnyTool>
+    deferredToolPool?: Record<string, AnyTool>
+  }) => string | Promise<string>
   /** Inject plan-exit reminders when transitioning out of plan mode mid-turn. */
   onPermissionModeChange?: () => Message[]
   /**

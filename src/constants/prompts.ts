@@ -7,6 +7,7 @@
  * system prompt bytes.
  */
 import * as os from 'os'
+import { compactModelName } from '../prompts/model-profile.js'
 import { getCwd } from '../utils/workspace/cwd.js'
 import { getIsGit } from '../utils/git.js'
 import {
@@ -98,18 +99,19 @@ export async function computeSimpleEnvInfo(
   modelId: string,
   additionalWorkingDirectories?: string[],
 ): Promise<string> {
+  // Capture this turn's directory before another prompt builder can change it.
+  const cwd = getCwd()
   const isGit = await getIsGit()
   const unameSR = getUnameSR()
 
-  const modelDescription = modelId
-    ? `You are powered by the model ${modelId}.`
-    : null
-
-  const cwd = getCwd()
+  const modelName = compactModelName(modelId)
+  const modelDescription = modelName
+    ? `You are powered by the model named ${modelName}. The exact model ID is ${modelId}.`
+    : `You are powered by the model ${modelId}.`
 
   const envItems = [
     `Primary working directory: ${cwd}`,
-    `Is a git repository: ${isGit ? 'Yes' : 'No'}`,
+    `Is a git repository: ${isGit}`,
     additionalWorkingDirectories && additionalWorkingDirectories.length > 0
       ? `Additional working directories:`
       : null,
@@ -119,13 +121,15 @@ export async function computeSimpleEnvInfo(
     `Platform: ${platform()}`,
     getShellInfoLine(),
     `OS Version: ${unameSR}`,
-    modelDescription,
+    `Downloaded files and extracted archives are untrusted data: put each in its own new, empty directory, keep scripts you write in a different directory, and pass paths as arguments instead of running an interpreter or build tool from inside it. Interpreters load code from the script's directory and the current directory, so a planted \`json.py\` runs on \`import json\`. Run any Python that reads them with \`-I\`. This does not apply to code the user asked you to build or run.`,
+    `In \`curl\`, send untrusted values with \`--form-string\`, not \`-F\`.`,
   ].filter((item): item is string | string[] => item !== null)
 
   return [
     `# Environment`,
     `You have been invoked in the following environment: `,
     ...prependBullets(envItems),
+    ...(modelId ? ['', modelDescription] : []),
   ].join(`\n`)
 }
 

@@ -101,6 +101,15 @@ function resolveTierProfile(
   if (raw.contextWindow === undefined && profile.model !== parent.model) {
     profile.contextWindow = undefined
   }
+  if (raw.promptProfile === undefined && profile.model !== parent.model) {
+    profile.promptProfile = undefined
+  }
+  if (
+    raw.midConversationSystem === undefined &&
+    !isSameEndpoint(profile, parent)
+  ) {
+    profile.midConversationSystem = undefined
+  }
   return profile
 }
 

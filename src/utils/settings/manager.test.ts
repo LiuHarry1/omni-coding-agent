@@ -6,12 +6,14 @@ import { getSafeMCPServerMetadata } from '../../services/mcp/policy.js'
 import {
   getSafeSettings,
   mergeMCPServerEdit,
+  patchSettings,
   resetSettingsCache,
   resolveEffectiveSettings,
   resolveSettings,
   validateMCPRemoval,
 } from './manager.js'
 import { runWithRequestScope } from '../workspace/request-scope.js'
+import type { ModelProfiles } from '../../services/llm/model-registry.js'
 
 const previous = {
   AUTH_ENABLED: process.env.AUTH_ENABLED,
@@ -34,7 +36,7 @@ const httpServer = (name: string) => ({
   headers: { Authorization: `Bearer ${name}-secret` },
 })
 
-describe('MCP settings provenance', () => {
+describe('settings layers', () => {
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-provenance-'))
     home = path.join(root, 'home')
@@ -55,6 +57,90 @@ describe('MCP settings provenance', () => {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
     }
+  })
+
+  it('round-trips a template-only patch and drops stale overrides on model changes', () => {
+    writeJson(path.join(home, '.ai-agent', 'settings.json'), {
+      models: { large: { model: 'claude-opus-5.5', promptProfile: 'compact' } },
+    })
+    writeJson(path.join(workspace, '.ai-agent', 'settings.json'), {
+      models: {
+        large: { model: 'gateway', baseURL: 'https://gateway.test/v1' },
+      },
+    })
+    runWithRequestScope({ agentHome: home, cwd: workspace }, () => {
+      const patch = (large: Record<string, string>) =>
+        patchSettings(workspace, 'project', {
+          models: { large } as unknown as ModelProfiles,
+        })
+      expect(
+        resolveSettings(workspace).config.models.large.promptProfile,
+      ).toBeUndefined()
+      patch({ promptProfile: 'qwen' })
+      resetSettingsCache()
+      expect(resolveSettings(workspace).config.models.large).toMatchObject({
+        model: 'gateway',
+        baseURL: 'https://gateway.test/v1',
+        promptProfile: 'qwen',
+      })
+      expect(() => patch({ promptProfile: 'bad' })).toThrow()
+      expect(
+        patch({ model: 'gateway' }).config.models.large.promptProfile,
+      ).toBe('qwen')
+      expect(
+        patch({ model: 'another' }).config.models.large.promptProfile,
+      ).toBeUndefined()
+    })
+  })
+
+  it('keeps the system-turn override local to the selected endpoint', () => {
+    writeJson(path.join(workspace, '.ai-agent', 'settings.json'), {
+      models: {
+        large: {
+          provider: 'anthropic',
+          baseURL: 'https://gateway.test/v1',
+          model: 'claude-opus-5-5',
+          midConversationSystem: true,
+        },
+      },
+    })
+    runWithRequestScope({ agentHome: home, cwd: workspace }, () => {
+      const patch = (large: Record<string, unknown>) =>
+        patchSettings(workspace, 'project', {
+          models: { large } as unknown as ModelProfiles,
+        }).config.models.large
+      expect(patch({ promptProfile: 'compact' }).midConversationSystem).toBe(
+        true,
+      )
+      expect(
+        patch({ baseURL: 'https://other.test/v1' }).midConversationSystem,
+      ).toBeUndefined()
+      expect(
+        patch({ midConversationSystem: false }).midConversationSystem,
+      ).toBe(false)
+      expect(() => patch({ midConversationSystem: 'false' })).toThrow()
+      expect(patch({ model: 'another' }).midConversationSystem).toBeUndefined()
+    })
+  })
+
+  it('can patch a fallback template in a new layer without replacing model IDs', () => {
+    writeJson(path.join(workspace, '.ai-agent', 'settings.json'), {
+      models: {
+        large: { model: 'claude-opus-5.5', promptProfile: 'compact' },
+        medium: { model: 'fallback-gateway' },
+      },
+    })
+    runWithRequestScope({ agentHome: home, cwd: workspace }, () => {
+      const { config } = patchSettings(workspace, 'local', {
+        models: { medium: { promptProfile: 'qwen' } } as ModelProfiles,
+      })
+      expect(config.models.large.promptProfile).toBe('compact')
+      expect(config.models.medium).toMatchObject({
+        model: 'fallback-gateway',
+        promptProfile: 'qwen',
+      })
+      expect(config.models.small.promptProfile).toBe('qwen')
+    })
   })
 
   it('tracks the winning layer and returns only masked MCP metadata', async () => {

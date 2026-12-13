@@ -1,5 +1,6 @@
 import type { LanguageModel } from 'ai'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
+import type { PromptProfile } from '../../prompts/model-profile.js'
 
 export type ProviderId = 'openai' | 'anthropic' | 'openai-compatible'
 
@@ -31,6 +32,10 @@ export interface LlmProfile {
   baseURL: string
   apiKey: string
   model: string
+  /** Main-agent instructions only; omitted selects by model ID. */
+  promptProfile?: PromptProfile
+  /** Enable only for gateways that preserve interleaved Claude system messages. */
+  midConversationSystem?: boolean
   thinking: ThinkingConfig
   /**
    * Set false for text-only models behind an OpenAI-compatible gateway.
@@ -52,13 +57,23 @@ export interface LlmProfile {
 
 export type AgentStreamTextExtras = {
   providerOptions?: ProviderOptions
+  headers?: Record<string, string>
 }
 
 export interface IProvider {
+  /** Bound only on the main turn and its cache-sharing forks, never the registry. */
+  readonly systemTurns?: {
+    modelId: string
+    environment: string
+    date: string
+    describesTurns: boolean
+    effort: 'low' | 'medium' | 'high'
+    betas: boolean
+  }
   chatModel(modelId: string): LanguageModel
   /** Same model, one non-streaming response adapted to the usual tool pipeline. */
   nonStreamingFallback?(modelId: string): LanguageModel
-  streamTextExtras(): AgentStreamTextExtras
+  streamTextExtras(turns?: IProvider['systemTurns']): AgentStreamTextExtras
   defaultModelId(): string
   describe(): string
   /**

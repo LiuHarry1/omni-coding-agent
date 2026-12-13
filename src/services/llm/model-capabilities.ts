@@ -1,4 +1,44 @@
 import type { LlmProfile } from './types.js'
+import { isEnvTruthy } from '../../utils/env.js'
+
+/** Protocol support is independent of the selected prompt template. */
+export function systemTurnMode(profile: LlmProfile) {
+  if (
+    profile.provider === 'openai' ||
+    profile.midConversationSystem === false ||
+    isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_MID_CONVERSATION_SYSTEM)
+  )
+    return undefined
+  const id = profile.model
+    .toLowerCase()
+    .replace(/\[1m\]$/, '')
+    .replace(/-\d{8}$/, '')
+    .replace(/(\d)\.(\d)$/, '$1-$2')
+  const describesTurns =
+    /^claude-(?:(?:opus|sonnet|haiku)-5-5|fable-5-2)$/.test(id)
+  const firstParty =
+    profile.provider === 'anthropic' &&
+    /^https:\/\/api\.anthropic\.com(?:\/v1)?\/?$/i.test(profile.baseURL)
+  // Chat Completions gateways must explicitly confirm that they preserve
+  // interleaved system messages. Never infer support from a Claude alias alone.
+  if (!firstParty && !profile.midConversationSystem) return undefined
+  if (!describesTurns && id !== 'claude-opus-4-8') return undefined
+  const { mode } = profile.thinking
+  const effort =
+    mode === 'high' || mode === 'low' || mode === 'medium'
+      ? mode
+      : id === 'claude-opus-4-8'
+        ? 'high'
+        : 'medium'
+  return {
+    modelId: profile.model,
+    describesTurns,
+    effort,
+    betas:
+      profile.provider === 'anthropic' &&
+      !isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS),
+  } as const
+}
 
 /**
  * Published context windows of first-party models, matched against the

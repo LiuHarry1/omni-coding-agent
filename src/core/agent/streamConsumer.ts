@@ -46,6 +46,8 @@ export interface StreamResult {
    * model; the rest of the query stays on it.
    */
   modelFallback?: boolean
+  /** Exact prompt used by the first fallback request, for subsequent steps and forks. */
+  fallbackSystemPrompt?: string
   /** A tool hook answered `continue: false`; holds its stop reason. */
   hookStopped?: string
 }

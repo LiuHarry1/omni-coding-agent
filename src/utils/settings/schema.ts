@@ -3,10 +3,13 @@
  * Invalid files are rejected — no silent coercion.
  */
 import { z } from 'zod'
+import { promptProfileSchema } from '../../prompts/model-profile.js'
 
 const ModelProfileSchema = z.object({
   provider: z.enum(['anthropic', 'openai', 'openai-compatible']).optional(),
   model: z.string().min(1).optional(),
+  promptProfile: promptProfileSchema.optional(),
+  midConversationSystem: z.boolean().optional(),
   baseURL: z.string().url().optional(),
   apiKey: z.string().optional(),
   headers: z.record(z.string(), z.string()).optional(),

@@ -1,5 +1,50 @@
 import { describe, expect, it } from 'vitest'
-import { knownContextWindow } from './model-capabilities.js'
+import { knownContextWindow, systemTurnMode } from './model-capabilities.js'
+import { resolveModelProfiles } from './model-registry.js'
+
+describe('systemTurnMode', () => {
+  const base = {
+    provider: 'anthropic',
+    baseURL: 'https://api.anthropic.com/v1',
+    thinking: { mode: 'off' },
+    apiKey: 'test',
+  } as const
+  it.each([
+    'claude-opus-5.5',
+    'claude-sonnet-5-5-20261213[1m]',
+    'claude-haiku-5-5',
+    'claude-fable-5-2',
+  ])('enables first-party %s', model => {
+    expect(systemTurnMode({ ...base, model })).toMatchObject({
+      describesTurns: true,
+      effort: 'medium',
+    })
+  })
+  it('does not inherit opt-in across endpoints or apply it to unrelated models', () => {
+    const large = {
+      ...base,
+      model: 'claude-opus-5-5',
+      midConversationSystem: true,
+    }
+    const profiles = resolveModelProfiles({
+      models: {
+        large,
+        medium: { baseURL: 'https://api.anthropic.com.invalid/v1' },
+        small: { model: 'qwen3.8' },
+      },
+    })
+    expect(systemTurnMode(profiles.medium)).toBeUndefined()
+    expect(systemTurnMode(profiles.small)).toBeUndefined()
+    expect(systemTurnMode({ ...large, provider: 'openai' })).toBeUndefined()
+    expect(
+      systemTurnMode({
+        ...large,
+        provider: 'openai-compatible',
+        model: 'qwen3.8',
+      }),
+    ).toBeUndefined()
+  })
+})
 
 describe('knownContextWindow', () => {
   it.each([

@@ -40,11 +40,8 @@ import type { IProvider } from '../../services/llm/types.js'
 import { StreamIdleTimeoutError } from '../../services/llm/stream-watchdog.js'
 import { createAssistantMessage } from '../message-factory.js'
 import { sanitizeReasoningParts } from '../agent/messageSanitize.js'
-import { prepareMessagesForApi } from '../agent/prepareMessagesForApi.js'
-import {
-  applyCacheControlBreakpoint,
-  systemWithCacheBreakpoint,
-} from '../agent/cacheControl.js'
+import { prepareRequestMessages } from '../agent/prepareMessagesForApi.js'
+import { systemWithCacheBreakpoint } from '../agent/cacheControl.js'
 import { consumeStream, type StreamResult } from '../agent/streamConsumer.js'
 import type { WireEmitter } from '../wire-emitter.js'
 import { stripToolExecute } from '../agent/prepareTools.js'
@@ -129,6 +126,8 @@ export interface RunStepArgs {
   maxOutputTokensOverride?: number
   /** Model to switch to when `provider` stays overloaded. */
   fallback?: { provider: IProvider; model: string }
+  /** Resolve lazily, before the first request to the fallback endpoint. */
+  getFallbackSystemPrompt?: () => string | Promise<string>
   /** User-configured hooks for this step's tool calls. */
   hooks?: HookRunner
   /** Set for subagents; keeps their prompt-cache tracking apart. */
@@ -182,7 +181,6 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
     messages,
     tools,
     toolChoice,
-    systemPrompt,
     eventBus,
     wire,
     subagentNames,
@@ -199,7 +197,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
     turnProfiler,
   } = args
 
-  let { provider, resolvedModel } = args
+  let { provider, resolvedModel, systemPrompt } = args
   let nonStreamingModel: LanguageModel | undefined
   let consecutiveOverloaded = 0
   let fellBack = false
@@ -224,10 +222,12 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
   /** What this step learned about the endpoint, for the steps after it. */
   const requestOutcome = (): Pick<
     StreamResult,
-    'outputCapRejected' | 'modelFallback'
+    'outputCapRejected' | 'modelFallback' | 'fallbackSystemPrompt'
   > => ({
     ...(outputCapRejected ? { outputCapRejected: true } : {}),
-    ...(fellBack ? { modelFallback: true } : {}),
+    ...(fellBack
+      ? { modelFallback: true, fallbackSystemPrompt: systemPrompt }
+      : {}),
   })
   let transientAttempt = 0
   let reactiveCompacted = false
@@ -281,10 +281,16 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
   while (true) {
     let delivered: StreamResult | undefined
     try {
-      const apiMessages = applyCacheControlBreakpoint(
-        prepareMessagesForApi(activeModelMessages, provider),
+      // Resolve on every attempt: even the first fallback may speak a different protocol.
+      const turns =
+        systemPrompt && provider.systemTurns?.modelId === resolvedModel
+          ? provider.systemTurns
+          : undefined
+      const apiMessages = prepareRequestMessages(
+        activeModelMessages,
         provider,
-      ) as RoleMessage[]
+        turns,
+      )
 
       const dumpTs = dumpPrompts.dumpRequest({
         model: resolvedModel,
@@ -311,6 +317,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         model: nonStreamingModel ?? provider.chatModel(resolvedModel),
         system: systemWithCacheBreakpoint(systemPrompt, provider),
         messages: apiMessages,
+        allowSystemInMessages: !!turns,
         tools: apiTools,
         ...(toolChoice !== undefined ? { toolChoice } : {}),
         // Precedence: retry override > call override > model default.
@@ -323,7 +330,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         // model are handled together.
         maxRetries: 0,
         ...(abortSignal ? { abortSignal } : {}),
-        ...provider.streamTextExtras(),
+        ...provider.streamTextExtras(turns),
       })
 
       // streamText is lazy — the request goes out when consumeStream pulls.
@@ -631,6 +638,19 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         consecutiveOverloaded >= MAX_OVERLOADED_RETRIES
       ) {
         const originalModel = resolvedModel
+        if (args.getFallbackSystemPrompt) {
+          try {
+            systemPrompt = await args.getFallbackSystemPrompt()
+          } catch (error) {
+            return {
+              text: '',
+              toolCalls: [],
+              toolResults: [],
+              completedCleanly: false,
+              completionError: `Cannot prepare fallback system prompt: ${String(error)}`,
+            }
+          }
+        }
         ;({ provider, model: resolvedModel } = args.fallback)
         nonStreamingModel = undefined
         fellBack = true

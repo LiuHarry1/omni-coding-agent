@@ -376,6 +376,58 @@ describe('query loop: model fallback', () => {
     expect(turnEnds.map(snapshot => snapshot.model)).toEqual(['fallback-model'])
   })
 
+  it('keeps the fallback model for mode and late tool refreshes before preTurn', async () => {
+    const tool = {} as AnyTool
+    let refreshes = 0
+    const h = createQueryHarness({
+      fallbackProvider,
+      tools: { Read: tool },
+      refreshTools: () =>
+        ++refreshes === 3
+          ? {
+              tools: { Read: tool, ToolSearch: tool },
+              deferredToolPool: { mcp: tool },
+            }
+          : undefined,
+      refreshSystemPrompt: ({
+        modelId,
+        usingFallback,
+        tools,
+        deferredToolPool,
+      }) =>
+        `${modelId}:${usingFallback}:${Object.keys(tools)}:${Object.keys(deferredToolPool ?? {})}`,
+    })
+    h.scriptSteps(
+      [
+        {
+          ...toolStep('EnterPlanMode'),
+          modelFallback: true,
+          fallbackSystemPrompt: 'fallback system',
+        },
+        toolStep('Read'),
+        { text: 'Done.' },
+      ],
+      index => {
+        if (index === 0) h.eventBus.emit('mode_changed', { mode: 'plan' })
+      },
+    )
+    await query(h.options)
+    const prompts = [
+      'system',
+      'fallback-model:true:Read:',
+      'fallback-model:true:Read,ToolSearch:mcp',
+    ]
+    expect(h.deps.preTurn.mock.calls.map(([a]) => a.systemPrompt)).toEqual(
+      prompts,
+    )
+    expect(h.deps.runStep.mock.calls.map(([a]) => a.systemPrompt)).toEqual(
+      prompts,
+    )
+    expect(h.deps.postTurn.mock.calls[0]![0].activeSystemPrompt).toBe(
+      'fallback system',
+    )
+  })
+
   it('reports the fallback model when the switching step ends the turn', async () => {
     const turnEnds: Array<{ model: string }> = []
     const h = createQueryHarness({

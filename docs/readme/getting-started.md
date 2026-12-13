@@ -85,6 +85,8 @@ If `cp` is unavailable on Windows, use File Explorer to copy `.ai-agent/settings
 
 Save the file.
 
+**Optional: mid-conversation system messages.** For supported Claude models (Opus, Sonnet and Haiku 5.5, Fable 5.2 and Opus 4.8), Baize sends runtime context, skill listings, hook context and recalled memories as separate system messages on the direct Anthropic API. Third-party gateways keep the existing reminder format by default. Set `models.large.midConversationSystem` to `true` only if your Anthropic or `openai-compatible` gateway preserves system messages after user and tool messages. Set it to `false` to opt out. Configure each fallback endpoint separately; `promptProfile` selects wording, not API support.
+
 | Configuration                                     | Location                                           |
 | ------------------------------------------------- | -------------------------------------------------- |
 | LLM API (`baseURL`, `apiKey`, and `model`)        | `.ai-agent/settings.json`                          |

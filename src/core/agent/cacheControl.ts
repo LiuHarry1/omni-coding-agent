@@ -64,25 +64,14 @@ export function systemWithCacheBreakpoint(
  * earlier messages keep their identity (matters for the `attachTokenUsage`
  * WeakMap keys in `core/context.ts`).
  */
-export function applyCacheControlBreakpoint(
-  messages: Message[],
-  provider: IProvider,
-): Message[] {
+export function applyCacheControlBreakpoint<
+  T extends Message | SystemModelMessage,
+>(messages: T[], provider: IProvider, index = messages.length - 1): T[] {
   const opts = provider.cacheControlOptions?.()
-  if (!opts || messages.length === 0) return messages
-
-  const lastIdx = messages.length - 1
-  const last = messages[lastIdx]
-
-  // providerOptions isn't on our Message union but the AI SDK accepts
-  // arbitrary extra fields on messages, so we type-erase via `unknown`
-  // and let the SDK's runtime validation handle it.
-  const lastWithCache = {
-    ...last,
-    providerOptions: opts,
-  } as unknown as Message
+  const target = messages[index]
+  if (!opts || !target) return messages
 
   const out = messages.slice()
-  out[lastIdx] = lastWithCache
+  out[index] = { ...target, providerOptions: opts }
   return out
 }
