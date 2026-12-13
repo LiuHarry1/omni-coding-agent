@@ -854,6 +854,7 @@ export async function runChatTurn(
           isMeta,
           subagentNames: prepared.subagentNames,
           deferredToolPool: prepared.deferredToolPool,
+          refreshTools: prepared.refreshTools,
           getToolDefinition: prepared.getToolDefinition,
           canUseTool: mainThreadCanUseTool,
           hooks,

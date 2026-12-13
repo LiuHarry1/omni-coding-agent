@@ -20,7 +20,7 @@ import {
   pluginErrorSource,
 } from '../services/plugins/index.js'
 import { loadAllAgentRules, loadUserAgentRules } from '../utils/rules-loader.js'
-import { buildConcurrencyPolicy } from '../core/concurrency-policy.js'
+import type { ConcurrencyPolicyFn } from '../core/concurrency-policy.js'
 import { getPlanFilePath } from '../utils/plans.js'
 import type { ReadFileState } from '../utils/read/types.js'
 import {
@@ -30,9 +30,9 @@ import {
 import { isCloudWorkspacesEnabled } from '../execution/providers/cloud/config.js'
 import type {
   AgentDefinition,
+  AgentOptions,
   AnyTool,
   IProvider,
-  IToolRegistry,
   Session,
   ToolContext,
   ToolDefinition,
@@ -51,7 +51,6 @@ import {
   isMcpPromptSlash,
   resolveMcpPromptSlash,
 } from '../services/mcp/prompts.js'
-import { createMcpResourceToolDefinitions } from '../tools/McpResourceTools/McpResourceTools.js'
 import {
   createFilesystemPermissionContext,
   settingsPermissionOpts,
@@ -64,7 +63,7 @@ import {
   type MemoryBinding,
 } from '../services/auto-memory/index.js'
 import { findPrimaryAgent } from '../tools/AgentTool/mergeAgents.js'
-import { assembleToolPool } from '../tools/assembleToolPool.js'
+import { createTurnToolPool } from '../tools/assembleToolPool.js'
 import { isBrowserEnabledForMainThread } from '../browser/enablement.js'
 import { warmExtensionRelay } from '../browser/manager.js'
 import { profileSpan } from '../utils/startupProfiler.js'
@@ -184,6 +183,7 @@ export interface PreparedChatTurn {
   forceSummary: boolean
   tools: Record<string, AnyTool>
   deferredToolPool?: Record<string, AnyTool>
+  refreshTools: AgentOptions['refreshTools']
   /** Per-turn dynamic defs first, then the registry. */
   getToolDefinition: (name: string) => ToolDefinition | undefined
   projectRules: string
@@ -193,7 +193,7 @@ export interface PreparedChatTurn {
   memoryPromptSegment: string
   toolUseContext: ToolUseContext
   subagentNames: Set<string>
-  concurrencyPolicy: ReturnType<typeof buildConcurrencyPolicy>
+  concurrencyPolicy: ConcurrencyPolicyFn
   permissionMode: Session['permissionMode']['mode']
   /** Resolved primary profile for this turn, if any. */
   mainThreadProfile: AgentDefinition | null
@@ -206,7 +206,7 @@ export interface PrepareChatTurnInput {
   message: string
   workspace: WorkspaceContext
   session: Session
-  registry: IToolRegistry
+  registry: ToolRegistry
   config: AppConfig
   provider: IProvider
   models?: ToolContext['models']
@@ -384,13 +384,6 @@ export async function prepareChatTurn(
       slash.immediateReply = prompt.error
     }
   }
-  // Resource tools exist only while some server has resources to offer.
-  if (mcpManager.hasResources()) {
-    for (const def of createMcpResourceToolDefinitions(mcpManager)) {
-      registry.register(def)
-    }
-  }
-
   const projectRulesRaw = cloudSession
     ? [
         loadUserAgentRules(),
@@ -441,7 +434,6 @@ export async function prepareChatTurn(
     middleware,
     runAgent,
     registry,
-    mcpTools: mcpManager.getAllTools(),
     toolEnablement,
     provider,
     models,
@@ -474,16 +466,18 @@ export async function prepareChatTurn(
     execution,
   }
 
-  const pool = assembleToolPool({
-    registry: registry as ToolRegistry,
-    cwd,
-    session,
-    toolContext,
-    mcpTools: mcpManager.getAllTools(),
-    activeAgents,
-    toolEnablement,
-    browserConfig: config.browser,
-  })
+  const pool = createTurnToolPool(
+    {
+      registry,
+      cwd,
+      session,
+      toolContext,
+      activeAgents,
+      toolEnablement,
+      browserConfig: config.browser,
+    },
+    mcpManager,
+  )
 
   if (
     isBrowserEnabledForMainThread(
@@ -552,14 +546,14 @@ export async function prepareChatTurn(
     forceSummary: slash.forceSummary,
     tools: pool.tools,
     deferredToolPool: pool.deferredToolPool,
-    getToolDefinition: (name: string) =>
-      pool.dynamicDefs[name] ?? registry.get(name),
+    refreshTools: pool.refreshTools,
+    getToolDefinition: pool.getToolDefinition,
     projectRules,
     memoryBinding,
     memoryPromptSegment,
     toolUseContext,
     subagentNames: getSubagentNames(registry),
-    concurrencyPolicy: buildConcurrencyPolicy(registry),
+    concurrencyPolicy: pool.concurrencyPolicy,
     permissionMode: session.permissionMode.mode,
     mainThreadProfile: pool.mainThreadProfile,
     planFilePath,

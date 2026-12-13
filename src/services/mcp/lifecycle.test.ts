@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getMCPManagerForServers } from './lifecycle.js'
+import {
+  getMCPManagerForServers,
+  invalidateMCPManagersForCwd,
+} from './lifecycle.js'
 import { MCPManager } from './manager.js'
 
 const previousCloud = process.env.CLOUD_WORKSPACES
 
 afterEach(() => {
+  vi.useRealTimers()
   if (previousCloud === undefined) delete process.env.CLOUD_WORKSPACES
   else process.env.CLOUD_WORKSPACES = previousCloud
   vi.restoreAllMocks()
@@ -69,5 +73,54 @@ describe('MCP transport policy', () => {
 
     expect(await first).toBe(await second)
     expect(add).toHaveBeenCalledTimes(2)
+  })
+
+  it('shares a five-second deadline and leaves slow discovery running', async () => {
+    vi.useFakeTimers()
+    const cwd = '/tmp/mcp-startup-deadline'
+    const servers = { slow: { url: 'https://slow.example.com' } }
+    let finish!: () => void
+    const add = vi.spyOn(MCPManager.prototype, 'addServer').mockImplementation(
+      () =>
+        new Promise<void>(resolve => {
+          finish = resolve
+        }),
+    )
+    const close = vi.spyOn(MCPManager.prototype, 'closeAll')
+    const ready = vi.fn()
+    const first = getMCPManagerForServers(cwd, servers)
+    void first.then(ready)
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(ready).not.toHaveBeenCalled()
+    const second = getMCPManagerForServers(cwd, servers)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(ready).toHaveBeenCalledOnce()
+    expect(await first).toBe(await second)
+    expect(close).not.toHaveBeenCalled()
+    finish()
+    expect(await getMCPManagerForServers(cwd, servers)).toBe(await first)
+    expect(add).toHaveBeenCalledOnce()
+    invalidateMCPManagersForCwd(cwd)
+  })
+
+  it('does not republish an opening manager after a settings change', async () => {
+    const cwd = '/tmp/mcp-invalidate-pending'
+    const servers = { docs: { url: 'https://docs.example.com' } }
+    let finish!: () => void
+    vi.spyOn(MCPManager.prototype, 'addServer')
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            finish = resolve
+          }),
+      )
+      .mockResolvedValue(undefined)
+    const first = getMCPManagerForServers(cwd, servers)
+    invalidateMCPManagersForCwd(cwd)
+    const next = await getMCPManagerForServers(cwd, servers)
+    finish()
+    expect(await first).not.toBe(next)
+    expect(await getMCPManagerForServers(cwd, servers)).toBe(next)
+    invalidateMCPManagersForCwd(cwd)
   })
 })

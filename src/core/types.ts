@@ -637,6 +637,9 @@ export interface AgentOptions {
    * next step.
    */
   deferredToolPool?: Record<string, AnyTool>
+  /** New tool snapshot at a request boundary, or undefined if unchanged. */
+  refreshTools?: () =>
+    Pick<AgentOptions, 'tools' | 'deferredToolPool'> | undefined
   /**
    * Resolves a tool definition by name for dual-channel result mapping.
    * Needed for defs built per turn (ToolSearch) that the registry never sees;

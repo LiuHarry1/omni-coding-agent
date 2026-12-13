@@ -8,12 +8,12 @@ import { isCloudWorkspacesEnabled } from '../../execution/providers/cloud/config
 
 interface ManagedMCPPoolEntry {
   manager: MCPManager
+  startup: Promise<void>
   lastUsed: number
   cwd: string
 }
 
 const managers = new Map<string, ManagedMCPPoolEntry>()
-const opening = new Map<string, Promise<MCPManager>>()
 const IDLE_TTL_MS = 30 * 60 * 1000
 
 function stableStringify(value: unknown): string {
@@ -77,40 +77,25 @@ export async function getMCPManagerForServers(
     }
   }
   const key = poolKey(cwd, effectiveServers)
-  const existing = managers.get(key)
-  if (existing) {
-    existing.lastUsed = Date.now()
-    return existing.manager
-  }
-
-  const pending = opening.get(key)
-  if (pending) return pending
-
-  const create = (async () => {
+  let entry = managers.get(key)
+  if (!entry) {
     const manager = new MCPManager()
-    try {
-      await Promise.all(
-        Object.entries(effectiveServers).map(([name, config]) =>
-          manager.addServer(name, config),
-        ),
-      )
-    } catch (error) {
-      await manager.closeAll().catch(() => {})
-      throw error
-    }
-    managers.set(key, {
+    // Publish immediately so invalidation also closes a still-opening batch.
+    entry = {
       manager,
+      startup: manager.connectServers(effectiveServers).catch(async error => {
+        if (managers.get(key)?.manager === manager) managers.delete(key)
+        await manager.closeAll()
+        throw error
+      }),
       lastUsed: Date.now(),
       cwd: path.resolve(cwd),
-    })
-    return manager
-  })()
-  opening.set(key, create)
-  try {
-    return await create
-  } finally {
-    if (opening.get(key) === create) opening.delete(key)
+    }
+    managers.set(key, entry)
   }
+  entry.lastUsed = Date.now()
+  await entry.startup
+  return entry.manager
 }
 
 /**

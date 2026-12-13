@@ -36,6 +36,9 @@ import type { ToolRegistry } from '../core/tool-registry.js'
 import type { ToolEnablementSource } from '../core/tool-enablement.js'
 import type { BrowserConfig } from '../browser/types.js'
 import { isScheduledTasksEnabled } from '../services/cron/settings.js'
+import type { MCPManager } from '../services/mcp/manager.js'
+import { createMcpResourceToolDefinitions } from './McpResourceTools/McpResourceTools.js'
+import { buildConcurrencyPolicy } from '../core/concurrency-policy.js'
 
 export interface AssembleToolPoolInput {
   registry: ToolRegistry
@@ -60,6 +63,45 @@ export interface AssembleToolPoolResult {
   dynamicDefs: Record<string, ToolDefinition>
   mainThreadProfile: AgentDefinition | null
   denyGlobs: string[] | undefined
+}
+
+/** Reapply the same profile, discovery and enablement rules to late MCP tools. */
+export function createTurnToolPool(
+  input: Omit<AssembleToolPoolInput, 'mcpTools'>,
+  manager: MCPManager,
+) {
+  const build = () => {
+    let registry = input.registry
+    if (manager.hasResources()) {
+      registry = registry.fork()
+      for (const def of createMcpResourceToolDefinitions(manager))
+        registry.register(def)
+    }
+    const mcpTools = filterToolsByEnablement(
+      manager.getAllTools(),
+      registry,
+      input.toolEnablement,
+    )
+    input.toolContext.registry = registry
+    input.toolContext.mcpTools = mcpTools
+    const pool = assembleToolPool({ ...input, registry, mcpTools })
+    return { pool, registry, policy: buildConcurrencyPolicy(registry) }
+  }
+  let revision = manager.toolRevision
+  let current = build()
+  return {
+    ...current.pool,
+    getToolDefinition: (name: string) =>
+      current.pool.dynamicDefs[name] ?? current.registry.get(name),
+    concurrencyPolicy: (name: string, args: unknown) =>
+      current.policy(name, args),
+    refreshTools() {
+      if (revision === manager.toolRevision) return
+      current = build()
+      revision = manager.toolRevision
+      return current.pool
+    },
+  }
 }
 
 export function assembleToolPool(

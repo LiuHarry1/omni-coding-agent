@@ -533,8 +533,8 @@ assistant: Uses the ${AGENT_TOOL_NAME} tool to launch the ${PLAN_AGENT_TYPE} age
             delete subTools[SEND_MESSAGE_TOOL_NAME]
             if (def.mcpServers) {
               agentMcp = await connectAgentMcp(def.mcpServers, context.mcpTools)
-              Object.assign(subTools, agentMcp.tools)
             }
+            const refreshMcp = agentMcp?.refreshTools
 
             let basePrompt = def.systemPrompt
             if (agentMemEnabled && def.memory) {
@@ -591,7 +591,16 @@ assistant: Uses the ${AGENT_TOOL_NAME} tool to launch the ${PLAN_AGENT_TYPE} age
               try {
                 return await runAgent(prompt, {
                   throwOnError: true,
-                  tools: subTools,
+                  tools: agentMcp
+                    ? { ...subTools, ...agentMcp.tools }
+                    : subTools,
+                  refreshTools: refreshMcp
+                    ? () => {
+                        const updated = refreshMcp()
+                        if (updated)
+                          return { tools: { ...subTools, ...updated } }
+                      }
+                    : undefined,
                   systemPrompt: subSystemPrompt,
                   eventBus: subEventBus,
                   wire: subWire,

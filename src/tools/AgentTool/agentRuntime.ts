@@ -24,6 +24,7 @@ import { expandSkillBody } from '../../skills/expand.js'
 
 export interface AgentMcp {
   tools: Record<string, AnyTool>
+  refreshTools?: () => Record<string, AnyTool> | undefined
   /** Disconnects the inline servers; the session's own are not touched. */
   close: () => Promise<void>
 }
@@ -69,13 +70,15 @@ export async function connectAgentMcp(
   }
 
   const manager = new MCPManager()
-  await Promise.all(
-    Object.entries(inline).map(([name, config]) =>
-      manager.addServer(name, config),
-    ),
-  )
+  await manager.connectServers(inline)
+  let revision = manager.toolRevision
   return {
     tools: { ...tools, ...manager.getAllTools() },
+    refreshTools() {
+      if (revision === manager.toolRevision) return
+      revision = manager.toolRevision
+      return { ...tools, ...manager.getAllTools() }
+    },
     close: () => manager.closeAll(),
   }
 }

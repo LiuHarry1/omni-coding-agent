@@ -6,6 +6,7 @@ import {
   createMetaUserMessage,
 } from './message-factory.js'
 import { extractPartialResult } from '../tools/AgentTool/finalizeAgentTool.js'
+import { getDeferredToolsDeltaAttachments } from '../tools/ToolSearchTool/deferredToolsDelta.js'
 import { finalizeInterruptedTurn } from '../utils/interrupt.js'
 import type { TodoItem } from './types.js'
 import type { IProvider } from '../services/llm/types.js'
@@ -221,16 +222,18 @@ export async function* queryEvents(
     currentTodos = (data as { todos: TodoItem[] }).todos
   })
 
-  const activeTools = { ...tools }
+  let activeTools = { ...tools }
   if (toolUseContext) {
     toolUseContext.options.tools = activeTools
   }
-  const pool = deferredToolPool ? { ...deferredToolPool } : undefined
+  let pool = deferredToolPool ? { ...deferredToolPool } : undefined
   const toolPolicy: ConcurrencyPolicyFn = concurrencyPolicy ?? (() => false)
 
   const compactEnrichment: CompactEnrichment | undefined = toolUseContext
     ? {
-        toolNames: Object.keys(activeTools),
+        get toolNames() {
+          return Object.keys(activeTools)
+        },
         getDeferredToolNames: () => Object.keys(pool ?? {}),
         getInvokedSkills: () =>
           getInvokedSkillsForAgent(toolUseContext.session, null),
@@ -480,6 +483,25 @@ export async function* queryEvents(
       wire.stepStart(step)
       const stepStart = Date.now()
 
+      // Never change the executor's catalog while a step is in flight.
+      const refreshed = opts.refreshTools?.()
+      if (refreshed) {
+        activeTools = { ...refreshed.tools }
+        pool = refreshed.deferredToolPool
+          ? { ...refreshed.deferredToolPool }
+          : undefined
+        if (toolUseContext) {
+          toolUseContext.options.tools = activeTools
+          toolUseContext.deferredToolNames = Object.keys(pool ?? {})
+          for (const delta of getDeferredToolsDeltaAttachments(
+            toolUseContext,
+            messages,
+          )) {
+            messages.push(createAttachmentMessage(delta))
+          }
+        }
+      }
+
       const activeMessages = await deps.preTurn({
         messages,
         autoCompactTracking,
@@ -533,6 +555,7 @@ export async function* queryEvents(
       }
 
       wire.turnState('requesting', 'model.request', 'Waiting for model')
+      const requestPool = pool
       const stepResult = await deps.runStep({
         messages,
         modelMessages: activeMessages,
@@ -549,7 +572,7 @@ export async function* queryEvents(
         currentTodos,
         concurrencyPolicy: toolPolicy,
         getToolDefinition,
-        getDeferredTool: pool ? name => pool[name] : undefined,
+        getDeferredTool: requestPool ? name => requestPool[name] : undefined,
         canUseTool,
         hooks,
         cwd,

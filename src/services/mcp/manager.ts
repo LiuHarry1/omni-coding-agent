@@ -28,6 +28,9 @@ const DEFAULT_RECONNECT: MCPReconnectPolicy = {
   maxDelayMs: 30_000,
 }
 
+const STARTUP_WAIT_MS = 5_000
+const STARTUP_RETRY_DELAYS_MS = [500, 1_500, 4_000]
+
 /** Servers page their lists; nobody needs more than this many pages. */
 const MAX_LIST_PAGES = 20
 
@@ -70,6 +73,8 @@ interface ManagedServer {
   status: MCPServerStatus
   /** Settles when the reconnect in progress has succeeded or given up. */
   recovering: Promise<void> | null
+  startupRetry?: ReturnType<typeof setTimeout>
+  pendingTransport?: TransportTap
   prompts: MCPPromptInfo[] | null
   removed: boolean
   /** Ends the wait between reconnect attempts. */
@@ -86,6 +91,24 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** HTTP and SSE transports can report a denial as a status or only as text. */
+function isAccessDenied(err: unknown): boolean {
+  if (isUnauthorizedError(err)) return true
+  const e = err as {
+    code?: number
+    status?: number
+    statusCode?: number
+  } | null
+  const status = e?.status ?? e?.statusCode ?? e?.code
+  return (
+    status === 401 ||
+    status === 403 ||
+    /\bHTTP 403\b|\b403 Forbidden\b|Non-200 status code \((401|403)\)/i.test(
+      errorMessage(err),
+    )
+  )
+}
+
 function hasStaticAuthorization(config: MCPServerConfig): boolean {
   if (!isHttpServerConfig(config)) return false
   return Object.keys(config.headers ?? {}).some(
@@ -97,6 +120,7 @@ export class MCPManager {
   #servers = new Map<string, ManagedServer>()
   #reconnect: MCPReconnectPolicy
   #agentHome: string | undefined
+  #toolRevision = 0
 
   constructor(
     options: {
@@ -107,6 +131,33 @@ export class MCPManager {
   ) {
     this.#reconnect = { ...DEFAULT_RECONNECT, ...options.reconnect }
     this.#agentHome = options.agentHome
+  }
+
+  /** Only rebuild a turn's tool pool when the available tools change. */
+  get toolRevision(): number {
+    return this.#toolRevision
+  }
+
+  /** One deadline for the batch. Late servers still publish independently. */
+  async connectServers(
+    servers: Record<string, MCPServerConfig>,
+  ): Promise<void> {
+    const entries = Object.entries(servers)
+    if (!entries.length) return
+    const batch = Promise.all(
+      entries.map(([name, config]) => this.addServer(name, config)),
+    )
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        batch,
+        new Promise<void>(resolve => {
+          timer = setTimeout(resolve, STARTUP_WAIT_MS)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /** Add and connect a single MCP server. */
@@ -135,7 +186,7 @@ export class MCPManager {
       removed: false,
     }
     this.#servers.set(name, managed)
-    await this.#open(managed)
+    await this.#open(managed, 0)
   }
 
   /** Disconnect and remove a server. */
@@ -143,8 +194,11 @@ export class MCPManager {
     const managed = this.#servers.get(name)
     if (!managed) return
     managed.removed = true
+    clearTimeout(managed.startupRetry)
     managed.wake?.()
     this.#servers.delete(name)
+    this.#toolRevision++
+    void managed.pendingTransport?.close().catch(() => {})
     await this.#retire(managed)
     console.log(`[mcp] Removed server: ${name}`)
   }
@@ -156,9 +210,7 @@ export class MCPManager {
   async reconnect(name: string): Promise<void> {
     const managed = this.#servers.get(name)
     if (!managed) return
-    if (managed.recovering) return managed.recovering
-    await this.#retire(managed)
-    managed.tools = {}
+    clearTimeout(managed.startupRetry)
     await this.#open(managed)
   }
 
@@ -295,17 +347,45 @@ export class MCPManager {
 
   // ── Connection ──────────────────────────────────
 
-  /** Connect and record the outcome in the server's status. */
-  async #open(managed: ManagedServer): Promise<boolean> {
-    try {
-      await this.#connect(managed)
-      return true
-    } catch (err) {
-      if (managed.removed) return false
-      managed.status = this.#failureStatus(managed, err)
-      console.error(`[mcp] ✗ ${managed.name}: ${errorMessage(err)}`)
-      return false
-    }
+  /** Manual reconnects share an in-flight attempt but don't start retry chains. */
+  #open(managed: ManagedServer, startupAttempt?: number): Promise<void> {
+    if (managed.recovering) return managed.recovering
+    const run = (async () => {
+      if (managed.connection) {
+        managed.tools = {}
+        managed.status = {
+          name: managed.name,
+          status: 'reconnecting',
+          tools: [],
+        }
+        this.#toolRevision++
+        await this.#retire(managed)
+      }
+      if (managed.removed) return
+      try {
+        await this.#connect(managed)
+      } catch (err) {
+        if (managed.removed) return
+        managed.status = this.#failureStatus(managed, err)
+        console.error(`[mcp] ✗ ${managed.name}: ${errorMessage(err)}`)
+        if (
+          startupAttempt === undefined ||
+          !isHttpServerConfig(managed.config) ||
+          isAccessDenied(err)
+        )
+          return
+        const delay = STARTUP_RETRY_DELAYS_MS[startupAttempt]
+        if (delay === undefined) return
+        managed.startupRetry = setTimeout(() => {
+          if (!managed.removed) void this.#open(managed, startupAttempt + 1)
+        }, delay)
+        managed.startupRetry.unref?.()
+      }
+    })().finally(() => {
+      if (managed.recovering === run) managed.recovering = null
+    })
+    managed.recovering = run
+    return run
   }
 
   #failureStatus(managed: ManagedServer, err: unknown): MCPServerStatus {
@@ -356,16 +436,20 @@ export class MCPManager {
       { remote },
     )
 
-    const client = await createMCPClient({ transport })
+    managed.pendingTransport = transport
+    let client: MCPClient | undefined
     let tools: Record<string, AnyTool> = {}
     try {
+      client = await createMCPClient({ transport })
       // The client refuses to list tools for a server that has none.
-      if (capabilities.tools) {
+      if (!managed.removed && capabilities.tools) {
         tools = (await client.tools()) as Record<string, AnyTool>
       }
     } catch (err) {
-      await client.close().catch(() => {})
+      await client?.close().catch(() => {})
       throw err
+    } finally {
+      managed.pendingTransport = undefined
     }
     if (managed.removed) {
       await client.close().catch(() => {})
@@ -375,6 +459,7 @@ export class MCPManager {
     connection = { client }
     managed.connection = connection
     managed.tools = tools
+    this.#toolRevision++
     managed.capabilities = capabilities
     managed.prompts = null
     const toolNames = Object.keys(tools)
@@ -431,7 +516,7 @@ export class MCPManager {
           return
         } catch (err) {
           lastError = err
-          if (this.#needsSignIn(managed, err)) break
+          if (isAccessDenied(err)) break
           console.warn(
             `[mcp] ${managed.name}: reconnect attempt ${attempt}/${maxAttempts} failed: ${errorMessage(err)}`,
           )
@@ -439,6 +524,7 @@ export class MCPManager {
       }
       if (managed.removed) return
       managed.tools = {}
+      this.#toolRevision++
       const failure = this.#failureStatus(managed, lastError)
       managed.status =
         failure.status === 'error'
@@ -481,7 +567,7 @@ export class MCPManager {
     // Resources are listed on demand, so there is nothing to refresh.
   }
 
-  /** The server changed its tools. Turns that start from here on see them. */
+  /** Publish the new catalog for the next model request. */
   async #refreshTools(
     managed: ManagedServer,
     connection: Connection,
@@ -490,6 +576,7 @@ export class MCPManager {
       const tools = (await connection.client.tools()) as Record<string, AnyTool>
       if (managed.connection !== connection) return
       managed.tools = tools
+      this.#toolRevision++
       const toolNames = Object.keys(tools)
       managed.status = { ...managed.status, tools: toolNames }
       console.log(
