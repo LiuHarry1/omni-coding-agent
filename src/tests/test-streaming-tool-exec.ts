@@ -98,6 +98,25 @@ async function main(): Promise<void> {
 
   console.log('[ok] parallel reads then serial write')
 
+  // An unknown call completes synchronously, but its error cannot pass an
+  // in-flight Write. The parent test process enforces the timeout if we spin.
+  const exclusive = new StreamingToolExecutor(allowAllTools, ctx)
+  exclusive.addTool({ toolCallId: 'w', toolName: 'Write', input: {} })
+  exclusive.addTool({ toolCallId: 'u', toolName: 'UnknownTool', input: {} })
+  assert.deepEqual([...exclusive.getCompletedResults()], [])
+  const settled = []
+  for await (const result of exclusive.getRemainingResults()) {
+    settled.push(result)
+  }
+  assert.deepEqual(
+    settled.map(r => r.toolCallId),
+    ['w', 'u'],
+  )
+  assert.equal(settled[0].result, 'written')
+  assert.equal(settled[1].isError, true)
+  assert.match(settled[1].result, /No such tool available: UnknownTool/)
+  console.log('[ok] unknown tool error waits for the preceding exclusive write')
+
   // Single addTool burst:
   const overlapOrder: string[] = []
   const overlapTools: Record<string, AnyTool> = {

@@ -139,7 +139,7 @@ export class StreamingToolExecutor {
       }
       if (
         this.#hasExecuting() &&
-        !this.#hasCompleted() &&
+        !this.#hasReadyUpdate() &&
         !this.#progressResolve
       ) {
         const executing = this.#tools
@@ -553,8 +553,14 @@ export class StreamingToolExecutor {
     })
   }
 
-  #hasCompleted(): boolean {
-    return this.#tools.some(t => t.status === 'completed')
+  // Match getCompletedResults: an unknown-tool error behind an exclusive
+  // call is already complete, but we still need to await that call.
+  #hasReadyUpdate(): boolean {
+    for (const tool of this.#tools) {
+      if (tool.status === 'completed' && tool.result) return true
+      if (tool.status === 'executing' && !tool.isConcurrencySafe) break
+    }
+    return false
   }
 
   #hasExecuting(): boolean {
