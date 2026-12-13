@@ -351,6 +351,27 @@ export default function ChatView() {
     }
   }, [])
 
+  const handleMessageToggle = useCallback(
+    event => {
+      const toggle = event.target.closest('.msg-user-toggle')
+      if (!toggle) return
+      // Expanding is a deliberate move away from the live edge. Pause follow
+      // before the transcript's resize observer can scroll past the new text.
+      programmaticScrollRef.current = false
+      userUnpinnedRef.current = true
+      pinToBottomRef.current = false
+      const collapsing = toggle.getAttribute('aria-expanded') === 'true'
+      requestAnimationFrame(() => {
+        if (!toggle.isConnected) return
+        if (collapsing) {
+          toggle.closest('.msg-user')?.scrollIntoView({ block: 'nearest' })
+        }
+        handleScroll()
+      })
+    },
+    [handleScroll],
+  )
+
   const handlePointerDown = useCallback(() => {
     programmaticScrollRef.current = false
     userPointerRef.current = true
@@ -420,7 +441,11 @@ export default function ChatView() {
         ) : !hasMessages ? (
           <WelcomeScreen />
         ) : (
-          <div className='messages' ref={messagesRef}>
+          <div
+            className='messages'
+            ref={messagesRef}
+            onClickCapture={handleMessageToggle}
+          >
             {hiddenCount > 0 && (
               <button
                 type='button'

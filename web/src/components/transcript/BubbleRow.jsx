@@ -1,4 +1,4 @@
-import { useState, memo } from 'react'
+import { memo, useId, useLayoutEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
@@ -25,6 +25,52 @@ function UserAttachmentImg({ src, index, onOpen }) {
       className='msg-user-img'
       onClick={() => onOpen(resolved)}
     />
+  )
+}
+
+const PREVIEW_LINES = 8
+
+function UserMessageContent({ children }) {
+  const id = useId()
+  const body = useRef(null)
+  const [expanded, setExpanded] = useState(false)
+  const [overflows, setOverflows] = useState(false)
+
+  useLayoutEffect(() => {
+    // Observe the natural height, not the clipped box: an image can finish
+    // loading or text can rewrap without changing the height of the preview.
+    const observer = new ResizeObserver(([entry]) => {
+      const lineHeight = parseFloat(getComputedStyle(entry.target).lineHeight)
+      const long = entry.contentRect.height > PREVIEW_LINES * lineHeight + 1
+      setOverflows(long)
+      if (!long) setExpanded(false)
+    })
+    observer.observe(body.current)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <>
+      <div
+        id={id}
+        className='msg-user-preview'
+        data-clamped={overflows && !expanded ? 'true' : undefined}
+        style={{ maxHeight: expanded ? undefined : `${PREVIEW_LINES}lh` }}
+      >
+        <div ref={body}>{children}</div>
+      </div>
+      {overflows && (
+        <button
+          className='msg-user-toggle'
+          type='button'
+          aria-controls={id}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(value => !value)}
+        >
+          {expanded ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </>
   )
 }
 
@@ -88,28 +134,49 @@ export function BubbleView({
         }
         title={bubble.queued ? 'Sent while the agent was working' : undefined}
       >
-        {bubble.images && bubble.images.length > 0 && (
-          <div className='msg-user-images'>
-            {bubble.images.map((src, i) => (
-              <UserAttachmentImg
-                key={src + i}
-                src={src}
-                index={i}
-                onOpen={setLightbox}
-              />
-            ))}
-          </div>
-        )}
-        {bubble.files && bubble.files.length > 0 && (
-          <div className='msg-user-files'>
-            {bubble.files.map((f, i) => (
-              <span key={f.name + i} className='msg-user-file'>
-                {f.name}
-              </span>
-            ))}
-          </div>
-        )}
-        {bubble.content}
+        <UserMessageContent>
+          {!bubble.parts?.length &&
+            bubble.images &&
+            bubble.images.length > 0 && (
+              <div className='msg-user-images'>
+                {bubble.images.map((src, i) => (
+                  <UserAttachmentImg
+                    key={src + i}
+                    src={src}
+                    index={i}
+                    onOpen={setLightbox}
+                  />
+                ))}
+              </div>
+            )}
+          {bubble.files && bubble.files.length > 0 && (
+            <div className='msg-user-files'>
+              {bubble.files.map((f, i) => (
+                <span key={f.name + i} className='msg-user-file'>
+                  {f.name}
+                </span>
+              ))}
+            </div>
+          )}
+          {bubble.parts?.length ? (
+            <span className='msg-user-ordered'>
+              {bubble.parts.map((part, index) =>
+                part.type === 'image' ? (
+                  <UserAttachmentImg
+                    key={`${part.url}:${index}`}
+                    src={part.url}
+                    index={index}
+                    onOpen={setLightbox}
+                  />
+                ) : (
+                  part.text
+                ),
+              )}
+            </span>
+          ) : (
+            bubble.content
+          )}
+        </UserMessageContent>
         {bubble.messageId && !embedded && !readOnly && (
           <UserMessageActions messageId={bubble.messageId} />
         )}

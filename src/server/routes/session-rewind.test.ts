@@ -86,6 +86,28 @@ afterEach(() => {
 })
 
 describe('rewind and fork routes', () => {
+  it('returns ordered drafts alongside the prompt from both POSTs', async () => {
+    const draft = (id: string) => ({
+      prompt: '/check',
+      parts: [
+        { type: 'image', url: `/sessions/${id}/uploads/a.png` },
+        { type: 'text', text: '/check' },
+      ],
+    })
+    rewind.rewindSession.mockReturnValueOnce({ ...draft(S), files: null })
+    rewind.forkSession.mockReturnValueOnce({
+      ...draft('fork-1'),
+      session: { id: 'fork-1' },
+    })
+    for (const action of ['rewind', 'fork']) {
+      const result = await call('POST', `/sessions/${S}/${action}`, alice, {
+        message_id: 'u2',
+      })
+      expect(result.status).toBe(200)
+      expect(result.json).toMatchObject(draft(action === 'fork' ? 'fork-1' : S))
+    }
+  })
+
   it('lets the owner rewind and fork', async () => {
     const rewound = await call('POST', `/sessions/${S}/rewind`, alice, {
       message_id: 'u2',

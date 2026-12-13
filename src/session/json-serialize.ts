@@ -80,7 +80,10 @@ function reviveBufferValue(value: unknown): unknown {
  * Walk message content and revive image/file fields for the model API:
  * tagged/legacy Buffer JSON, data URLs, `file://`, and `/sessions/.../uploads/...` refs.
  */
-export function reviveBuffersInMessages(messages: Message[]): Message[] {
+export function reviveBuffersInMessages(
+  messages: Message[],
+  { preserveUploads = false } = {},
+): Message[] {
   return messages.map(m => {
     if (!isRoleMessage(m) || !Array.isArray(m.content)) return m
     return {
@@ -99,6 +102,9 @@ export function reviveBuffersInMessages(messages: Message[]): Message[] {
             return fromTag !== image ? { ...part, image: fromTag } : part
           }
           if (typeof image === 'string') {
+            // Replay needs the URL for history and forking. Hydrate only when
+            // projecting a request, not while rebuilding the session.
+            if (preserveUploads && image.startsWith('/sessions/')) return part
             try {
               const hydrated = hydrateImageBytes(image, mediaType)
               return {

@@ -7,6 +7,7 @@
 import type {
   AgentDefinition,
   AnyTool,
+  ChatInputPart,
   CompactionConfig,
   IEventBus,
   IProvider,
@@ -29,6 +30,7 @@ export interface RunSkillForkOptions {
   skill: SkillDefinition
   /** Expanded skill body (preamble + substituted content). */
   combined: string
+  inputParts?: ChatInputPart[]
   cwd: string
   runAgent: RunAgentFn
   registry: IToolRegistry
@@ -132,6 +134,10 @@ export async function runSkillFork(opts: RunSkillForkOptions): Promise<string> {
   ).join('\n\n')
 
   const result = await runAgent(combined, {
+    inputParts:
+      forkProvider.supportsImageInput?.() === false
+        ? undefined
+        : opts.inputParts,
     throwOnError: true,
     tools: subTools,
     systemPrompt,

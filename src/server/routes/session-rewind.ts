@@ -8,7 +8,7 @@
  *   POST /sessions/:id/fork    { message_id }
  *        -- a new session with the conversation before that message
  *
- * Both POSTs answer with the dropped message's text so the client can put it
+ * Both POSTs answer with the dropped message's input so the client can put it
  * back in the input. Neither runs while a turn is (409). Both are the
  * owner's alone (403): a super user may look at another user's session, not
  * rewind it, nor fork it into that user's home and workspace.
@@ -85,7 +85,11 @@ export async function handleSessionRewind(
 
     if (action === 'fork') {
       const fork = forkSession(session, body.message_id)
-      sendJSON(res, 200, { session_id: fork.session.id, prompt: fork.prompt })
+      sendJSON(res, 200, {
+        session_id: fork.session.id,
+        prompt: fork.prompt,
+        parts: fork.parts,
+      })
       return true
     }
     const result = rewindSession(session, body.message_id, {
@@ -93,10 +97,11 @@ export async function handleSessionRewind(
     })
     sendJSON(res, 200, {
       prompt: result.prompt,
+      parts: result.parts,
       files: result.files,
       mode: session.permissionMode.mode,
       agent_type: session.agentType ?? null,
-      messages: sessionToUIMessages(session.messages),
+      messages: sessionToUIMessages(session.messages, session.id),
     })
   } catch (err) {
     if (err instanceof RewindError) {

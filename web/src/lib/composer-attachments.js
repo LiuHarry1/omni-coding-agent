@@ -184,6 +184,26 @@ export function revokeAttachments(list) {
   for (const att of list || []) revokeAttachment(att)
 }
 
+/** Multipart responses follow file order; the document can have a different
+ * order or reference an existing upload from a rewound turn. Never match by name. */
+export function bindComposerImages(parts, attachments, uploaded) {
+  if (!parts?.length) return undefined
+  const urls = new Map()
+  attachments.forEach((att, i) => {
+    if (att.kind === 'image') {
+      urls.set(att.id, uploaded ? uploaded[i]?.url : att.previewUrl)
+    }
+  })
+  return parts.map(part => {
+    if (part.type === 'text') return { type: 'text', text: part.text }
+    const url = part.id ? urls.get(part.id) : part.url
+    if (!url || (uploaded && !url.startsWith('/sessions/'))) {
+      throw new Error('Missing image upload. Please reattach the image.')
+    }
+    return { type: 'image', url }
+  })
+}
+
 export function extractDroppedFiles(dataTransfer) {
   const files = []
   if (!dataTransfer?.items) return files

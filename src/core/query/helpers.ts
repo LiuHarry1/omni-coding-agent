@@ -1,6 +1,8 @@
 import { ensureMessageUuid } from '../../services/session-memory/index.js'
 import type {
   AnyTool,
+  ChatInputPart,
+  ImagePart,
   Message,
   TodoItem,
   UserContentPart,
@@ -106,6 +108,20 @@ export function maxTokensOverrideFromError(err: unknown): number | undefined {
   return adjustMaxTokensForContextOverflow(overflow)
 }
 
+function imagePart(ref: string): ImagePart {
+  const upload = parseChatUploadUrl(ref)
+  if (upload) {
+    const ext = upload.fileName.split('.').pop() || 'png'
+    return { type: 'image', image: ref, mediaType: mediaTypeForExt(ext) }
+  }
+  if (ref.startsWith('data:')) {
+    return { type: 'image', image: ref, mediaType: parseDataUrl(ref).mediaType }
+  }
+  throw new Error(
+    `Unsupported image ref in buildUserMessage: ${ref.slice(0, 120)}`,
+  )
+}
+
 /**
  * Build a user message. Image refs should already be durable upload URLs
  * (`/sessions/{id}/uploads/{file}`) from `offloadChatImageRefs`. Legacy data
@@ -120,36 +136,18 @@ export function buildUserMessage(
   isMeta?: boolean,
   files?: UserFileAttachment[],
   displayContent?: string,
+  inputParts?: ChatInputPart[],
 ): UserMessage {
   const meta = {
     ...(isMeta ? { isMeta: true as const } : {}),
     ...(files?.length ? { files } : {}),
     ...(displayContent && displayContent !== text ? { displayContent } : {}),
   }
-  if (!images || images.length === 0) {
-    return ensureMessageUuid(createUserMessage(text, meta))
-  }
-  const parts: UserContentPart[] = [{ type: 'text', text }]
-  for (const ref of images) {
-    const upload = parseChatUploadUrl(ref)
-    if (upload) {
-      const ext = upload.fileName.split('.').pop() || 'png'
-      parts.push({
-        type: 'image',
-        image: ref,
-        mediaType: mediaTypeForExt(ext),
-      })
-      continue
-    }
-    if (ref.startsWith('data:')) {
-      const { mediaType } = parseDataUrl(ref)
-      parts.push({ type: 'image', image: ref, mediaType })
-      continue
-    }
-    throw new Error(
-      `Unsupported image ref in buildUserMessage: ${ref.slice(0, 120)}`,
-    )
-  }
+  const parts: UserContentPart[] | string = inputParts?.length
+    ? inputParts.map(p => (p.type === 'image' ? imagePart(p.url) : p))
+    : images?.length
+      ? [{ type: 'text', text }, ...images.map(imagePart)]
+      : text
   return ensureMessageUuid(createUserMessage(parts, meta))
 }
 

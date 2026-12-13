@@ -20,6 +20,10 @@ import {
   pickerBlurb,
 } from '../lib/agent-picker.js'
 import { newId } from '../lib/utils.js'
+import {
+  bindComposerImages,
+  revokeAttachments,
+} from '../lib/composer-attachments.js'
 import { sanitizeMessagesForUi } from '../lib/sanitize-tool-ui.js'
 import {
   emptyTranscript,
@@ -856,10 +860,11 @@ export const useChatStore = create((set, get) => {
      * Send a message and process the SSE response stream.
      * @param {string} text
      * @param {Array<string|{kind:string,name:string,size:number,previewUrl:string|null,file:File}>} [attachments]
+     * @param {Array<object>} [parts] Ordered composer snapshot (local IDs or session URLs).
      */
-    sendMessage: async (text, attachments = []) => {
+    sendMessage: async (text, attachments = [], parts) => {
       if (
-        !text.trim() ||
+        (!text.trim() && !parts?.some(p => p.type === 'image')) ||
         get().isStreaming ||
         get().sessionLoading ||
         get().sessionReadOnly
@@ -876,9 +881,11 @@ export const useChatStore = create((set, get) => {
 
       const userMsgId = newId()
       const assistantMsgId = newId()
-      const previewUrls = isComposerAtt
-        ? attachments.map(a => a.previewUrl).filter(Boolean)
-        : []
+      let orderedParts = bindComposerImages(parts, attachments)
+      const previewUrls =
+        isComposerAtt && !orderedParts
+          ? attachments.map(a => a.previewUrl).filter(Boolean)
+          : []
       // Non-image attachments render as chips, so the bubble needs their
       // names before the upload round-trip resolves.
       const fileChips = isComposerAtt
@@ -894,6 +901,7 @@ export const useChatStore = create((set, get) => {
           id: userMsgId,
           kind: 'user',
           content: text,
+          parts: orderedParts,
           images: previewUrls.length > 0 ? previewUrls : undefined,
           files: fileChips.length > 0 ? fileChips : undefined,
           turnStartTime: Date.now(),
@@ -923,6 +931,7 @@ export const useChatStore = create((set, get) => {
       let wireAttachments = []
 
       if (isComposerAtt) {
+        let returningToEditor = false
         try {
           const up = await agentApi.uploadChatAttachments(
             get().currentSessionId,
@@ -931,27 +940,35 @@ export const useChatStore = create((set, get) => {
           if (!ownsTurn()) return
           if (up.session_id) get().setSessionId(up.session_id)
           wireAttachments = up.files || (up.urls || []).map(url => ({ url }))
-          const uploadedImages = wireAttachments
-            .filter(f => f.kind === 'image' || !f.kind)
-            .map(f => f.url)
+          if (wireAttachments.length !== attachments.length) {
+            throw new Error('Not all attachments were uploaded. Please retry.')
+          }
+          if (orderedParts) {
+            orderedParts = bindComposerImages(
+              parts,
+              attachments,
+              wireAttachments,
+            )
+            wireAttachments = wireAttachments.filter(
+              (_, i) => attachments[i].kind !== 'image',
+            )
+          }
+          const uploadedImages = orderedParts
+            ? []
+            : wireAttachments
+                .filter(f => f.kind === 'image' || !f.kind)
+                .map(f => f.url)
           set(s => ({
             ...patchBubble(s, userMsgId, {
+              parts: orderedParts,
               images: uploadedImages.length ? uploadedImages : undefined,
             }),
             bubbleOrder: s.bubbleOrder,
           }))
-          for (const a of attachments) {
-            if (a.previewUrl?.startsWith('blob:')) {
-              URL.revokeObjectURL(a.previewUrl)
-            }
-          }
         } catch (err) {
           if (!ownsTurn()) return
-          for (const a of attachments) {
-            if (a.previewUrl?.startsWith('blob:')) {
-              URL.revokeObjectURL(a.previewUrl)
-            }
-          }
+          // Transfer the original files and still-live previews back to the editor.
+          returningToEditor = true
           set(s => {
             let next = {
               bubbleOrder: s.bubbleOrder.filter(id => id !== userMsgId),
@@ -966,6 +983,7 @@ export const useChatStore = create((set, get) => {
               message: err?.message || 'Failed to upload attachments',
             })
             return {
+              restoredDraft: { id: newId(), text, parts, attachments },
               isStreaming: false,
               turnState: 'idle',
               turnDetail: null,
@@ -977,6 +995,8 @@ export const useChatStore = create((set, get) => {
             }
           })
           return
+        } finally {
+          if (!returningToEditor) revokeAttachments(attachments)
         }
       } else if (attachments.length > 0) {
         // Legacy callers (replay, tests) pass bare upload URLs for images.
@@ -991,7 +1011,7 @@ export const useChatStore = create((set, get) => {
       // Without a selection the server binds the turn to a default workspace.
       const adoptSessionWorkspace = !useWorkspaceContextStore.getState().handle
       const body = {
-        message: text,
+        message: orderedParts ?? text,
         workspace: workspace.workspace,
         session_id: get().currentSessionId,
         mode: get().agentMode,

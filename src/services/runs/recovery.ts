@@ -458,6 +458,9 @@ ${
                 workspace: recoveryWorkspace,
                 runAgent,
                 transport,
+                inputParts: hasOpeningMessage
+                  ? undefined
+                  : state.requestPayload?.inputParts,
                 images: hasOpeningMessage
                   ? undefined
                   : state.requestPayload?.images,

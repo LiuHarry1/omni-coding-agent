@@ -1,4 +1,5 @@
 import type { OutgoingMessage } from '../../../protocol/src/wire.js'
+import type { ChatInputPart } from '../../core/types.js'
 import type { WorkspaceHandle } from '../../execution/types.js'
 import type { ChatAttachmentRef } from '../../utils/attachments/from-chat-upload.js'
 
@@ -47,6 +48,7 @@ export interface DurableRunState {
   /** Original accepted input, used only if the process dies before seeding it. */
   requestPayload?: {
     message: string
+    inputParts?: ChatInputPart[]
     images?: string[]
     attachments?: ChatAttachmentRef[]
   }

@@ -3,7 +3,6 @@ import type {
   Session,
   TodoItem,
   ToolResultOutput,
-  UserMessage,
 } from '../core/types.js'
 import { randomUUID } from 'crypto'
 import * as fs from 'fs'
@@ -14,6 +13,7 @@ import { getSessionTranscriptPath } from '../session/index.js'
 import { isTurnActive } from '../session/store.js'
 import { parseSessionJsonLine } from '../session/json-serialize.js'
 import { replayTranscriptMessages } from '../session/compact-replay.js'
+import { userInputOf, userMessageText } from '../session/user-input.js'
 import { getSubagentNames } from '../tools/AgentTool/index.js'
 import { defaultRegistry } from '../tools.js'
 import { notificationSummariesOf } from '../services/queue/queued-turn-prompt.js'
@@ -37,56 +37,6 @@ const UI_RESULT_MAX_CHARS = 2_000
 function truncateUiResult(text: string): string {
   if (text.length <= UI_RESULT_MAX_CHARS) return text
   return `${text.slice(0, UI_RESULT_MAX_CHARS - 1)}…`
-}
-
-function userMessageText(msg: UserMessage): string {
-  return typeof msg.content === 'string'
-    ? msg.content
-    : msg.content
-        .filter(p => p.type === 'text')
-        .map(p => p.text)
-        .join('')
-}
-
-/** Recover the composer text for skill turns stored before displayContent. */
-function legacyExpandedSkillDisplayText(content: string): string | undefined {
-  const match = content.match(
-    /^Base directory for this skill:\s*([^\r\n]+)\r?\n/,
-  )
-  if (!match) return undefined
-  const normalized = match[1]!.trim().replace(/\\/g, '/')
-  const segments = normalized.split('/').filter(Boolean)
-  const name = segments.at(-1)
-  if (segments.at(-2) !== 'skills') return undefined
-  if (!name || !/^[a-z0-9][a-z0-9-]*$/.test(name)) return undefined
-  const requestMarker = '\n\n---\n\nUser request: '
-  const requestIndex = content.lastIndexOf(requestMarker)
-  const request =
-    requestIndex >= 0
-      ? content.slice(requestIndex + requestMarker.length).trim()
-      : ''
-  return `/${name}${request ? ` ${request}` : ''}`
-}
-
-/** Short upload URLs for the UI — never revive Buffer / data URLs into React. */
-function userMessageImageUrls(msg: Message): string[] | undefined {
-  if (!isRoleMessage(msg) || msg.role !== 'user') return undefined
-  if (!Array.isArray(msg.content)) return undefined
-  const urls: string[] = []
-  for (const part of msg.content as Array<{
-    type?: string
-    image?: unknown
-  }>) {
-    if (part.type !== 'image') continue
-    if (
-      typeof part.image === 'string' &&
-      part.image.startsWith('/sessions/') &&
-      part.image.includes('/uploads/')
-    ) {
-      urls.push(part.image)
-    }
-  }
-  return urls.length ? urls : undefined
 }
 
 function extractCompactSummaryBody(content: string): string {
@@ -205,7 +155,10 @@ function persistedTodos(value: unknown): TodoItem[] | undefined {
  * user bubbles with the full summary text. isMeta user messages are dropped
  * — they are API-side injections, not chat turns (scheduled turns aside).
  */
-export function sessionToUIMessages(messages: Message[]): unknown[] {
+export function sessionToUIMessages(
+  messages: Message[],
+  sessionId?: string,
+): unknown[] {
   const uiMessages: unknown[] = []
   const subagentNames = getSubagentNames(defaultRegistry)
   let currentAssistant: UIAssistantMessage | null = null
@@ -276,7 +229,7 @@ export function sessionToUIMessages(messages: Message[]): unknown[] {
       continue
     }
     if (isRoleMessage(msg) && msg.role === 'user') {
-      const content = userMessageText(msg)
+      const content = userMessageText(msg.content)
       const kind = classifyUserMessage(msg, content)
       if (kind === 'hidden_meta') {
         resumesCutText = msg.continuation === 'max_output_tokens'
@@ -321,16 +274,15 @@ export function sessionToUIMessages(messages: Message[]): unknown[] {
         continue
       }
       currentBoundary = null
-      const images = userMessageImageUrls(msg)
+      const { prompt, parts } = userInputOf(msg, sessionId, content)
+      const images = parts?.filter(p => p.type === 'image').map(p => p.url)
       uiMessages.push({
         type: 'user',
         id: randomUUID(),
         ...(msg.uuid ? { messageId: msg.uuid } : {}),
-        content:
-          msg.displayContent ??
-          legacyExpandedSkillDisplayText(content) ??
-          content,
-        ...(images ? { images } : {}),
+        content: prompt,
+        ...(parts?.length ? { parts } : {}),
+        ...(images?.length ? { images } : {}),
         ...(msg.files?.length ? { files: msg.files } : {}),
         ...(msg.turnStartTime != null && msg.turnEndTime != null
           ? { turnStartTime: msg.turnStartTime, turnEndTime: msg.turnEndTime }
@@ -405,7 +357,7 @@ function replaySessionJsonl(sessionId: string): Message[] {
 
 /** Full session transcript for the web UI (reads `.sessions/{id}.jsonl`). */
 export function sessionJsonlToUIMessages(sessionId: string): unknown[] {
-  return sessionToUIMessages(replaySessionJsonl(sessionId))
+  return sessionToUIMessages(replaySessionJsonl(sessionId), sessionId)
 }
 
 /** During a turn, only show persisted history before the live stream resumes. */
@@ -415,5 +367,5 @@ export function sessionHistoryForUI(
 ): unknown[] {
   return hasActiveRun || isTurnActive(session.id)
     ? sessionJsonlToUIMessages(session.id)
-    : sessionToUIMessages(session.messages)
+    : sessionToUIMessages(session.messages, session.id)
 }

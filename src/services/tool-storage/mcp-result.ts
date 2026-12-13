@@ -42,10 +42,8 @@ import {
   PERSISTED_OUTPUT_CLOSE,
   PERSISTED_OUTPUT_OPEN,
 } from './index.js'
-import type {
-  ImageMediaType,
-  ToolResultContentBlockParam,
-} from '../../core/types.js'
+import type { ToolResultContentBlockParam } from '../../core/types.js'
+import { sniffImageType } from '../../utils/image/sniff-image.js'
 import {
   compressImageBufferToBytes,
   toolResultImageBlockFromBuffer,
@@ -135,20 +133,6 @@ export function inferCompactSchema(value: unknown, depth = 2): string {
     return `{${props.join(', ')}${suffix}}`
   }
   return typeof value
-}
-
-/**
- * Image type by file signature. Servers mislabel images (a JPEG sent as
- * image/png, or as image/jpg), and the API rejects a type that does not
- * match the bytes.
- */
-function sniffImageType(bytes: Buffer): ImageMediaType | undefined {
-  const head = bytes.subarray(0, 12).toString('latin1')
-  if (head.startsWith('\xff\xd8\xff')) return 'image/jpeg'
-  if (head.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png'
-  if (head.startsWith('GIF8')) return 'image/gif'
-  if (head.startsWith('RIFF') && head.slice(8) === 'WEBP') return 'image/webp'
-  return undefined
 }
 
 /**

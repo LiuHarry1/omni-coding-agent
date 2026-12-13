@@ -313,6 +313,10 @@ export interface ReasoningPart {
 export type UserContentPart = TextPart | ImagePart | FilePart
 export type AssistantContentPart = TextPart | ReasoningPart | ToolCallPart
 
+/** Composer wire format. Images are session upload references, never bytes. */
+export type ChatInputPart =
+  { type: 'text'; text: string } | { type: 'image'; url: string }
+
 export type UserFileAttachment = {
   name: string
   kind: 'pdf' | 'text' | 'binary'
@@ -324,6 +328,8 @@ export interface UserMessage {
   content: string | UserContentPart[]
   /** Original composer text when `content` was expanded for the model. */
   displayContent?: string
+  /** Original order when expansion or a text-only model changed the parts. */
+  displayParts?: ChatInputPart[]
   /** Stable message id (session-memory cursor / keep boundary). */
   uuid?: string
   /** Meta attachments expanded for API �?hidden from UI when true. */
@@ -526,6 +532,8 @@ export interface AgentOptions {
   wire: import('./wire-emitter.js').WireEmitter
   messages?: Message[]
   images?: string[]
+  inputParts?: ChatInputPart[]
+  displayParts?: ChatInputPart[]
   /**
    * Placed ahead of everything else this turn adds (memories recalled before
    * the first request). They join the conversation here rather than being

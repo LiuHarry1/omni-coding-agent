@@ -43,7 +43,8 @@ import {
   SessionInstructionsError,
   validateSessionInstructions,
 } from '../../services/session-instructions.js'
-import type { Message, RunAgentFn } from '../../core/types.js'
+import type { ChatInputPart, Message, RunAgentFn } from '../../core/types.js'
+import { normalizeChatInput } from '../../utils/attachments/chat-input.js'
 import { runChatTurn } from '../../turn/run-chat-turn.js'
 import { loadWorkspaceContributions } from '../../utils/workspace/load.js'
 import { findPrimaryAgent } from '../../tools/AgentTool/mergeAgents.js'
@@ -112,18 +113,18 @@ export async function handleChat(
   }
 
   const {
-    message,
+    message: rawMessage,
     workspace,
     session_id,
     images,
-    attachments,
+    attachments: rawAttachments,
     mode,
     agentType,
     environmentId,
     mcpServers,
     instructions,
   } = body as {
-    message?: string
+    message?: unknown
     workspace?: string
     session_id?: string
     /** @deprecated Image-only predecessor of `attachments`. */
@@ -138,13 +139,13 @@ export async function handleChat(
     /** Optional: session-scoped standing instructions; chatbot cloud workspaces only. */
     instructions?: unknown
   }
-  if (!message) {
+  if (!rawMessage) {
     sendJSON(res, 400, { error: "Missing 'message' field" })
     return
   }
   if (
-    Array.isArray(attachments) &&
-    attachments.length > CHAT_ATTACHMENT_MAX_COUNT
+    Array.isArray(rawAttachments) &&
+    rawAttachments.length > CHAT_ATTACHMENT_MAX_COUNT
   ) {
     sendJSON(res, 400, {
       error: `Too many attachments (max ${CHAT_ATTACHMENT_MAX_COUNT})`,
@@ -169,6 +170,32 @@ export async function handleChat(
       sendJSON(res, 404, { error: `Session not found: ${session_id}` })
       return
     }
+  }
+
+  const attachments = Array.isArray(rawAttachments)
+    ? rawAttachments.filter(isChatAttachmentRef)
+    : undefined
+  let normalized: Awaited<ReturnType<typeof normalizeChatInput>>
+  try {
+    if (
+      Array.isArray(rawMessage) &&
+      rawAttachments !== undefined &&
+      (!Array.isArray(rawAttachments) ||
+        attachments?.length !== rawAttachments.length)
+    ) {
+      throw new Error('Invalid attachments')
+    }
+    normalized = await normalizeChatInput(
+      rawMessage,
+      session?.id,
+      images,
+      attachments,
+    )
+  } catch (error) {
+    sendJSON(res, 400, {
+      error: error instanceof Error ? error.message : 'Invalid message',
+    })
+    return
   }
 
   const cloud = getCloudWorkspaceManager()
@@ -220,11 +247,9 @@ export async function handleChat(
       }
     }
     await handleChatRequest(req, res, runAgent, session, {
-      message,
+      ...normalized,
       images,
-      attachments: Array.isArray(attachments)
-        ? attachments.filter(isChatAttachmentRef)
-        : undefined,
+      attachments,
       mode,
       agentType: agentType === undefined ? undefined : agentType,
       wantsStream,
@@ -290,11 +315,9 @@ export async function handleChat(
   }
 
   await handleChatRequest(req, res, runAgent, session, {
-    message,
+    ...normalized,
     images,
-    attachments: Array.isArray(attachments)
-      ? attachments.filter(isChatAttachmentRef)
-      : undefined,
+    attachments,
     mode,
     agentType: agentType === undefined ? undefined : agentType,
     wantsStream,
@@ -311,6 +334,7 @@ async function handleChatRequest(
   session: NonNullable<ReturnType<typeof getSession>>,
   opts: {
     message: string
+    inputParts?: ChatInputPart[]
     images?: string[]
     attachments?: ChatAttachmentRef[]
     mode?: string
@@ -322,6 +346,7 @@ async function handleChatRequest(
 ): Promise<void> {
   const {
     message,
+    inputParts,
     images,
     attachments,
     mode,
@@ -508,6 +533,7 @@ async function handleChatRequest(
       agentType: session.agentType,
       requestPayload: {
         message,
+        inputParts,
         images,
         attachments,
       },
@@ -562,6 +588,7 @@ async function handleChatRequest(
       try {
         return await runChatTurn({
           message,
+          inputParts,
           session,
           workspace: workspaceContext,
           runAgent,
@@ -608,6 +635,7 @@ async function handleChatRequest(
     reason: result.reason,
     messages: sessionToUIMessages(
       session.messages.slice(messagesBefore) as Message[],
+      session.id,
     ),
   })
 }

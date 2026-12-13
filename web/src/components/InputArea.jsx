@@ -6,41 +6,44 @@ import {
   useLayoutEffect,
   useMemo,
 } from 'react'
+import { EditorContent } from '@tiptap/react'
 import { useChatStore } from '../stores/chat-store.js'
-import { isHome } from '../lib/home.js'
 import { useComposerStore } from '../stores/composer-store.js'
 import { useWorkspaceContextStore } from '../stores/workspace-context-store.js'
 import { useSubagentTabsStore } from '../stores/subagent-tabs-store.js'
 import ModePicker from './ModePicker.jsx'
 import ContextNotice from './ContextNotice.jsx'
 import SchedulePicker from './SchedulePicker.jsx'
+import { useComposerEditor } from './ComposerEditor.jsx'
 import { agentApi } from '../lib/api/agent.js'
 import { createEnvironmentFsClient } from '../lib/environment-fs.js'
 import {
-  extractCompletionToken,
   extractSearchToken,
   formatAtMentionReplacement,
   formatAgentMentionReplacement,
-  applyFileSuggestion,
   toWorkspaceRelative,
-  insertTextAtCursor,
 } from '../lib/at-mention.js'
 import {
   MAX_ATTACHMENTS,
   attachmentRejection,
   fileToAttachment,
   formatBytes,
-  revokeAttachment,
-  revokeAttachments,
   extractDroppedFiles,
-  extractImages,
 } from '../lib/composer-attachments.js'
+import {
+  clearComposer,
+  composerMessage,
+  insertParts,
+  mentionAt,
+  readComposer,
+  restoreComposer,
+  textPart,
+} from '../lib/composer-document.js'
 import {
   INITIAL_VISIBLE,
   getSlashFilter,
   groupEntries,
   rowFromSectionRow,
-  clearSlashToken,
   SlashMenuIcon,
 } from '../lib/slash-menu.jsx'
 
@@ -50,20 +53,47 @@ const MODE_PLACEHOLDERS = {
   plan: 'Plan your implementation…',
 }
 
-const KIND_LABEL = { image: 'IMG', pdf: 'PDF', text: 'TXT', binary: 'BIN' }
+const KIND_LABEL = { pdf: 'PDF', text: 'TXT', binary: 'BIN' }
 
-/** Attachment-only sends still need message text for the transcript. */
-function describeAttachments(list) {
-  if (list.length === 1) return `(attached ${list[0].name})`
-  return `(attached ${list.length} files)`
+function transferFiles(data) {
+  return data.files?.length ? [...data.files] : extractDroppedFiles(data)
 }
 
 export default function InputArea() {
+  const sessionReadOnly = useChatStore(s => s.sessionReadOnly)
+  const viewingOwnerEmail = useChatStore(s => s.viewingOwnerEmail)
+  const [sessionKey, setSessionKey] = useState(0)
+
+  // Remount the entire draft (history, files and menus) on navigation. The
+  // first upload/stream assigns a session id without loading a conversation.
+  useLayoutEffect(
+    () =>
+      useChatStore.subscribe((next, prev) => {
+        if (
+          next.currentSessionId !== prev.currentSessionId &&
+          (prev.currentSessionId || next.sessionLoading)
+        ) {
+          setSessionKey(key => key + 1)
+        }
+      }),
+    [],
+  )
+
+  if (sessionReadOnly) {
+    return (
+      <div className='input-area input-area--readonly'>
+        Read-only conversation
+        {viewingOwnerEmail ? ` · ${viewingOwnerEmail}` : ''}
+      </div>
+    )
+  }
+  return <Composer key={sessionKey} />
+}
+
+function Composer() {
   const sendMessage = useChatStore(s => s.sendMessage)
   const isStreaming = useChatStore(s => s.isStreaming)
   const sessionLoading = useChatStore(s => s.sessionLoading)
-  const sessionReadOnly = useChatStore(s => s.sessionReadOnly)
-  const viewingOwnerEmail = useChatStore(s => s.viewingOwnerEmail)
   const isAwaitingInteraction = useChatStore(s => s.isAwaitingInteraction)
   const stopStreaming = useChatStore(s => s.stopStreaming)
   const queueMessage = useChatStore(s => s.queueMessage)
@@ -71,7 +101,6 @@ export default function InputArea() {
   const queuedMessages = useChatStore(s => s.queuedMessages)
   const restoredDraft = useChatStore(s => s.restoredDraft)
   const consumeRestoredDraft = useChatStore(s => s.consumeRestoredDraft)
-  const home = useChatStore(isHome)
   const composerPending = useComposerStore(s => s.pending)
   const consumeComposerPending = useComposerStore(s => s.consume)
   const setComposerHasDraft = useComposerStore(s => s.setHasDraft)
@@ -79,17 +108,31 @@ export default function InputArea() {
   const workspaceHandle = useWorkspaceContextStore(s => s.handle)
   const agentMode = useChatStore(s => s.agentMode)
   const cycleAgentMode = useChatStore(s => s.cycleAgentMode)
-  const textareaRef = useRef(null)
+  const keyHandler = useRef(null)
   const fileInputRef = useRef(null)
+  const fileBarRef = useRef(null)
+  const previousFileCount = useRef(0)
   const slashMenuRef = useRef(null)
   const atMenuRef = useRef(null)
   const slashActiveRef = useRef(null)
-  const [attachments, setAttachments] = useState([])
+  const [chips, setChips] = useState([])
   const [attachError, setAttachError] = useState(null)
   const [dragOver, setDragOver] = useState(false)
   const [lightbox, setLightbox] = useState(null)
-  const [inputValue, setInputValue] = useState('')
-  const [cursorPos, setCursorPos] = useState(0)
+  const editor = useComposerEditor({
+    disabled: sessionLoading,
+    isStreaming,
+    placeholder: isStreaming
+      ? 'Add a message for the agent — it is picked up after the current step'
+      : (MODE_PLACEHOLDERS[agentMode] ?? MODE_PLACEHOLDERS.agent),
+    onPreview: setLightbox,
+    onKeyDown: keyHandler,
+  })
+  const doc = editor?.state.doc
+  const selection = editor?.state.selection
+  const draft = useMemo(() => doc && readComposer(doc), [doc])
+  const attachmentCount = chips.length + (draft?.imageCount ?? 0)
+  const hasDraft = Boolean(draft?.text.trim() || attachmentCount)
   const [slashEntries, setSlashEntries] = useState([])
   const [slashIndex, setSlashIndex] = useState(0)
   const [expandedSections, setExpandedSections] = useState(new Set())
@@ -99,8 +142,6 @@ export default function InputArea() {
   const [uploadingDrop, setUploadingDrop] = useState(false)
   const [slashMenuSuppressed, setSlashMenuSuppressed] = useState(false)
   const [atMenuSuppressed, setAtMenuSuppressed] = useState(false)
-  const attachmentsRef = useRef(attachments)
-  attachmentsRef.current = attachments
   const workspaceFs = useMemo(
     () =>
       createEnvironmentFsClient(
@@ -108,10 +149,6 @@ export default function InputArea() {
       ),
     [workspace, workspaceHandle],
   )
-
-  useEffect(() => {
-    return () => revokeAttachments(attachmentsRef.current)
-  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -148,14 +185,13 @@ export default function InputArea() {
     return () => {
       cancelled = true
     }
-  }, [workspaceHandle?.environmentId, workspaceHandle?.cwd])
+  }, [workspaceHandle])
 
-  const syncCursor = useCallback(() => {
-    const el = textareaRef.current
-    if (el) setCursorPos(el.selectionStart ?? 0)
-  }, [])
-
-  const slashFilter = useMemo(() => getSlashFilter(inputValue), [inputValue])
+  const slashText = doc?.firstChild.firstChild?.text
+  const slashFilter =
+    slashText && selection.empty && selection.from <= slashText.length + 1
+      ? getSlashFilter(slashText)
+      : null
 
   const slashMatches = useMemo(() => {
     if (slashFilter === null) return []
@@ -171,9 +207,9 @@ export default function InputArea() {
     slashMatches.length > 0
 
   const atToken = useMemo(() => {
-    if (showSlashMenu) return null
-    return extractCompletionToken(inputValue, cursorPos, true)
-  }, [inputValue, cursorPos, showSlashMenu])
+    if (showSlashMenu || !selection) return null
+    return mentionAt(selection)
+  }, [selection, showSlashMenu])
 
   const showAtMenu =
     !atMenuSuppressed &&
@@ -301,67 +337,77 @@ export default function InputArea() {
       const target = e.target
       if (slashMenuRef.current?.contains(target)) return
       if (atMenuRef.current?.contains(target)) return
-      if (textareaRef.current?.contains(target)) return
+      if (editor?.view.dom.contains(target)) return
       if (showSlashMenu) setSlashMenuSuppressed(true)
       if (showAtMenu) setAtMenuSuppressed(true)
     }
 
     document.addEventListener('mousedown', onDocMouseDown)
     return () => document.removeEventListener('mousedown', onDocMouseDown)
-  }, [showSlashMenu, showAtMenu])
+  }, [editor, showSlashMenu, showAtMenu])
 
-  const addFiles = useCallback(files => {
-    const rejections = []
-    const accepted = []
-    for (const file of files) {
-      const reason = attachmentRejection(file)
-      if (reason) rejections.push(reason)
-      else accepted.push(file)
+  // Reveal newly added files without moving the page or jumping on removal.
+  useLayoutEffect(() => {
+    const bar = fileBarRef.current
+    if (bar && chips.length > previousFileCount.current) {
+      bar.scrollTop = bar.scrollHeight
     }
+    previousFileCount.current = chips.length
+  }, [chips.length])
 
-    const remaining = MAX_ATTACHMENTS - attachmentsRef.current.length
-    if (accepted.length > remaining) {
-      rejections.push(`Only ${MAX_ATTACHMENTS} attachments per message`)
-    }
-    const next = accepted.slice(0, remaining).map(fileToAttachment)
-    const updated = [...attachmentsRef.current, ...next]
-    attachmentsRef.current = updated
-    setAttachments(updated)
-    setAttachError(rejections.length > 0 ? rejections.join(' · ') : null)
-  }, [])
+  const addFiles = useCallback(
+    (files, range) => {
+      if (!editor?.isEditable) return
+      const rejections = []
+      const accepted = []
+      for (const file of files) {
+        const reason = attachmentRejection(file)
+        if (reason) rejections.push(reason)
+        else accepted.push(file)
+      }
 
-  const removeAttachment = useCallback(idx => {
-    const doomed = attachmentsRef.current[idx]
-    if (doomed) revokeAttachment(doomed)
-    const updated = attachmentsRef.current.filter((_, i) => i !== idx)
-    attachmentsRef.current = updated
-    setAttachments(updated)
-  }, [])
-
-  const handleInput = useCallback(e => {
-    setInputValue(e.target.value)
-    setCursorPos(e.target.selectionStart ?? 0)
-    const el = textareaRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = Math.min(el.scrollHeight, 150) + 'px'
-  }, [])
+      const remaining = Math.max(
+        0,
+        MAX_ATTACHMENTS -
+          chips.length -
+          readComposer(editor.state.doc).imageCount,
+      )
+      if (accepted.length > remaining) {
+        rejections.push(`Only ${MAX_ATTACHMENTS} attachments per message`)
+      }
+      const parts = []
+      const filesOnly = []
+      for (const file of accepted.slice(0, remaining)) {
+        const att = fileToAttachment(file)
+        if (att.kind === 'image') {
+          editor.storage.composerImage.images.set(att.id, att)
+          parts.push({ type: 'image', id: att.id })
+        } else filesOnly.push(att)
+      }
+      if (parts.length) insertParts(editor.view, parts, range)
+      if (filesOnly.length) setChips(prev => [...prev, ...filesOnly])
+      setAttachError(rejections.length > 0 ? rejections.join(' · ') : null)
+      editor.commands.focus()
+    },
+    [editor, chips.length],
+  )
 
   const applySlashSelection = useCallback(
     entry => {
-      const el = textareaRef.current
-      if (!el) return
-      const hint = entry.argumentHint ? ` ${entry.argumentHint}` : ' '
-      const next = `/${entry.name}${hint}`
-      el.value = next
-      setInputValue(next)
-      el.focus()
-      const pos = `/${entry.name} `.length
-      el.setSelectionRange(pos, pos)
-      setCursorPos(pos)
-      handleInput({ target: el })
+      if (!editor?.isEditable || !slashText) return
+      const prefix = `/${entry.name} `
+      insertParts(
+        editor.view,
+        [textPart(prefix + (entry.argumentHint || ''))],
+        {
+          from: 1,
+          to: 1 + slashText.length,
+          cursor: 1 + prefix.length,
+        },
+      )
+      editor.commands.focus()
     },
-    [handleInput],
+    [editor, slashText],
   )
 
   const activateSlashRow = useCallback(
@@ -378,20 +424,14 @@ export default function InputArea() {
   )
 
   const dismissSlashMenu = useCallback(() => {
-    const el = textareaRef.current
-    if (!el) return
-    const next = clearSlashToken(el.value)
-    el.value = next
-    setInputValue(next)
-    el.focus()
-    setCursorPos(el.selectionStart ?? 0)
-    handleInput({ target: el })
-  }, [handleInput])
+    if (!editor?.isEditable || !slashText) return
+    insertParts(editor.view, [], { from: 1, to: 1 + slashText.length })
+    editor.commands.focus()
+  }, [editor, slashText])
 
   const applyAtSelection = useCallback(
     entry => {
-      const el = textareaRef.current
-      if (!el || !atToken) return
+      if (!editor?.isEditable || !atToken) return
       let replacementValue
       if (entry.kind === 'agent') {
         replacementValue = formatAgentMentionReplacement(entry.agentType, {
@@ -407,174 +447,172 @@ export default function InputArea() {
           isDir: entry.isDir,
         })
       }
-      const { newInput, newCursorPos } = applyFileSuggestion(
-        replacementValue,
-        inputValue,
-        atToken.token,
-        atToken.startPos,
-      )
-      el.value = newInput
-      setInputValue(newInput)
-      el.setSelectionRange(newCursorPos, newCursorPos)
-      setCursorPos(newCursorPos)
-      el.focus()
+      insertParts(editor.view, [textPart(replacementValue)], {
+        from: atToken.startPos,
+        to: atToken.startPos + atToken.token.length,
+      })
+      editor.commands.focus()
       if (entry.kind === 'agent' || !entry.isDir) setAtSuggestions([])
-      handleInput({ target: el })
     },
-    [atToken, inputValue, handleInput],
+    [atToken, editor],
   )
 
   const insertAtMentions = useCallback(
     relativePaths => {
-      const el = textareaRef.current
-      if (!el || relativePaths.length === 0) return
+      if (!editor?.isEditable || relativePaths.length === 0) return
       const mentions = relativePaths
         .filter(Boolean)
         .map(p => (p.includes(' ') ? `@"${p}" ` : `@${p} `))
         .join('')
-      insertTextAtCursor(el, mentions, setInputValue)
-      setCursorPos(el.selectionStart ?? 0)
-      handleInput({ target: el })
+      const before = editor.state.selection.$from.nodeBefore?.text || ''
+      insertParts(editor.view, [
+        textPart((/\S$/.test(before) ? ' ' : '') + mentions),
+      ])
+      editor.commands.focus()
     },
-    [handleInput],
+    [editor],
   )
 
   const handleSend = useCallback(() => {
-    const el = textareaRef.current
-    if (!el) return
-    const text = el.value.trim()
-    if ((!text && attachments.length === 0) || sessionLoading) return
+    if (!editor?.isEditable || editor.view.composing || sessionLoading) return
+    const message = composerMessage(
+      editor.state.doc,
+      editor.storage.composerImage.images,
+      chips,
+    )
+    if (!message) {
+      setAttachError('Missing image. Please remove and reattach it.')
+      return
+    }
+    const { text, attachments, parts } = message
+    if (!text) return
+    if (isStreaming && (attachments.length || parts)) {
+      setAttachError(
+        'Attachments can be sent once the current reply is finished.',
+      )
+      return
+    }
+    if (
+      (parts?.filter(p => p.type === 'image').length || 0) + chips.length >
+      MAX_ATTACHMENTS
+    ) {
+      setAttachError(`Only ${MAX_ATTACHMENTS} attachments per message`)
+      return
+    }
+    clearComposer(editor, attachments)
+    setChips([])
+    setLightbox(null)
+    setAttachError(null)
+    setAtSuggestions([])
     if (isStreaming) {
-      // The agent is working: the message waits its turn. Files cannot.
-      if (attachments.length > 0) {
-        setAttachError(
-          'Attachments can be sent once the current reply is finished.',
-        )
-        return
-      }
-      el.value = ''
-      setInputValue('')
-      setCursorPos(0)
-      el.style.height = 'auto'
-      setAtSuggestions([])
       queueMessage(text)
       return
     }
-    el.value = ''
-    setInputValue('')
-    setCursorPos(0)
-    el.style.height = 'auto'
-    const outgoing = attachments
-    attachmentsRef.current = []
-    setAttachments([])
-    setAttachError(null)
-    setAtSuggestions([])
     // The message goes to the chat, not to the subagent whose tab is open.
     useSubagentTabsStore.getState().showChat()
-    sendMessage(text || describeAttachments(outgoing), outgoing)
-  }, [sendMessage, queueMessage, isStreaming, sessionLoading, attachments])
+    sendMessage(text, attachments, parts)
+  }, [editor, sendMessage, queueMessage, isStreaming, sessionLoading, chips])
 
-  // A stopped turn hands its queued messages back for editing.
+  // A failed upload or stopped turn can arrive after typing has resumed.
   useEffect(() => {
-    if (!restoredDraft) return
-    setInputValue(prev =>
-      prev.trim() ? `${restoredDraft.text}\n\n${prev}` : restoredDraft.text,
+    if (
+      !editor ||
+      !restoredDraft ||
+      restoredDraft !== useChatStore.getState().restoredDraft
     )
+      return
+    const restored = restoreComposer(
+      editor.view,
+      editor.storage.composerImage.images,
+      restoredDraft,
+    )
+    if (restored.length) setChips(prev => [...restored, ...prev])
     consumeRestoredDraft()
-    textareaRef.current?.focus()
-  }, [restoredDraft, consumeRestoredDraft])
+    editor.commands.focus('end')
+  }, [editor, restoredDraft, consumeRestoredDraft])
 
   // Home starters, and anything else that hands the box a sentence.
   // Skipped while a fill is in flight, so an empty box doesn't clear the
   // flag before the text lands.
   useEffect(() => {
     if (composerPending) return
-    setComposerHasDraft(inputValue.trim().length > 0)
-  }, [inputValue, composerPending, setComposerHasDraft])
+    setComposerHasDraft(hasDraft)
+  }, [hasDraft, composerPending, setComposerHasDraft])
 
   useEffect(() => {
-    if (!composerPending) return
-    const text = composerPending
-    setInputValue(text)
-    setCursorPos(text.length)
+    if (
+      !editor ||
+      !composerPending ||
+      composerPending !== useComposerStore.getState().pending
+    )
+      return
+    insertParts(editor.view, [textPart(composerPending)], {
+      from: 1,
+      to: editor.state.doc.content.size - 1,
+    })
     consumeComposerPending()
-    const el = textareaRef.current
-    if (!el) return
-    el.focus()
-    el.setSelectionRange(text.length, text.length)
-  }, [composerPending, consumeComposerPending])
-
-  // Size the box to its committed text, and again when it moves between the
-  // home layout and the chat bar — a height measured on one is wrong on the other.
-  useLayoutEffect(() => {
-    const el = textareaRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    if (inputValue) el.style.height = Math.min(el.scrollHeight, 150) + 'px'
-  }, [inputValue, home])
+    editor.commands.focus('end')
+  }, [editor, composerPending, consumeComposerPending])
 
   const handleKeyDown = useCallback(
     e => {
+      if (lightbox) {
+        setLightbox(null)
+        return e.key !== 'Backspace' && e.key !== 'Delete'
+      }
       if (showSlashMenu && slashMenuRows.length > 0) {
         if (e.key === 'ArrowDown') {
-          e.preventDefault()
           setSlashIndex(i => (i + 1) % slashMenuRows.length)
-          return
+          return true
         }
         if (e.key === 'ArrowUp') {
-          e.preventDefault()
           setSlashIndex(
             i => (i - 1 + slashMenuRows.length) % slashMenuRows.length,
           )
-          return
+          return true
         }
         if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-          e.preventDefault()
           activateSlashRow(slashMenuRows[slashIndex])
-          return
+          return true
         }
         if (e.key === 'Escape') {
-          e.preventDefault()
           dismissSlashMenu()
-          return
+          return true
         }
       }
 
       if (showAtMenu) {
         if (e.key === 'ArrowDown') {
-          e.preventDefault()
           setAtIndex(i => (i + 1) % atSuggestions.length)
-          return
+          return true
         }
         if (e.key === 'ArrowUp') {
-          e.preventDefault()
           setAtIndex(i => (i - 1 + atSuggestions.length) % atSuggestions.length)
-          return
+          return true
         }
         if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-          e.preventDefault()
           applyAtSelection(atSuggestions[atIndex])
-          return
+          return true
         }
         if (e.key === 'Escape') {
-          e.preventDefault()
           setAtMenuSuppressed(true)
-          return
+          return true
         }
       }
 
       if (e.key === 'Tab' && e.shiftKey && !showSlashMenu && !showAtMenu) {
-        e.preventDefault()
         cycleAgentMode()
-        return
+        return true
       }
 
       if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault()
         handleSend()
+        return true
       }
+      return false
     },
     [
+      lightbox,
       showSlashMenu,
       slashMenuRows,
       slashIndex,
@@ -589,51 +627,69 @@ export default function InputArea() {
     ],
   )
 
+  useLayoutEffect(() => {
+    keyHandler.current = handleKeyDown
+  }, [handleKeyDown])
+
   const handlePaste = useCallback(
     e => {
-      // Only images are intercepted: pasting a file from the OS file manager
-      // also puts its text path on the clipboard, which users expect to land
-      // in the textarea.
-      const files = extractImages(e.clipboardData)
-      if (files.length > 0) {
-        e.preventDefault()
-        addFiles(files)
-      }
+      if (!editor?.isEditable || editor.view.composing) return
+      const files = transferFiles(e.clipboardData)
+      const text = e.clipboardData.getData('text/plain')
+      e.preventDefault()
+      if (files.length) addFiles(files)
+      else if (text) insertParts(editor.view, [textPart(text)])
     },
-    [addFiles],
+    [editor, addFiles],
   )
 
   const [dropToWorkspace, setDropToWorkspace] = useState(false)
 
-  const handleDragOver = useCallback(e => {
-    e.preventDefault()
-    setDragOver(true)
-    setDropToWorkspace(e.shiftKey)
-  }, [])
+  const handleDragOver = useCallback(
+    e => {
+      if (!e.dataTransfer.types.includes('Files') || editor?.view.dragging)
+        return
+      e.preventDefault()
+      if (!editor?.isEditable) return
+      setDragOver(true)
+      setDropToWorkspace(e.shiftKey && !!workspace)
+    },
+    [editor, workspace],
+  )
 
   const handleDragLeave = useCallback(e => {
-    e.preventDefault()
+    if (e.currentTarget.contains(e.relatedTarget)) return
     setDragOver(false)
     setDropToWorkspace(false)
   }, [])
 
   const handleDrop = useCallback(
     async e => {
-      e.preventDefault()
       setDragOver(false)
-      const files = extractDroppedFiles(e.dataTransfer)
-      if (files.length === 0) return
+      // Leave internal drags to ProseMirror; it moves the selected node in
+      // one transaction, preserving both the attachment id and undo history.
+      if (editor?.view.dragging) return
+      const files = transferFiles(e.dataTransfer)
+      if (!files.length) return
+      e.preventDefault()
+      if (!editor?.isEditable) return
+      const point = editor.view.posAtCoords({ left: e.clientX, top: e.clientY })
+      const pos =
+        point &&
+        Math.max(1, Math.min(point.pos, editor.state.doc.content.size - 1))
 
       // Plain drop attaches to this message; Shift+drop copies into the
       // workspace so the agent can edit the file later.
       if (!e.shiftKey || !workspace) {
-        addFiles(files)
+        addFiles(files, pos ? { from: pos, to: pos } : undefined)
         return
       }
 
+      if (pos) editor.commands.setTextSelection(pos)
       setUploadingDrop(true)
       try {
         const result = await workspaceFs.uploadFiles(workspace, files)
+        if (editor.isDestroyed) return
         const paths = (result.uploaded ?? []).map(u =>
           toWorkspaceRelative(u.path, workspace),
         )
@@ -645,7 +701,7 @@ export default function InputArea() {
         setUploadingDrop(false)
       }
     },
-    [addFiles, workspace, workspaceFs, insertAtMentions],
+    [editor, addFiles, workspace, workspaceFs, insertAtMentions],
   )
 
   const handleFileChange = useCallback(
@@ -657,21 +713,12 @@ export default function InputArea() {
     [addFiles],
   )
 
-  if (sessionReadOnly) {
-    return (
-      <div className='input-area input-area--readonly'>
-        Read-only conversation
-        {viewingOwnerEmail ? ` · ${viewingOwnerEmail}` : ''}
-      </div>
-    )
-  }
-
   return (
     <div
       className={`input-area ${dragOver ? 'input-area--dragover' : ''}`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+      onDropCapture={handleDrop}
     >
       {showSlashMenu && (
         <div
@@ -814,53 +861,34 @@ export default function InputArea() {
           )}
         </div>
       )}
-      <div
-        className={`input-wrapper input-wrapper--${agentMode} ${attachments.length > 0 ? 'has-images' : ''}`}
-      >
-        {attachments.length > 0 && (
-          <div className='image-preview-bar'>
-            {attachments.map((att, i) =>
-              att.kind === 'image' ? (
-                <div key={att.id} className='image-preview-item'>
-                  <img
-                    src={att.previewUrl}
-                    alt={att.name}
-                    title={att.name}
-                    onClick={() => setLightbox(att.previewUrl)}
-                  />
-                  <button
-                    className='image-preview-remove'
-                    onClick={() => removeAttachment(i)}
-                    title='Remove'
-                  >
-                    &times;
-                  </button>
-                </div>
-              ) : (
-                <div
-                  key={att.id}
-                  className='file-chip'
-                  title={`${att.name} · ${formatBytes(att.size)}`}
+      <div className={`input-wrapper input-wrapper--${agentMode}`}>
+        {chips.length > 0 && (
+          <div className='file-chip-bar' ref={fileBarRef}>
+            {chips.map(att => (
+              <div
+                key={att.id}
+                className='file-chip'
+                title={`${att.name} · ${formatBytes(att.size)}`}
+              >
+                <span
+                  className={`file-chip__kind file-chip__kind--${att.kind}`}
                 >
-                  <span
-                    className={`file-chip__kind file-chip__kind--${att.kind}`}
-                  >
-                    {KIND_LABEL[att.kind] ?? 'FILE'}
-                  </span>
-                  <span className='file-chip__name'>{att.name}</span>
-                  <span className='file-chip__size'>
-                    {formatBytes(att.size)}
-                  </span>
-                  <button
-                    className='file-chip__remove'
-                    onClick={() => removeAttachment(i)}
-                    title='Remove'
-                  >
-                    &times;
-                  </button>
-                </div>
-              ),
-            )}
+                  {KIND_LABEL[att.kind] ?? 'FILE'}
+                </span>
+                <span className='file-chip__name'>{att.name}</span>
+                <span className='file-chip__size'>{formatBytes(att.size)}</span>
+                <button
+                  className='file-chip__remove'
+                  aria-label={`Remove ${att.name}`}
+                  onClick={() =>
+                    setChips(prev => prev.filter(item => item.id !== att.id))
+                  }
+                  title='Remove'
+                >
+                  &times;
+                </button>
+              </div>
+            ))}
           </div>
         )}
         {queuedMessages.length > 0 && (
@@ -903,8 +931,10 @@ export default function InputArea() {
           <ModePicker />
           <button
             className='attach-btn'
+            disabled={sessionLoading || !editor}
             onClick={() => fileInputRef.current?.click()}
             title='Attach files (images, PDF, CSV, …)'
+            aria-label={`Attach files (${attachmentCount} of ${MAX_ATTACHMENTS} attached, including images)`}
             type='button'
           >
             <svg
@@ -919,6 +949,11 @@ export default function InputArea() {
             >
               <path d='M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48' />
             </svg>
+            {attachmentCount > 0 && (
+              <span className='attach-btn__count'>
+                {attachmentCount}/{MAX_ATTACHMENTS}
+              </span>
+            )}
           </button>
           <input
             ref={fileInputRef}
@@ -928,28 +963,10 @@ export default function InputArea() {
             onChange={handleFileChange}
           />
           <SchedulePicker />
-          <textarea
-            ref={textareaRef}
-            className='input-textarea'
-            rows='1'
-            placeholder={
-              isStreaming
-                ? 'Add a message for the agent — it is picked up after the current step'
-                : (MODE_PLACEHOLDERS[agentMode] ?? MODE_PLACEHOLDERS.agent)
-            }
-            title={
-              isStreaming
-                ? 'Enter to queue · Shift+Enter newline'
-                : 'Enter to send · Shift+Tab switch mode · Shift+Enter newline'
-            }
-            value={inputValue}
-            onChange={handleInput}
-            onKeyDown={handleKeyDown}
-            onKeyUp={syncCursor}
-            onClick={syncCursor}
-            onSelect={syncCursor}
-            onPaste={handlePaste}
-            autoFocus
+          <EditorContent
+            className='composer-editor'
+            editor={editor}
+            onPasteCapture={handlePaste}
           />
           {isAwaitingInteraction ? (
             <button
@@ -995,10 +1012,7 @@ export default function InputArea() {
               onClick={handleSend}
               title={sessionLoading ? 'Loading conversation…' : 'Send (Enter)'}
               type='button'
-              disabled={
-                sessionLoading ||
-                (!inputValue.trim() && attachments.length === 0)
-              }
+              disabled={sessionLoading || !hasDraft}
             >
               <svg
                 width='16'
@@ -1017,7 +1031,7 @@ export default function InputArea() {
           )}
         </div>
       </div>
-      {dragOver && (
+      {(dragOver || uploadingDrop) && (
         <div className='drop-overlay'>
           {uploadingDrop
             ? 'Uploading…'

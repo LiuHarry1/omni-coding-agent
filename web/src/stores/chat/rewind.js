@@ -1,7 +1,7 @@
 /**
  * Going back in the conversation: rewind to before one of the user's
  * messages (optionally restoring the files the agent changed since), or fork
- * a new session from there. Either way the message's text returns to the
+ * a new session from there. Either way the original input returns to the
  * composer for editing.
  */
 import { newId } from '../../lib/utils.js'
@@ -15,7 +15,10 @@ import { refreshIdeAfterAgentTurn } from './ide-bridge.js'
  * @param {Function} get
  */
 export function createRewindActions(set, get) {
-  const draft = text => (text ? { id: newId(), text } : null)
+  const draft = ({ prompt: text = '', parts }) => {
+    if (parts?.length) return { id: newId(), text, parts }
+    return text ? { id: newId(), text } : null
+  }
 
   return {
     previewRewind: messageId => {
@@ -42,7 +45,7 @@ export function createRewindActions(set, get) {
         bubbleOrder: next.bubbleOrder,
         bubblesById: next.bubblesById,
         notice: null,
-        restoredDraft: draft(data.prompt),
+        restoredDraft: draft(data),
       })
       if (data.files) refreshIdeAfterAgentTurn()
       return data
@@ -54,7 +57,7 @@ export function createRewindActions(set, get) {
       const data = await agentApi.forkSession(id, messageId)
       await get().refreshSessions()
       await get().switchSession(data.session_id)
-      set({ restoredDraft: draft(data.prompt) })
+      set({ restoredDraft: draft(data) })
       return data
     },
   }

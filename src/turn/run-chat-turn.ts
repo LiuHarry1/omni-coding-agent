@@ -9,6 +9,7 @@ import {
 import type {
   Session,
   RunAgentFn,
+  ChatInputPart,
   Message,
   IEventBus,
   AgentDefinition,
@@ -99,6 +100,10 @@ import {
 } from '../utils/attachments/from-chat-upload.js'
 import { createShellAttachmentStager } from '../utils/attachments/stage-for-shell.js'
 import {
+  chatCommandText,
+  projectChatInput,
+} from '../utils/attachments/chat-input.js'
+import {
   checkpointDurableRun,
   prepareDurableRunOpening,
 } from '../services/runs/run-manager.js'
@@ -108,6 +113,7 @@ import { isUserQueuedMessage } from '../utils/attachments/queued-commands.js'
 
 export interface RunChatTurnInput {
   message: string
+  inputParts?: ChatInputPart[]
   session: Session
   /** Resolved once by the entry point; see resolveWorkspaceContext. */
   workspace: WorkspaceContext
@@ -227,6 +233,7 @@ export async function runChatTurn(
 ): Promise<RunChatTurnResult> {
   const {
     message,
+    inputParts,
     session,
     workspace,
     runAgent,
@@ -309,13 +316,22 @@ export async function runChatTurn(
     const refs = await offloadChatImageRefs(session.id, images)
     // Non-image attachments become meta messages ahead of the user turn;
     // images join the legacy ref list and ride on the user turn itself.
-    const resolved = await resolveChatAttachments(attachments, {
-      sessionId: session.id,
-      provider,
-      stageForShell: cloudSandboxSeesSessionFiles(session.workspace, session.id)
-        ? undefined
-        : createShellAttachmentStager(session.workspace, session.id),
-    })
+    const orderedImages = inputParts?.filter(p => p.type === 'image')
+    const resolved = await resolveChatAttachments(
+      orderedImages?.length
+        ? [...orderedImages, ...(attachments ?? [])]
+        : attachments,
+      {
+        sessionId: session.id,
+        provider,
+        stageForShell: cloudSandboxSeesSessionFiles(
+          session.workspace,
+          session.id,
+        )
+          ? undefined
+          : createShellAttachmentStager(session.workspace, session.id),
+      },
+    )
     // Degraded attachments already carry an explanation in their prelude
     // message, so the model can tell the user; the log is for operators.
     for (const warning of resolved.warnings) {
@@ -351,7 +367,7 @@ export async function runChatTurn(
 
   const prepared = await profileSpan('turn_prepare', () =>
     prepareChatTurn({
-      message,
+      message: chatCommandText(message, inputParts),
       workspace,
       session,
       registry: defaultRegistry.fork(),
@@ -365,6 +381,13 @@ export async function runChatTurn(
       turnProfiler: turnProfile,
     }),
   )
+  const projected = projectChatInput(
+    message,
+    inputParts,
+    prepared.forkSkill?.text ?? prepared.effectiveMessage,
+    imageRefs,
+  )
+  prepared.effectiveMessage = projected.text
   turnProfile.checkpoint('turn_prepared')
 
   // Title via small model after the first real user turn.
@@ -378,7 +401,8 @@ export async function runChatTurn(
     const result = await respondSkillFork({
       stdioTransport: transport,
       skill: prepared.forkSkill.entry.def,
-      combined: prepared.forkSkill.text,
+      combined: projected.text,
+      inputParts: projected.inputParts,
       cwd,
       runAgent,
       provider,
@@ -819,7 +843,9 @@ export async function runChatTurn(
           compaction: resolvedSettings.config.compaction,
           sessionMemory: resolvedSettings.config.sessionMemory,
           messages: session.messages,
-          images: imageRefs,
+          images: inputParts ? undefined : imageRefs,
+          inputParts: projected.inputParts,
+          displayParts: projected.displayParts,
           leadingMessages: recalledMemories,
           attachmentPrelude,
           afterUserMessages,

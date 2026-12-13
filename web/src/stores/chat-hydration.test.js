@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { messagesToBubbles } from '../lib/bubbles/messages-to-bubbles.js'
 
 const { streamChatTurn, streamDurableRun, agentApi } = vi.hoisted(() => ({
   streamChatTurn: vi.fn(),
@@ -70,6 +71,7 @@ describe('chat hydration guards', () => {
       sessions: [],
       bubbleOrder: [],
       bubblesById: {},
+      restoredDraft: null,
       activeTurnId: null,
       isStreaming: false,
       abortController: null,
@@ -90,6 +92,94 @@ describe('chat hydration guards', () => {
     await useChatStore.getState().sendMessage('wait for hydration')
     expect(streamChatTurn).not.toHaveBeenCalled()
     expect(useChatStore.getState().bubbleOrder).toEqual([])
+  })
+
+  it('matches uploads by node ID, not filename or visual position, and restores the same bubble', async () => {
+    const upload = deferred()
+    agentApi.uploadChatAttachments.mockReturnValue(upload.promise)
+    streamChatTurn.mockResolvedValue(null)
+    const image = id => ({
+      id,
+      name: 'same.png',
+      kind: 'image',
+      previewUrl: `blob:${id}`,
+      file: new File([id], 'same.png', { type: 'image/png' }),
+    })
+    const file = {
+      kind: 'text',
+      name: 'a.txt',
+      file: new File(['note'], 'a.txt'),
+    }
+    const parts = [
+      { type: 'image', id: 'b' },
+      { type: 'text', text: '\ncompare\n' },
+      { type: 'image', url: '/sessions/s/uploads/old.png' },
+      { type: 'image', id: 'a' },
+    ]
+    useChatStore.setState({ currentSessionId: 's' })
+    const send = useChatStore
+      .getState()
+      .sendMessage('compare', [image('a'), file, image('b')], parts)
+    const bubble = () => {
+      const state = useChatStore.getState()
+      return state.bubblesById[state.bubbleOrder[0]]
+    }
+    expect(bubble().parts.map(p => p.url || p.text)).toEqual([
+      'blob:b',
+      '\ncompare\n',
+      parts[2].url,
+      'blob:a',
+    ])
+    const uploaded = ['a.png', 'a.txt', 'b.png'].map(name => ({
+      url: `/sessions/s/uploads/${name}`,
+    }))
+    upload.resolve({ session_id: 's', files: uploaded })
+    await send
+    const expected = [
+      { type: 'image', url: uploaded[2].url },
+      parts[1],
+      parts[2],
+      { type: 'image', url: uploaded[0].url },
+    ]
+    const { body } = streamChatTurn.mock.calls[0][0]
+    expect(body.message).toEqual(expected)
+    expect(body.images).toBeUndefined()
+    expect(body.attachments).toEqual([uploaded[1]])
+    expect(bubble().parts).toEqual(expected)
+    const history = messagesToBubbles([
+      { type: 'user', id: 'u1', content: 'compare', parts: expected },
+    ])
+    expect(history.bubblesById.u1.parts).toEqual(expected)
+  })
+
+  it('returns files and ordered nodes to the composer after an upload failure', async () => {
+    const parts = [{ type: 'image', id: 'a' }]
+    const attachments = [
+      {
+        id: 'a',
+        kind: 'image',
+        file: new File(['a'], 'a.png'),
+        previewUrl: 'blob:a',
+      },
+    ]
+    agentApi.uploadChatAttachments.mockRejectedValue(new Error('offline'))
+    await useChatStore.getState().sendMessage('', attachments, parts)
+    expect(streamChatTurn).not.toHaveBeenCalled()
+    const state = useChatStore.getState()
+    expect(state.restoredDraft).toMatchObject({ parts, attachments })
+    expect(state.isStreaming).toBe(false)
+    expect(state.bubbleOrder.map(id => state.bubblesById[id].kind)).toEqual([
+      'error',
+    ])
+  })
+
+  it('resends an image-only draft without re-uploading or adding a caption', async () => {
+    const parts = [{ type: 'image', url: '/sessions/s/uploads/old.png' }]
+    useChatStore.setState({ currentSessionId: 's' })
+    streamChatTurn.mockResolvedValue(null)
+    await useChatStore.getState().sendMessage('', [], parts)
+    expect(agentApi.uploadChatAttachments).not.toHaveBeenCalled()
+    expect(streamChatTurn.mock.calls[0][0].body.message).toEqual(parts)
   })
 
   it('ignores a stale attachment upload after the turn generation changes', async () => {

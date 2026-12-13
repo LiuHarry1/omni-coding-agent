@@ -90,15 +90,16 @@ export async function* runAgentEvents(
   for (const prelude of opts.attachmentPrelude ?? []) {
     messages.push(ensureMessageUuid(prelude))
   }
-  messages.push(
-    buildUserMessage(
-      userMessage,
-      opts.images,
-      opts.isMeta,
-      opts.attachmentFiles,
-      opts.displayUserMessage,
-    ),
+  const opening = buildUserMessage(
+    userMessage,
+    opts.images,
+    opts.isMeta,
+    opts.attachmentFiles,
+    opts.displayUserMessage,
+    opts.inputParts,
   )
+  if (opts.displayParts) opening.displayParts = opts.displayParts
+  messages.push(opening)
   for (const extra of opts.afterUserMessages ?? []) {
     messages.push(extra)
   }

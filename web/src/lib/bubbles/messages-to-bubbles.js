@@ -213,6 +213,7 @@ export function messagesToBubbles(messages) {
         kind: 'user',
         ...(msg.messageId ? { messageId: msg.messageId } : {}),
         content: msg.content,
+        ...(msg.parts?.length ? { parts: msg.parts } : {}),
         images: msg.images,
         files: msg.files,
         turnStartTime: msg.turnStartTime,

@@ -7,6 +7,7 @@ import { createQueryHarness } from '../core/query-test-harness.js'
 import { buildTruncationReminder } from '../core/query/helpers.js'
 import type { Message } from '../core/types.js'
 import { TODO_WRITE_TOOL_NAME } from '../constants/tool_names.js'
+import { saveChatUpload } from '../utils/chat-uploads.js'
 import {
   appendMessage,
   createSession,
@@ -16,6 +17,107 @@ import {
   tryBeginTurn,
 } from '../session/store.js'
 import { sessionHistoryForUI, sessionToUIMessages } from './session-ui.js'
+
+it('keeps upload URLs through both active and idle history replay', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-ui-'))
+  const { id } = createSession({ agentHome: home, cwd: home })
+  try {
+    const { url } = await saveChatUpload(id, Buffer.from('image'), 'image/png')
+    const caption = { type: 'text' as const, text: 'caption' }
+    appendMessage(id, {
+      role: 'user',
+      content: [{ type: 'image', image: url, mediaType: 'image/png' }, caption],
+    })
+    forgetSession(id)
+    const session = getSession(id, { agentHome: home })!
+    for (const active of [true, false]) {
+      expect(sessionHistoryForUI(session, active)).toMatchObject([
+        {
+          content: 'caption',
+          images: [url],
+          parts: [{ type: 'image', url }, caption],
+        },
+      ])
+    }
+  } finally {
+    forgetSession(id)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('projects interleaved input in order, with only local image refs and legacy fields', () => {
+  const a = '/sessions/s/uploads/a.png'
+  const b = '/sessions/s/uploads/b.jpeg'
+  const messages: Message[] = [
+    {
+      role: 'user',
+      content: [
+        { type: 'image', image: a, mediaType: 'image/png' },
+        { type: 'text', text: 'compare ' },
+        { type: 'image', image: b, mediaType: 'image/jpeg' },
+        { type: 'text', text: 'these' },
+        { type: 'image', image: Buffer.from('bytes') },
+        { type: 'image', image: 'data:image/png;base64,YQ==' },
+        { type: 'image', image: '/sessions/other/uploads/a.png' },
+        { type: 'image', image: '/sessions/s/uploads/%2e%2e%2fb.png' },
+        { type: 'image', image: '/sessions/s/uploads/%.png' },
+        { type: 'image', image: '/sessions/s/uploads/notes.pdf' },
+      ],
+    },
+    { role: 'user', content: 'plain' },
+  ]
+  const [first, second] = sessionToUIMessages(messages, 's')
+  expect(first).toEqual({
+    id: expect.any(String),
+    type: 'user',
+    content: 'compare these',
+    images: [a, b],
+    parts: [
+      { type: 'image', url: a },
+      { type: 'text', text: 'compare ' },
+      { type: 'image', url: b },
+      { type: 'text', text: 'these' },
+    ],
+  })
+  expect(second).not.toHaveProperty('parts')
+})
+
+it('uses original display parts on disk and never shows expanded skill text in parts', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-ui-'))
+  const session = createSession({ agentHome: home, cwd: home })
+  try {
+    const url = `/sessions/${session.id}/uploads/shot.png`
+    const image = { type: 'image' as const, url }
+    const displayParts = [image, { type: 'text' as const, text: '/check' }]
+    appendMessage(session.id, {
+      role: 'user',
+      content: 'private model-only text',
+      displayContent: 'stale text',
+      displayParts,
+    })
+    appendMessage(session.id, {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'private model-only text' },
+        { type: 'image', image: url },
+      ],
+      displayContent: '/old',
+    })
+    const ui = sessionHistoryForUI(session, true)
+    expect(ui).toMatchObject([
+      { content: '/check', images: [url], parts: displayParts },
+      {
+        content: '/old',
+        images: [url],
+        parts: [{ type: 'text', text: '/old' }, image],
+      },
+    ])
+    expect(JSON.stringify(ui)).not.toContain('private')
+  } finally {
+    forgetSession(session.id)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
 
 it('uses restored memory while idle and persisted rows during a turn or durable run', () => {
   const home = mkdtempSync(join(tmpdir(), 'session-ui-'))

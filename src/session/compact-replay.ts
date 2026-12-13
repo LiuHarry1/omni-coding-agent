@@ -29,7 +29,9 @@ function messageFromLine(line: JsonlRow): Message {
     messageType === 'system'
       ? { type: 'system', ...stored, timestamp: messageTimestamp }
       : stored
-  return reviveBuffersInMessages([message as unknown as Message])[0]!
+  return reviveBuffersInMessages([message as unknown as Message], {
+    preserveUploads: true,
+  })[0]!
 }
 
 function attachmentFromLine(line: JsonlRow): Message {
@@ -106,7 +108,9 @@ function findLegacyMatch(
  */
 export function replayLegacyCompaction(history: Message[], raw: unknown): void {
   if (!Array.isArray(raw)) return
-  const snapshot = reviveBuffersInMessages(raw as Message[])
+  const snapshot = reviveBuffersInMessages(raw as Message[], {
+    preserveUploads: true,
+  })
   const summary = snapshot.find(isCompactSummary)
   if (summary && !summary.uuid) summary.uuid = randomUUID()
 

@@ -4,6 +4,12 @@ import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Message, Session } from '../core/types.js'
 import {
+  chatUploadUrl,
+  getChatUploadsDir,
+  hydrateImageBytes,
+  saveChatUpload,
+} from '../utils/chat-uploads.js'
+import {
   fileHistoryMakeSnapshot,
   fileHistoryTrackEdit,
 } from '../utils/fileHistory.js'
@@ -18,8 +24,10 @@ import {
   appendMessage,
   appendModeChange,
   createSession,
+  deleteSession,
   forgetSession,
   getSession,
+  getSessionDataDirFor,
 } from './store.js'
 
 const uuids = (messages: Message[]) => messages.map(m => m.uuid)
@@ -55,6 +63,36 @@ afterEach(() => {
 })
 
 describe('rewind', () => {
+  it('restores a skill invocation and its ordered images instead of the expanded prompt', () => {
+    const url = chatUploadUrl(session.id, 'shot.png')
+    const displayParts = [
+      { type: 'text' as const, text: '/review ' },
+      { type: 'image' as const, url },
+      { type: 'text' as const, text: ' here' },
+    ]
+    appendMessage(session.id, {
+      role: 'user',
+      uuid: 'skill',
+      content: 'expanded private skill prompt',
+      displayParts,
+    })
+    expect(rewindSession(reload(session.id), 'skill')).toEqual({
+      prompt: '/review  here',
+      parts: displayParts,
+      files: null,
+    })
+  })
+
+  it('recovers a legacy skill command before display metadata existed', () => {
+    session.messages.push({
+      role: 'user',
+      uuid: 'skill',
+      content:
+        'Base directory for this skill: /tmp/skills/check\n\nPrivate body\n\n---\n\nUser request: all',
+    })
+    expect(rewindSession(session, 'skill').prompt).toBe('/check all')
+  })
+
   it('drops the message and what followed, also after a reload', () => {
     expect(rewindSession(session, 'u2')).toEqual({
       prompt: 'text u2',
@@ -208,6 +246,117 @@ describe('rewind', () => {
 })
 
 describe('fork', () => {
+  it('keeps history and draft images usable after deleting the source', async () => {
+    const save = (text: string) =>
+      saveChatUpload(session.id, Buffer.from(text), 'image/png')
+    const history = await save('history')
+    const draft = await save('draft')
+    await save('unrelated')
+    const legacyDir = path.join(getSessionDataDirFor(session.id), 'uploads')
+    fs.mkdirSync(legacyDir, { recursive: true })
+    fs.writeFileSync(path.join(legacyDir, 'old.png'), 'legacy')
+    const old = chatUploadUrl(session.id, 'old.png')
+    session.messages.push(
+      {
+        role: 'user',
+        uuid: 'history',
+        content: [
+          { type: 'text', text: 'expanded' },
+          { type: 'image', image: history.url, mediaType: 'image/png' },
+        ],
+        displayParts: [
+          { type: 'image', url: history.url },
+          { type: 'text', text: '/check' },
+        ],
+      },
+      {
+        role: 'user',
+        uuid: 'no-vision',
+        content: 'text-only model',
+        displayParts: [{ type: 'image', url: old }],
+      },
+      {
+        role: 'user',
+        uuid: 'draft',
+        content: [
+          { type: 'image', image: draft.url },
+          { type: 'text', text: 'compare' },
+          { type: 'image', image: history.url },
+        ],
+      },
+    )
+    const original = structuredClone(session.messages)
+    const { session: fork, prompt, parts } = forkSession(session, 'draft')
+    opened.push(fork.id)
+    expect(session.messages).toEqual(original)
+    expect(fs.readdirSync(getChatUploadsDir(fork.id)).sort()).toEqual(
+      [history.fileName, draft.fileName, 'old.png'].sort(),
+    )
+    deleteSession(session.id)
+    const kept = chatUploadUrl(fork.id, history.fileName)
+    const legacy = chatUploadUrl(fork.id, 'old.png')
+    const current = chatUploadUrl(fork.id, draft.fileName)
+    expect(fork.messages.slice(-2)).toMatchObject([
+      {
+        content: [
+          { text: 'expanded' },
+          { image: kept, mediaType: 'image/png' },
+        ],
+        displayParts: [{ url: kept }, { text: '/check' }],
+      },
+      { displayParts: [{ url: legacy }] },
+    ])
+    expect(reload(fork.id).messages.slice(-2)).toMatchObject([
+      { displayParts: [{ url: kept }, { text: '/check' }] },
+      { displayParts: [{ url: legacy }] },
+    ])
+    expect(prompt).toBe('compare')
+    expect(parts).toEqual([
+      { type: 'image', url: current },
+      { type: 'text', text: 'compare' },
+      { type: 'image', url: kept },
+    ])
+    expect(hydrateImageBytes(kept).buffer.toString()).toBe('history')
+    expect(hydrateImageBytes(legacy).buffer.toString()).toBe('legacy')
+    expect(hydrateImageBytes(current).buffer.toString()).toBe('draft')
+  })
+
+  it('skips foreign, missing and symlinked uploads in both history and draft', async () => {
+    const safe = await saveChatUpload(
+      session.id,
+      Buffer.from('ok'),
+      'image/png',
+    )
+    const link = path.join(getChatUploadsDir(session.id), 'link.png')
+    fs.symlinkSync(safe.absPath, link)
+    const refs = [
+      safe.url,
+      '/sessions/foreign/uploads/other.png',
+      chatUploadUrl(session.id, 'missing.png'),
+      chatUploadUrl(session.id, 'link.png'),
+    ]
+    session.messages.push(
+      {
+        role: 'user',
+        uuid: 'history',
+        content: refs.map(image => ({ type: 'image', image })),
+      },
+      {
+        role: 'user',
+        uuid: 'draft',
+        content: 'model-only text',
+        displayParts: refs.map(url => ({ type: 'image', url })),
+      },
+    )
+    const { session: fork, prompt, parts } = forkSession(session, 'draft')
+    opened.push(fork.id)
+    const url = chatUploadUrl(fork.id, safe.fileName)
+    expect(fork.messages.at(-1)).toMatchObject({ content: [{ image: url }] })
+    expect(prompt).toBe('')
+    expect(parts).toEqual([{ type: 'image', url }])
+    expect(fs.readdirSync(getChatUploadsDir(fork.id))).toEqual([safe.fileName])
+  })
+
   it('starts a new session with the conversation before the message', () => {
     const { session: fork, prompt } = forkSession(session, 'u2')
     opened.push(fork.id)

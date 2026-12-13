@@ -15,6 +15,7 @@ import { defaultRegistry } from '../tools.js'
 import type {
   AppConfig,
   AgentDefinition,
+  ChatInputPart,
   IProvider,
   IToolRegistry,
   ModelRegistry,
@@ -33,6 +34,7 @@ export interface RespondSkillForkOptions {
   stdioTransport?: SSETransport
   skill: SkillDefinition
   combined: string
+  inputParts?: ChatInputPart[]
   cwd: string
   runAgent: RunAgentFn
   provider: IProvider
@@ -102,6 +104,7 @@ export async function respondSkillFork(
   const runOpts = {
     skill,
     combined,
+    inputParts: opts.inputParts,
     cwd,
     runAgent,
     registry,
