@@ -31,6 +31,7 @@ import { forceKillChild } from '../utils/platform.js'
 import { type ChildProcess } from 'child_process'
 import { runRg } from './run-rg.js'
 import { writeChecked } from '../utils/read/file-version.js'
+import { readTextRange } from '../utils/read/read-text-range.js'
 import {
   APP_SLUG,
   WORKER_BG_CWD_FILE_PREFIX,
@@ -59,6 +60,7 @@ type ForegroundEntry = {
 
 const bgByTask = new Map<string, BgEntry>()
 const foregroundByRequest = new Map<string, ForegroundEntry>()
+const readsByRequest = new Map<string, AbortController>()
 
 function killTrackedProcessGroups(): void {
   // Exit handlers cannot await timers. Kill every foreground process group
@@ -104,6 +106,19 @@ async function runFsOp(op: WorkerFsOp, requestId: string): Promise<unknown> {
   switch (op.op) {
     case 'readText':
       return fs.promises.readFile(op.path, 'utf-8')
+    case 'readTextRange': {
+      const controller = readsByRequest.get(requestId)!
+      try {
+        return await readTextRange(op.path, op.range, controller.signal)
+      } finally {
+        readsByRequest.delete(requestId)
+      }
+    }
+    case 'read_cancel': {
+      const controller = readsByRequest.get(op.targetRequestId)
+      controller?.abort()
+      return { acknowledged: true, found: controller != null }
+    }
     case 'readBytes': {
       const stat = await fs.promises.stat(op.path)
       if (stat.isDirectory()) {
@@ -372,10 +387,17 @@ function trackRequest(task: Promise<void>): void {
 /**
  * Bind/shutdown are protocol barriers. Ordinary FS/LSP requests after a
  * barrier wait for it, while requests within one binding may run concurrently.
- * exec_cancel bypasses barriers so it can always settle an in-flight command.
+ * Cancellation bypasses barriers so it can settle in-flight work.
  */
 function dispatch(msg: RuntimeClientMessage): void {
-  if (msg.type === 'fs_op' && msg.op.op === 'exec_cancel') {
+  if (msg.type === 'fs_op' && msg.op.op === 'readTextRange') {
+    // The cancel frame may arrive in the same chunk, before controlQueue runs.
+    readsByRequest.set(msg.requestId, new AbortController())
+  }
+  if (
+    msg.type === 'fs_op' &&
+    (msg.op.op === 'exec_cancel' || msg.op.op === 'read_cancel')
+  ) {
     trackRequest(handle(msg))
     return
   }
@@ -386,6 +408,7 @@ function dispatch(msg: RuntimeClientMessage): void {
   if (msg.type === 'bind' || msg.type === 'shutdown') {
     if (msg.type === 'shutdown') {
       shuttingDown = true
+      for (const controller of readsByRequest.values()) controller.abort()
       for (const entry of foregroundByRequest.values()) {
         entry.controller.abort('worker-shutdown')
       }

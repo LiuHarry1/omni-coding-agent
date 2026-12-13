@@ -74,6 +74,31 @@ describe('Worker channel loss', () => {
     fs.rmSync(agentHome, { recursive: true, force: true })
   })
 
+  it('reports an old Worker instead of fetching an unbounded text fallback', async () => {
+    const runtime = new FakeRuntime()
+    const backend = new WorkerExecutionBackend(
+      'ssh:test',
+      runtime,
+      'posix',
+      '/workspace',
+    )
+    const read = backend.readTextRange('/workspace/a.txt', {
+      limit: 2,
+      maxBytes: 100,
+    })
+    const request = runtime.messages[0]
+    if (request?.type !== 'fs_op') throw new Error('missing fs_op')
+    runtime.emit({
+      type: 'fs_op_result',
+      requestId: request.requestId,
+      ok: false,
+      error: `Unknown op: ${JSON.stringify(request.op)}`,
+    })
+    await expect(read).rejects.toThrow(/Upgrade the Worker/)
+    expect(runtime.messages).toHaveLength(1)
+    backend.dispose()
+  })
+
   it('rejects all pending and future RPCs immediately', async () => {
     const runtime = new FakeRuntime()
     const backend = new WorkerExecutionBackend(

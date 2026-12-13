@@ -449,6 +449,7 @@ export class StreamingToolExecutor {
         this.#ctx.sessionId,
         this.#ctx.getDefinition,
         toolAbort.signal,
+        this.#ctx.readBudget,
       )
 
       // PostToolUse hooks run for a tool that finished; their feedback and

@@ -1,5 +1,5 @@
 import {
-  MAX_LINES_TO_READ,
+  DEFAULT_FILE_READ_MAX_TOKENS,
   MAX_OUTPUT_SIZE_BYTES,
   PDF_MAX_PAGES_PER_READ,
 } from './limits.js'
@@ -13,9 +13,6 @@ export const DESCRIPTION = 'Read a file from the local filesystem.'
 
 const LINE_FORMAT_INSTRUCTION =
   '- Results are returned using cat -n format, with line numbers starting at 1'
-
-const OFFSET_INSTRUCTION =
-  "- You can optionally specify a line offset and limit (especially handy for long files), but it's recommended to read the whole file by not providing these parameters"
 
 function directoryListTool(): string {
   return getAvailableShellToolNames()
@@ -37,8 +34,9 @@ Assume this tool is able to read all files on the machine. If the User provides 
 
 Usage:
 - The file_path parameter may be an absolute path or a path relative to the workspace cwd
-- By default, it reads up to ${MAX_LINES_TO_READ} lines starting from the beginning of the file. Files larger than ${maxKb} KB will return an error; use offset and limit for larger files
-${OFFSET_INSTRUCTION}
+- Whole text files are limited to ${maxKb} KiB by default. Use offset and limit for larger files, or Grep to find relevant lines.
+- Whole reads over ${DEFAULT_FILE_READ_MAX_TOKENS} tokens return a partial first page with continuation instructions. For an oversized requested range, reduce limit.
+- Set allow_large only if you need the entire text or the user requested it. It raises the usual limits only as far as the remaining context permits.
 ${LINE_FORMAT_INSTRUCTION}
 - This tool can read images (eg PNG, JPG, etc). When reading an image file the contents are presented visually.
 - This tool can read PDF files (.pdf). For large PDFs (more than 10 pages), you MUST provide the pages parameter to read specific page ranges (e.g., pages: "1-5"). Reading a large PDF without the pages parameter will fail. Maximum ${PDF_MAX_PAGES_PER_READ} pages per request.

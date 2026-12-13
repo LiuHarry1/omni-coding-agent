@@ -8,6 +8,7 @@ import {
   buildReadToolDescription,
 } from './prompt.js'
 import { PDF_MAX_PAGES_PER_READ } from './limits.js'
+import { textReadPolicy } from './text-policy.js'
 import {
   readFileCore,
   formatReadOutputAsToolString,
@@ -17,12 +18,12 @@ import {
   recordReadInState,
   shouldDedupRead,
   formatFileNotFoundMessage,
-  readTextFromString,
 } from '../../utils/read/index.js'
 import { toolFileState } from '../../utils/read/read-file-state.js'
+import { readTextRange } from '../../utils/read/read-text-range.js'
+import type { ExecutionBackend } from '../../execution/execution-backend.js'
 import {
-  isBinaryText,
-  needsRemoteBytes,
+  needsNonTextRead,
   readRemoteFileViaHost,
 } from '../../utils/read/read-remote.js'
 import { readsFromAgentHost } from '../../execution/fs-route.js'
@@ -87,6 +88,12 @@ export const definition: ToolDefinition = {
           .describe(
             'The number of lines to read. Only provide if the file is too large to read at once.',
           ),
+        allow_large: z
+          .boolean()
+          .optional()
+          .describe(
+            'Raise text limits within the remaining context only when the entire file or range is needed.',
+          ),
         pages: z
           .string()
           .optional()
@@ -94,19 +101,56 @@ export const definition: ToolDefinition = {
             `Page range for PDF files (e.g. "1-5", "3"). Max ${PDF_MAX_PAGES_PER_READ} pages per request.`,
           ),
       }),
-      execute: async ({
-        file_path,
-        offset,
-        limit,
-        pages,
-      }: {
-        file_path: string
-        offset?: number
-        limit?: number
-        pages?: string
-      }): Promise<DualChannelToolResult<ReadOutput> | string> => {
+      execute: async (
+        {
+          file_path,
+          offset,
+          limit,
+          pages,
+          allow_large,
+        }: {
+          file_path: string
+          offset?: number
+          limit?: number
+          pages?: string
+          allow_large?: boolean
+        },
+        options,
+      ): Promise<DualChannelToolResult<ReadOutput> | string> => {
         const state = toolFileState(context)
         const execution = context.execution
+        const signal = options?.abortSignal
+        const readText = async (
+          abs: string,
+          filePath: string,
+          worker?: ExecutionBackend,
+        ) => {
+          const read = textReadPolicy(
+            offset,
+            limit,
+            allow_large === true ? options?.experimental_context : undefined,
+          )
+          const result = worker
+            ? await worker.readTextRange(abs, read.range, signal)
+            : await readTextRange(abs, read.range, signal)
+          signal?.throwIfAborted()
+          const { mtimeMs, contentHash, ...lines } = result
+          const data = read.apply({ filePath, ...lines })
+          recordReadInState(
+            state,
+            abs,
+            data.file.content,
+            offset,
+            limit,
+            mtimeMs,
+            {
+              environmentId: worker?.environmentId,
+              contentHash,
+              isPartialView: data.file.truncatedByTokenCap,
+            },
+          )
+          return { data }
+        }
         // Local worker still has real disk mtime — use the FS path below for
         // dedup + images/PDF. Only remote environments use Worker RPC.
         // Agent-host harness files (tool-results, uploads, …) are not in the
@@ -116,7 +160,7 @@ export const definition: ToolDefinition = {
             try {
               const abs = execution.resolve(cwd, file_path)
               execution.assertInWorkspace(cwd, abs, 'read')
-              if (needsRemoteBytes(abs)) {
+              if (needsNonTextRead(abs)) {
                 const { output, followUpMessages } =
                   await readRemoteFileViaHost(execution, abs, file_path, {
                     offset,
@@ -135,26 +179,9 @@ export const definition: ToolDefinition = {
                 }
                 return { data: output, newMessages: followUpMessages }
               }
-              // Remote FS: no reliable local mtime — skip dedup; share slice/gates.
-              const text = await execution.readText(abs)
-              if (isBinaryText(text)) {
-                return `Error: binary file detected — cannot display ${file_path}`
-              }
-              const data = readTextFromString(text, file_path, {
-                offset,
-                limit,
-              })
-              recordReadInState(
-                state,
-                abs,
-                data.file.content,
-                offset,
-                limit,
-                0,
-                { environmentId: execution.environmentId, text },
-              )
-              return { data }
+              return await readText(abs, file_path, execution)
             } catch (err) {
+              signal?.throwIfAborted()
               return `Error: ${err instanceof Error ? err.message : String(err)}`
             }
           }
@@ -185,8 +212,9 @@ export const definition: ToolDefinition = {
         }
 
         try {
-          // Never pair the text with a newer timestamp from a concurrent save.
-          const { mtimeMs } = fs.statSync(resolved.abs)
+          if (!needsNonTextRead(resolved.abs)) {
+            return await readText(resolved.abs, resolved.displayPath)
+          }
           const { output, followUpMessages } = await readFileCore(
             cwd,
             file_path,
@@ -200,21 +228,12 @@ export const definition: ToolDefinition = {
               allowOutsideWorkspace: true,
             },
           )
-          if (output.type === 'text') {
-            recordReadInState(
-              state,
-              resolved.abs,
-              output.file.content,
-              offset,
-              limit,
-              mtimeMs,
-            )
-          }
           return {
             data: output,
             newMessages: followUpMessages,
           }
         } catch (err) {
+          signal?.throwIfAborted()
           const msg = err instanceof Error ? err.message : String(err)
           return `Error: ${msg}`
         }

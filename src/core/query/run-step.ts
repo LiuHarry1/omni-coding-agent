@@ -3,8 +3,11 @@ import {
   applyMicroCompactProjection,
   attachTokenUsage,
   compactIfNeeded,
+  compactionLimits,
+  tokenCountWithEstimation,
   toAttachedUsage,
 } from '../../services/compact/index.js'
+import { ReadBudget } from '../../utils/read/read-budget.js'
 import {
   checkResponseForCacheBreak,
   recordPromptState,
@@ -248,8 +251,13 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
 
   let streamingExecutor: StreamingToolExecutor | null = null
   const createStreamingExecutor = (): StreamingToolExecutor => {
+    // The current stream's final usage arrives after tool execution. Use the
+    // latest known usage plus subsequent active messages, including on retries.
+    const { threshold } = compactionLimits(compaction, provider)
+    const used = tokenCountWithEstimation(activeModelMessages).total
     const toolUseContext: ToolUseContext = {
       tools: executors,
+      readBudget: new ReadBudget(threshold - used),
       wire,
       sessionId,
       logLabel,

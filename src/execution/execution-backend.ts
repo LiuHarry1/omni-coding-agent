@@ -3,6 +3,10 @@
  */
 import type { EnvironmentId, FsPort } from './types.js'
 import type { ShellKind } from '../utils/shell/spawn-shell.js'
+import type {
+  TextRange,
+  TextRangeResult,
+} from '../utils/read/read-text-range.js'
 
 export type ExecResult = {
   stdout: string
@@ -24,6 +28,11 @@ export interface ExecutionBackend {
     access: 'read' | 'write',
   ): void
   readText(absPath: string): Promise<string>
+  readTextRange(
+    absPath: string,
+    range: TextRange,
+    signal?: AbortSignal,
+  ): Promise<TextRangeResult>
   /** Rejects when the file is larger than `maxBytes`. */
   readBytes(absPath: string, maxBytes: number): Promise<Buffer>
   /** A hash requires a matching version; null means create exclusively. */

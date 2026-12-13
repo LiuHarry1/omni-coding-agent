@@ -7,6 +7,7 @@
  */
 
 import type { ShellKind } from '../utils/shell/spawn-shell.js'
+import type { TextRange } from '../utils/read/read-text-range.js'
 
 export type PermissionDecision =
   | { behavior: 'allow'; updatedInput?: Record<string, unknown> }
@@ -15,6 +16,8 @@ export type PermissionDecision =
 /** Filesystem / shell ops executed inside the Worker. */
 export type WorkerFsOp =
   | { op: 'readText'; path: string }
+  | { op: 'readTextRange'; path: string; range: TextRange }
+  | { op: 'read_cancel'; targetRequestId: string }
   /** Raw bytes as base64 (NDJSON carries strings only); rejects above maxBytes. */
   | { op: 'readBytes'; path: string; maxBytes: number }
   | { op: 'writeText'; path: string; content: string }

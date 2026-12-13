@@ -26,6 +26,8 @@ export function projectReadWireDetails(output: unknown): ReadOutput | unknown {
           numLines: out.file.numLines,
           startLine: out.file.startLine,
           totalLines: out.file.totalLines,
+          ...(out.file.truncatedByTokenCap && { truncatedByTokenCap: true }),
+          ...(out.file.truncatedMidLine && { truncatedMidLine: true }),
         },
       }
     case 'image':

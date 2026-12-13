@@ -167,6 +167,26 @@ describe('read snapshots after compaction', () => {
     },
   )
 
+  it('never promotes an automatic excerpt into an editable snapshot', async () => {
+    const file = read('excerpt.ts', 'page')
+    recordReadInState(state, file, 'page', 1, undefined, undefined, {
+      isPartialView: true,
+    })
+    expect(shouldDedupRead(state, file, 1, undefined)).toBe(false)
+    expect(editConflict(state, file, 'page')).toContain('Read the file')
+    expect(
+      await write.validateInput!(
+        { file_path: file, content: 'replacement' },
+        { cwd, context },
+      ),
+    ).toMatchObject({ result: false })
+    const result = await compact()
+    expect(result.source).toBe('full')
+    expect(state.has(file)).toBe(false)
+    recordReadInState(state, file, 'page', 1, 1)
+    expect(editConflict(state, file, 'page')).toBeUndefined()
+  })
+
   it('deduplicates a real Read after micro evicts its result and full compaction restores it', async () => {
     vi.stubEnv('COMPACT_MICRO_KEEP', '1')
     const file = read('first.ts', 'first file')

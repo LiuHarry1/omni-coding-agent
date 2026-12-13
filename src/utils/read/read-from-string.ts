@@ -1,9 +1,10 @@
 /**
- * Slice an in-memory text buffer into Read Out (raw lines, dual-channel).
- * Shared by local disk reads and remote/SSH `readText` paths.
+ * Apply the model's token budget to a selected text range. Legacy attachment
+ * readers below still have their own line limit and never return tool pages.
  */
 import * as path from 'path'
 import {
+  bytesPerTokenForFileType,
   roughTokenCountEstimation,
   roughTokenCountEstimationForFileType,
 } from '../../services/tokenEstimation.js'
@@ -61,8 +62,57 @@ function boundaryOrRawText(
   }
 }
 
+function charsPerToken(displayPath: string): number {
+  return bytesPerTokenForFileType(
+    path.extname(displayPath).toLowerCase().slice(1),
+  )
+}
+
+export function estimateReadTokens(
+  file: ReadTextOutput['file'],
+  extraChars: number,
+): number {
+  return Math.ceil(
+    (file.content.length + extraChars) / charsPerToken(file.filePath),
+  )
+}
+
+/** Only a whole-file request may be substituted with a partial first page. */
+export function firstPage(
+  file: ReadTextOutput['file'],
+  tokens: number,
+): ReadTextOutput {
+  const cap = DEFAULT_FILE_READ_MAX_TOKENS
+  const { content, totalLines } = file
+  let n = Math.max(1, Math.floor(((totalLines * cap) / tokens) * 0.85))
+  // Invert the same fixed-ratio estimator used by estimateReadTokens. Only
+  // split a bounded prefix, including the newline after the last allowed char.
+  const charLimit = cap * charsPerToken(file.filePath)
+  const lines = content.slice(0, charLimit + 1).split('\n', n + 1)
+  const complete = lines.length - 1
+  while (n > complete && n > 1) n = Math.max(1, Math.floor(n * 0.7))
+  let prefix: string
+  if (complete > 0) {
+    prefix = lines.slice(0, n).join('\n')
+  } else {
+    // A single long line cannot be paged by line number.
+    let cut = Math.floor(charLimit * 0.85)
+    if (/[\uD800-\uDBFF]/.test(content.charAt(cut - 1))) cut--
+    prefix = content.slice(0, cut)
+  }
+  return {
+    type: 'text',
+    file: {
+      ...file,
+      content: prefix,
+      numLines: n,
+      truncatedByTokenCap: true,
+      ...(!complete && { truncatedMidLine: true }),
+    },
+  }
+}
+
 function assertOutputTokenBudget(content: string, displayPath: string): void {
-  if (!content) return
   const ext = path.extname(displayPath).toLowerCase().slice(1)
   const tokens = roughTokenCountEstimationForFileType(content, ext)
   if (tokens > DEFAULT_FILE_READ_MAX_TOKENS) {

@@ -2,12 +2,14 @@ import type { ConcurrencyPolicyFn } from '../concurrency-policy.js'
 import type { AnyTool, ToolDefinition } from '../types.js'
 import type { HookRunner } from '../hooks/hooks.js'
 import type { WireEmitter } from '../wire-emitter.js'
+import type { ReadBudget } from '../../utils/read/read-budget.js'
 
 /**
  * Per-turn tool execution context.
  */
 export interface ToolUseContext {
   tools: Record<string, AnyTool>
+  readBudget?: ReadBudget
   wire: WireEmitter
   sessionId?: string
   logLabel?: string

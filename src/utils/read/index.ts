@@ -350,7 +350,7 @@ export function formatReadOutputAsToolString(output: ReadOutput): string {
     case 'file_unchanged':
       return FILE_UNCHANGED_STUB
     case 'text':
-      if (!output.file.content) {
+      if (output.file.numLines === 0) {
         return formatTextReadBoundaryReminder(output.file)
       }
       return formatTextReadForModel(output.file)

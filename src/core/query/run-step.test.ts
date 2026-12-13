@@ -16,6 +16,7 @@ import type { IProvider } from '../../services/llm/types.js'
 import { registerSessionLocation } from '../../session/paths.js'
 import { sessionToUIMessages } from '../../server/session-ui.js'
 import { definition as writeFile } from '../../tools/FileWriteTool/FileWriteTool.js'
+import { definition as readFile } from '../../tools/FileReadTool/FileReadTool.js'
 import { instantiateTool } from '../tool-definition.js'
 import type { Message } from '../types.js'
 import { noopWireEmitter } from '../wire-emitter.js'
@@ -99,6 +100,68 @@ function stepArgs(
   }
   return { args, requests, messages }
 }
+
+it('shares allow_large only within one model response, including after an API retry', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'read-room-'))
+  vi.stubEnv('COMPACT_THRESHOLD_OVERRIDE', '67000')
+  try {
+    const files = ['a.txt', 'b.txt']
+    for (const name of files)
+      fs.writeFileSync(path.join(dir, name), 'x'.repeat(120_000))
+    let calls = 0
+    const { args, requests } = stepArgs(
+      () => {
+        if (++calls === 1)
+          throw refusal('max_tokens: 65536 > 32000, the maximum for this model')
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'stream-start', warnings: [] },
+              ...files.map(name => ({
+                type: 'tool-call',
+                toolCallId: name,
+                toolName: 'Read',
+                input: JSON.stringify({
+                  file_path: name,
+                  allow_large: true,
+                  limit: 1,
+                }),
+              })),
+              {
+                type: 'finish',
+                finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+                usage,
+              },
+            ] as never,
+          }),
+        }
+      },
+      {
+        maxOutputTokensOverride: 65_536,
+        tools: {
+          Read: instantiateTool(readFile, dir, {
+            eventBus: new EventBus(),
+            wire: noopWireEmitter,
+          }),
+        },
+        concurrencyPolicy: () => true,
+        getToolDefinition: () => readFile,
+      },
+    )
+    const result = await runStep(args)
+    expect(requests).toHaveLength(2)
+    expect(result.toolResults.filter(r => !r.isError)).toHaveLength(1)
+    expect(result.toolResults.find(r => r.isError)?.result).toContain('tokens')
+    expect(args.messages.map(m => 'role' in m && m.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+    ])
+  } finally {
+    vi.unstubAllEnvs()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 describe('query with a missing tool call', () => {
   it('retries a finish-only SDK stream in the same step and executes the recovered call once', async () => {

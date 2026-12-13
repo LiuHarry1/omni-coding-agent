@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readTextRange } from '../utils/read/read-text-range.js'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -92,6 +94,51 @@ describePosix('real Worker process cancellation', () => {
     }
     fs.rmSync(dir, { recursive: true, force: true })
   })
+
+  it('reads only a 100-line window of a 100 MiB log and cancels a sibling scan', async () => {
+    const file = path.join(dir, 'large.log')
+    const line = 'x'.repeat(127)
+    const block = (line + '\n').repeat(8192)
+    const hash = createHash('sha256')
+    for (let i = 0; i < 100; i++) {
+      fs.appendFileSync(file, block)
+      hash.update(block)
+    }
+    const range = { offset: 500_000, limit: 100, maxBytes: 16_384 }
+    const controller = new AbortController()
+    const frames: RuntimeServerMessage[] = []
+    const off = port.onMessage(msg => {
+      if (msg.type === 'fs_op_result') frames.push(msg)
+    })
+    const cancelled = backend.readTextRange(file, range, controller.signal)
+    const remote = backend.readTextRange(file, range)
+    controller.abort()
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+    const result = await remote
+    off()
+    expect(frames).toContainEqual(
+      expect.objectContaining({
+        ok: true,
+        data: { acknowledged: true, found: true },
+      }),
+    )
+    expect(frames).toContainEqual(
+      expect.objectContaining({
+        ok: false,
+        error: expect.stringMatching(/abort/i),
+      }),
+    )
+    expect(result).toEqual(await readTextRange(file, range))
+    expect(result).toMatchObject({
+      content: Array(100).fill(line).join('\n'),
+      numLines: 100,
+      startLine: 500_000,
+      totalLines: 819_201,
+      contentHash: hash.digest('base64url'),
+    })
+    expect(JSON.stringify(result).length).toBeLessThan(range.maxBytes)
+    await expect(port.health()).resolves.toBe('ok')
+  }, 20_000)
 
   it('kills a foreground command tree and acknowledges an already-finished target', async () => {
     const pidFile = path.join(dir, 'foreground.pid')

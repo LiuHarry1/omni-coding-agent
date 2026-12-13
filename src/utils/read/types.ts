@@ -8,6 +8,8 @@ export type ReadTextOutput = {
     numLines: number
     startLine: number
     totalLines: number
+    truncatedByTokenCap?: boolean
+    truncatedMidLine?: boolean
   }
 }
 
@@ -88,6 +90,8 @@ export const ReadOutputSchema = z.discriminatedUnion('type', [
       numLines: z.number(),
       startLine: z.number(),
       totalLines: z.number(),
+      truncatedByTokenCap: z.boolean().optional(),
+      truncatedMidLine: z.boolean().optional(),
     }),
   }),
   z.object({

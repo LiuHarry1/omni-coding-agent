@@ -16,7 +16,6 @@ import {
   PDF_TARGET_RAW_SIZE,
 } from '../../constants/api_limits.js'
 import { ATTACHMENT_MAX_BYTES } from '../../constants/attachment-types.js'
-import { isBinaryContent } from '../../constants/files.js'
 import { getScratchDataDir } from '../../session/paths.js'
 import type { ExecutionBackend } from '../../execution/execution-backend.js'
 import { saveChatAttachment } from '../chat-uploads.js'
@@ -27,22 +26,12 @@ import {
 } from './index.js'
 import { fileExtension } from './read-text.js'
 
-const BINARY_SNIFF_CHARS = 8192
-
-/** True when Read must fetch raw bytes instead of UTF-8 text. */
-export function needsRemoteBytes(absPath: string): boolean {
+/** Files that use the media/notebook reader instead of text ranges. */
+export function needsNonTextRead(absPath: string): boolean {
   const ext = fileExtension(absPath)
   return (
     isImageExtension(ext) || isPdfExtension(ext) || isNotebookExtension(ext)
   )
-}
-
-/**
- * `readText` already decoded the bytes; NUL and C0 control characters survive
- * UTF-8 decoding unchanged, so the local byte sniff still applies.
- */
-export function isBinaryText(text: string): boolean {
-  return isBinaryContent(Buffer.from(text.slice(0, BINARY_SNIFF_CHARS), 'utf8'))
 }
 
 function maxRemoteBytes(ext: string): number {

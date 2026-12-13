@@ -2,6 +2,11 @@
  * ExecutionBackend over RuntimePort fs_op / lsp_op RPC (isomorphic Worker).
  */
 import * as path from 'path'
+import { randomUUID } from 'node:crypto'
+import type {
+  TextRange,
+  TextRangeResult,
+} from '../utils/read/read-text-range.js'
 import type { RuntimePort } from './types.js'
 import type { WorkerFsOp, WorkerLspOp } from './runtime-protocol.js'
 import type { ExecResult, ExecutionBackend } from './execution-backend.js'
@@ -143,12 +148,15 @@ export class WorkerExecutionBackend implements ExecutionBackend {
     }
   }
 
-  private sendExecCancel(targetRequestId: string): void {
+  private sendCancel(
+    targetRequestId: string,
+    op: 'exec_cancel' | 'read_cancel',
+  ): void {
     try {
       this.runtime.send({
         type: 'fs_op',
         requestId: `fs-${++this.seq}-${Date.now()}`,
-        op: { op: 'exec_cancel', targetRequestId },
+        op: { op, targetRequestId },
       })
     } catch (err) {
       this.failChannel(err instanceof Error ? err.message : String(err))
@@ -161,7 +169,14 @@ export class WorkerExecutionBackend implements ExecutionBackend {
     timeoutMs = 180_000,
     signal?: AbortSignal,
   ): Promise<T> {
-    const requestId = `fs-${++this.seq}-${Date.now()}`
+    // Forked backends share a port, but not their sequence counters.
+    const requestId = `fs-${randomUUID()}`
+    const cancel =
+      op.op === 'exec'
+        ? 'exec_cancel'
+        : op.op === 'readTextRange'
+          ? 'read_cancel'
+          : undefined
     return new Promise<T>((resolve, reject) => {
       if (this.channelFailure) {
         reject(this.channelFailure)
@@ -176,19 +191,22 @@ export class WorkerExecutionBackend implements ExecutionBackend {
       }
       const timer = setTimeout(() => {
         if (!this.pending.has(requestId)) return
-        if (sent && op.op === 'exec' && !cancellationTimer) {
-          this.sendExecCancel(requestId)
+        if (sent && cancel && !cancellationTimer) {
+          this.sendCancel(requestId, cancel)
         }
         this.timeOutRequest(requestId, `Worker fs_op timed out: ${op.op}`)
       }, timeoutMs)
       const onAbort = () => {
-        if (!sent || op.op !== 'exec' || !this.pending.has(requestId)) return
+        if (!sent || !cancel || !this.pending.has(requestId)) return
         if (cancellationTimer) return
         cancellationTimer = setTimeout(() => {
-          this.timeOutRequest(requestId, 'Worker exec cancellation timed out')
+          this.timeOutRequest(
+            requestId,
+            `Worker ${op.op} cancellation timed out`,
+          )
         }, 5_000)
         cancellationTimer.unref?.()
-        this.sendExecCancel(requestId)
+        this.sendCancel(requestId, cancel)
       }
       signal?.addEventListener('abort', onAbort, { once: true })
       this.pending.set(requestId, {
@@ -289,6 +307,35 @@ export class WorkerExecutionBackend implements ExecutionBackend {
 
   async readText(absPath: string): Promise<string> {
     return this.requestFs<string>({ op: 'readText', path: absPath })
+  }
+
+  async readTextRange(
+    absPath: string,
+    range: TextRange,
+    signal?: AbortSignal,
+  ): Promise<TextRangeResult> {
+    signal?.throwIfAborted()
+    try {
+      const result = await this.requestFs<TextRangeResult>(
+        { op: 'readTextRange', path: absPath, range },
+        undefined,
+        signal,
+      )
+      signal?.throwIfAborted()
+      return result
+    } catch (err) {
+      signal?.throwIfAborted()
+      if (
+        err instanceof Error &&
+        /unknown op.*readTextRange/i.test(err.message)
+      ) {
+        throw new Error(
+          'Worker does not support readTextRange. Upgrade the Worker to read text files.',
+          { cause: err },
+        )
+      }
+      throw err
+    }
   }
 
   async readBytes(absPath: string, maxBytes: number): Promise<Buffer> {

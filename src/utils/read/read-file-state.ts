@@ -80,7 +80,7 @@ export function editConflict(
     entry.environmentId !== environmentId ||
     entry.isPartialView
   ) {
-    return 'Error: Read the file before modifying it. A change notification or truncated attachment is not a Read.'
+    return 'Error: Read the file before modifying it. A change notification, truncated attachment or automatic excerpt is not a Read. Read the target range with offset and limit or read the entire file.'
   }
   // Stat after reading the text. A worker provides the full text but no mtime.
   if (environmentId === undefined) {
@@ -119,7 +119,12 @@ export function shouldDedupRead(
 ): boolean {
   if (!readFileState) return false
   const existing = readFileState.get(absPath)
-  if (!existing || existing.environmentId || existing.offset === undefined)
+  if (
+    !existing ||
+    existing.isPartialView ||
+    existing.environmentId ||
+    existing.offset === undefined
+  )
     return false
   if (!rangeEquals(existing, offset, limit)) return false
   try {
@@ -138,7 +143,12 @@ export function recordReadInState(
   offset: number | undefined,
   limit: number | undefined,
   mtimeMs?: number,
-  remote?: { environmentId: string; text: string },
+  snapshot?: {
+    environmentId?: string
+    text?: string
+    contentHash?: string
+    isPartialView?: boolean
+  },
 ): void {
   if (!readFileState) return
   let ts = mtimeMs
@@ -151,8 +161,14 @@ export function recordReadInState(
   }
   const entry: ReadFileStateEntry = {
     content,
-    contentHash: contentHash(remote?.text ?? content),
-    environmentId: remote?.environmentId,
+    // No usable edit or compaction snapshot for an automatic excerpt.
+    ...(snapshot?.isPartialView
+      ? { isPartialView: true }
+      : {
+          contentHash:
+            snapshot?.contentHash ?? contentHash(snapshot?.text ?? content),
+        }),
+    environmentId: snapshot?.environmentId,
     timestamp: Math.floor(ts),
     offset: normalizeReadOffset(offset),
     limit,
