@@ -563,33 +563,30 @@ describe('query loop: hooks', () => {
         checkpoints.push(messages.length)
       },
     })
-    h.scriptSteps([
-      { text: 'Checking.', missingToolCall: true },
-      { text: 'Still checking.', missingToolCall: true },
-    ])
+    h.scriptSteps(Array(3).fill({ missingToolCall: true }))
 
     const result = await query(h.options)
 
     expect(result.reason).toBe('error')
     expect(result.terminal.reason).toBe('model_error')
-    expect(result.transitions).toEqual([{ reason: 'malformed_tool_use_retry' }])
-    expect(h.deps.runStep).toHaveBeenCalledTimes(2)
+    expect(result.transitions).toEqual([
+      { reason: 'malformed_tool_use_retry' },
+      { reason: 'malformed_tool_use_retry' },
+    ])
+    expect(h.deps.runStep.mock.calls.map(([a]) => a.step)).toEqual([0, 0, 0])
     expect(h.deps.forceFinalAnswerOnMaxSteps).not.toHaveBeenCalled()
     expect(seenActive).toEqual([])
-    expect(checkpoints).toEqual([3, 4])
-    expect(result.finalText).toBe('Still checking.')
+    expect(checkpoints).toEqual([2, 3, 3])
+    expect(result.finalText).toBe('')
+    const reminder = {
+      role: 'user',
+      isMeta: true,
+      uuid: expect.any(String),
+      content: expect.stringContaining('<system-reminder>'),
+    }
     expect(result.messages.slice(1)).toMatchObject([
-      { role: 'assistant', content: [{ type: 'text', text: 'Checking.' }] },
-      {
-        role: 'user',
-        isMeta: true,
-        uuid: expect.any(String),
-        content: expect.stringContaining('retry'),
-      },
-      {
-        role: 'assistant',
-        content: [{ type: 'text', text: 'Still checking.' }],
-      },
+      reminder,
+      reminder,
       {
         attachment: { type: 'turn_error', message: h.resultEvents()[0]!.error },
       },
@@ -597,8 +594,28 @@ describe('query loop: hooks', () => {
     expect(h.resultEvents()).toEqual([
       expect.objectContaining({
         subtype: 'error',
-        error: expect.stringContaining('both attempts'),
+        error: expect.stringContaining('2 retries'),
       }),
+    ])
+  })
+
+  it('does not replenish missing-call retries on an empty reply or output truncation', async () => {
+    const h = createQueryHarness({ expectVisibleResponse: true })
+    h.scriptSteps([
+      { missingToolCall: true },
+      { emptyResponse: true },
+      { missingToolCall: true },
+      { text: 'Partial', truncated: true },
+      { missingToolCall: true },
+    ])
+    const result = await query(h.options)
+    expect(result.terminal.reason).toBe('model_error')
+    expect(result.finalText).toBe('Partial')
+    expect(result.transitions).toEqual([
+      { reason: 'malformed_tool_use_retry' },
+      { reason: 'empty_response_retry' },
+      { reason: 'malformed_tool_use_retry' },
+      { reason: 'max_output_tokens_recovery', attempt: 1 },
     ])
   })
 

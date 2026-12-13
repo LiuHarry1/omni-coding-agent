@@ -35,8 +35,11 @@ const usage = {
   outputTokens: { total: 1, text: 1, reasoning: 0 },
 }
 
-/** A model stream that says `text` and stops. */
-function textStream(text: string) {
+/** A model stream with text but no tool blocks. */
+function textStream(
+  text: string,
+  finishReason = { unified: 'stop', raw: 'stop' },
+) {
   return {
     stream: simulateReadableStream({
       chunks: [
@@ -46,7 +49,7 @@ function textStream(text: string) {
         { type: 'text-end', id: 't1' },
         {
           type: 'finish',
-          finishReason: { unified: 'stop', raw: 'stop' },
+          finishReason,
           usage,
         },
       ] as never,
@@ -263,7 +266,9 @@ describe('query with an empty response', () => {
 })
 
 describe('query with a missing tool call', () => {
-  it('retries a finish-only SDK stream in the same step and executes the recovered call once', async () => {
+  const toolFinish = { unified: 'tool-calls', raw: 'tool_use' }
+
+  it('recovers on the third request and resets the retry budget after executing the tool once', async () => {
     const execute = vi.fn(async () => 'file contents')
     const tools = {
       Read: tool({
@@ -275,12 +280,14 @@ describe('query with a missing tool call', () => {
     let attempt = 0
     const { args, requests } = stepArgs(() => {
       attempt++
-      if (attempt > 2) return textStream('Done.')
+      if (attempt > 5) return textStream('Done.')
+      if (attempt !== 1 && attempt !== 3)
+        return textStream(`Failed preamble ${attempt}`, toolFinish)
       return {
         stream: simulateReadableStream({
           chunks: [
             { type: 'stream-start', warnings: [] },
-            ...(attempt === 2
+            ...(attempt === 3
               ? [
                   {
                     type: 'tool-call',
@@ -292,7 +299,7 @@ describe('query with a missing tool call', () => {
               : []),
             {
               type: 'finish',
-              finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+              finishReason: toolFinish,
               usage,
             },
           ] as never,
@@ -311,14 +318,43 @@ describe('query with a missing tool call', () => {
     expect(result.finalText).toBe('Done.')
     expect(result.transitions).toEqual([
       { reason: 'malformed_tool_use_retry' },
+      { reason: 'malformed_tool_use_retry' },
       { reason: 'next_turn' },
+      { reason: 'malformed_tool_use_retry' },
+      { reason: 'malformed_tool_use_retry' },
     ])
-    expect(h.deps.runStep.mock.calls.map(([a]) => a.step)).toEqual([0, 0, 1])
-    expect(requests).toHaveLength(3)
+    expect(h.deps.runStep.mock.calls.map(([a]) => a.step)).toEqual([
+      0, 0, 0, 1, 1, 1,
+    ])
+    expect(requests).toHaveLength(6)
     expect(JSON.stringify(requests[1]!.prompt)).toContain('Please retry')
+    expect(JSON.stringify(requests[5]!.prompt)).toContain('file contents')
+    expect(JSON.stringify(requests)).not.toContain('Failed preamble')
+    expect(JSON.stringify(result.messages)).not.toContain('Failed preamble')
+    expect(JSON.stringify(h.events)).toContain('Failed preamble 2')
     expect(execute).toHaveBeenCalledTimes(1)
     expect(h.deps.postTurn).toHaveBeenCalledTimes(2)
     expect(h.resultEvents()).toHaveLength(1)
+  })
+
+  it('never returns failed preambles or a previous answer on exhaustion', async () => {
+    const { args, requests } = stepArgs(() =>
+      textStream('Checking.', toolFinish),
+    )
+    const h = createQueryHarness({
+      provider: args.provider,
+      messages: [
+        { role: 'user', content: 'first' },
+        { role: 'assistant', content: [{ type: 'text', text: 'Old answer' }] },
+        { role: 'user', content: 'second' },
+      ],
+    })
+    h.deps.runStep.mockImplementation(runStep)
+    const result = await query(h.options)
+    expect(requests).toHaveLength(3)
+    expect(result.terminal.reason).toBe('model_error')
+    expect(result.finalText).toBe('')
+    expect(JSON.stringify(result.messages)).not.toContain('Checking.')
   })
 })
 

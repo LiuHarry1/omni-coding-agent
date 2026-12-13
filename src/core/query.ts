@@ -59,6 +59,8 @@ import {
   takeQueuedCommands,
 } from '../utils/attachments/queued-commands.js'
 
+const MALFORMED_TOOL_RETRY_LIMIT = 2
+
 /** Plan approved — any of these in the same turn counts as implementation started. */
 const PLAN_IMPLEMENTATION_TOOLS = new Set([
   WRITE_FILE_TOOL_NAME,
@@ -295,6 +297,8 @@ export async function* queryEvents(
 
   const dumpPrompts = createDumpRecorder(sessionId, logLabel)
   let autoCompactTracking = createAutoCompactTracking()
+  // Only a completed tool round replenishes these independent retry budgets.
+  let malformedToolRetries = 0
   let retriedEmptyResponse = false
 
   let state: State = {
@@ -413,12 +417,9 @@ export async function* queryEvents(
   }
 
   // Preserve the valid transcript prefix, including any completed tool pairs.
-  async function* finishModelError(error: string, fallbackText: string) {
+  async function* finishModelError(error: string, text: string) {
     await onStepCommitted?.(messages)
-    return yield* finish(
-      { reason: 'model_error', error },
-      extractPartialResult(messages) ?? fallbackText,
-    )
+    return yield* finish({ reason: 'model_error', error }, text)
   }
 
   try {
@@ -630,7 +631,8 @@ export async function* queryEvents(
         return yield* finishModelError(
           stepResult.completionError ??
             'Upstream stream ended before the response completed.',
-          priorText || stepResult.text || '',
+          extractPartialResult(messages) ??
+            (priorText || stepResult.text || ''),
         )
       }
 
@@ -653,7 +655,10 @@ export async function* queryEvents(
       const { toolCalls } = stepResult
       const emptyResponse =
         opts.expectVisibleResponse && stepResult.emptyResponse
-      const finalText = emptyResponse ? priorText : stepResult.text || priorText
+      const finalText =
+        emptyResponse || stepResult.missingToolCall
+          ? priorText
+          : stepResult.text || priorText
       const outputCapRejected =
         !fellBack &&
         (capRejectedBefore || stepResult.outputCapRejected === true)
@@ -684,14 +689,18 @@ export async function* queryEvents(
               '[Your previous response had no visible output. Please continue and produce a user-visible response.]',
             ),
           )
-        } else if (transition?.reason === 'malformed_tool_use_retry') {
-          return yield* finishModelError(
-            'The model reported a tool call but returned none on both attempts.',
-            finalText,
-          )
         } else {
+          if (malformedToolRetries >= MALFORMED_TOOL_RETRY_LIMIT) {
+            return yield* finishModelError(
+              `The model reported a tool call but returned none after ${MALFORMED_TOOL_RETRY_LIMIT} retries.`,
+              priorText,
+            )
+          }
+          malformedToolRetries++
           appendMetaMessage(
-            'Your tool call was missing. Please retry with a complete tool call.',
+            wrapInSystemReminder(
+              'The previous response failed to produce a valid tool call. Please retry the tool call now.',
+            ),
           )
         }
         await onStepCommitted?.(messages)
@@ -699,7 +708,9 @@ export async function* queryEvents(
         state = {
           ...nextStep,
           turnCount,
-          maxOutputTokensRecoveryCount,
+          maxOutputTokensRecoveryCount: retryEmpty
+            ? maxOutputTokensRecoveryCount
+            : 0,
           maxOutputTokensOverride:
             retryEmpty && !fellBack && !outputCapRejected
               ? maxOutputTokensOverride
@@ -865,6 +876,7 @@ Do not reply with a summary or status update only -- call TodoWrite, Write, Edit
       }
 
       // One completed tool round, regardless of parallel calls or request retries.
+      malformedToolRetries = 0
       retriedEmptyResponse = false
       if (autoCompactTracking.turnsSinceCompact !== undefined) {
         autoCompactTracking.turnsSinceCompact++

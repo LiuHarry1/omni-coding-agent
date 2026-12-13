@@ -126,7 +126,7 @@ describe('query output-limit truncation recovery', () => {
     expect(todoUpdates).toHaveLength(1)
   })
 
-  it('keeps the recovery count but clears the raised cap on a missing-call retry', async () => {
+  it('starts a fresh output recovery and clears the raised cap on a missing-call retry', async () => {
     const { result, overrides } = await run(
       [
         truncatedText('a'),
@@ -140,7 +140,7 @@ describe('query output-limit truncation recovery', () => {
     expect(result.transitions).toEqual([
       recovery(1),
       { reason: 'malformed_tool_use_retry' },
-      recovery(2),
+      recovery(1),
     ])
     expect(overrides).toEqual([undefined, 65_536, undefined, 65_536])
   })

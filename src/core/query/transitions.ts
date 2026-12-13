@@ -1,7 +1,7 @@
 /** Why the query loop went around again. Names follow Claude Code's queryLoop. */
 export type Continue =
   | { reason: 'next_turn' }
-  /** Ask for a missing tool call once without consuming another step. */
+  /** Ask for a missing tool call without consuming another step. */
   | { reason: 'malformed_tool_use_retry' }
   | { reason: 'empty_response_retry' }
   | { reason: 'max_output_tokens_recovery'; attempt: number }

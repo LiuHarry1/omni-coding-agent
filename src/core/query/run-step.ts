@@ -408,9 +408,12 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
           ;(m as AssistantMessage).timestamp = receivedAt
         }
       }
-      // Keep usage and diagnostics, but don't turn a reasoning-only attempt
-      // into assistant text when the next request is prepared.
-      if (!(args.expectVisibleResponse && stepResult.emptyResponse)) {
+      // The wire already saw any preamble. Keep usage and diagnostics, but
+      // don't feed a failed tool turn or an empty answer back to the model.
+      if (
+        !stepResult.missingToolCall &&
+        !(args.expectVisibleResponse && stepResult.emptyResponse)
+      ) {
         messages.push(...sdkMessages)
         ensureMessageUuids(sdkMessages)
       }
