@@ -1,5 +1,5 @@
 import { APICallError, RetryError } from 'ai'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   isRetryableRequestError,
   retryAfterMs,
@@ -57,10 +57,29 @@ describe('isRetryableRequestError', () => {
 })
 
 describe('retry delay', () => {
-  it('waits as long as retry-after asks', () => {
+  it('honors a server delay longer than the local backoff', () => {
     expect(retryAfterMs(apiError(429, { 'retry-after': '7' }))).toBe(7_000)
     expect(retryAfterMs(apiError(429, { 'retry-after-ms': '250' }))).toBe(250)
     expect(retryDelayMs(1, apiError(429, { 'retry-after': '3' }))).toBe(3_000)
+    expect(retryDelayMs(1, apiError(503, { 'Retry-After': '120' }))).toBe(
+      120_000,
+    )
+  })
+
+  it('keeps jittered backoff even with a short or invalid server delay', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    try {
+      for (const value of ['0', '1', '-1', 'invalid']) {
+        expect(retryDelayMs(2, apiError(429, { 'retry-after': value }))).toBe(
+          1_125,
+        )
+      }
+      expect(retryDelayMs(4, apiError(503, { 'retry-after-ms': '250' }))).toBe(
+        4_500,
+      )
+    } finally {
+      random.mockRestore()
+    }
   })
 
   it('backs off exponentially with jitter, capped at 32s', () => {

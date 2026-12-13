@@ -80,6 +80,7 @@ import {
 } from './helpers.js'
 import {
   MAX_REQUEST_RETRIES,
+  MAX_RETRY_WAIT_MS,
   isRetryableRequestError,
   retryDelayMs,
   sleep,
@@ -638,21 +639,21 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         streamingExecutor = createStreamingExecutor()
         continue
       }
-      if (
-        transientAttempt < MAX_REQUEST_RETRIES &&
-        isRetryableRequestError(err)
-      ) {
+      const message = err instanceof Error ? err.message : String(err)
+      const backoffMs =
+        transientAttempt < MAX_REQUEST_RETRIES && isRetryableRequestError(err)
+          ? Math.ceil(retryDelayMs(transientAttempt + 1, err))
+          : undefined
+      if (backoffMs !== undefined && backoffMs <= MAX_RETRY_WAIT_MS) {
         transientAttempt++
-        const backoffMs = Math.round(retryDelayMs(transientAttempt, err))
-        const errMsg = err instanceof Error ? err.message : String(err)
         console.warn(
-          `[${agentLogTag(logLabel)}] step ${step} request failed (attempt ${transientAttempt}/${MAX_REQUEST_RETRIES}), retrying in ${backoffMs}ms: ${errMsg}`,
+          `[${agentLogTag(logLabel)}] step ${step} request failed (attempt ${transientAttempt}/${MAX_REQUEST_RETRIES}), retrying in ${backoffMs}ms: ${message}`,
         )
         eventBus.emit('transient_retry', {
           attempt: transientAttempt,
           max: MAX_REQUEST_RETRIES,
           backoffMs,
-          error: errMsg,
+          error: message,
         })
         wire.turnState(
           'requesting',
@@ -665,8 +666,11 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         streamingExecutor = createStreamingExecutor()
         continue
       }
-      const message = err instanceof Error ? err.message : String(err)
-      if (raisedOutputCap !== undefined && isInvalidRequestError(err)) {
+      if (
+        backoffMs === undefined &&
+        raisedOutputCap !== undefined &&
+        isInvalidRequestError(err)
+      ) {
         console.warn(
           `[${agentLogTag(logLabel)}] step ${step} request refused with maxOutputTokens=${raisedOutputCap} -> retrying at the default. ` +
             `If this repeats, lower maxOutputTokens for this model in settings.json. ${message}`,
@@ -685,8 +689,12 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         err instanceof Error && err.cause instanceof Error
           ? ` (${err.cause.message})`
           : ''
+      const hint =
+        backoffMs !== undefined
+          ? `Automatic retry skipped: the server requested a delay of ${backoffMs / 1000}s, exceeding the ${MAX_RETRY_WAIT_MS / 1000}s limit.`
+          : 'Try again or check your proxy logs.'
       console.error(
-        `[${agentLogTag(logLabel)}] step ${step} failed: ${message}${cause}`,
+        `[${agentLogTag(logLabel)}] step ${step} failed: ${message}${cause}. ${hint}`,
       )
       // The caller ends the turn and reports this; nothing was committed.
       return {
@@ -694,7 +702,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         toolCalls: [],
         toolResults: [],
         completedCleanly: false,
-        completionError: `Upstream stream failed: ${message}${cause}. Try again or check your proxy logs.`,
+        completionError: `Upstream stream failed: ${message}${cause}. ${hint}`,
         ...requestOutcome(),
       }
     }

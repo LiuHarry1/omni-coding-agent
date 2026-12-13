@@ -2,6 +2,8 @@ import { isTransientStreamError } from '../../core/stream-errors.js'
 
 /** Retries of one model request before its error is reported. */
 export const MAX_REQUEST_RETRIES = 10
+/** A longer wait ends the request; never retry sooner than the server allows. */
+export const MAX_RETRY_WAIT_MS = 60_000
 const BASE_DELAY_MS = 500
 const MAX_DELAY_MS = 32_000
 
@@ -62,14 +64,13 @@ export function isRetryableRequestError(err: unknown): boolean {
 }
 
 /**
- * Wait before retry `attempt` (1-based): what the server asked for, else
- * exponential backoff capped at 32s plus up to 25% jitter.
+ * Wait before retry `attempt` (1-based). Retry-After is a lower bound on
+ * exponential backoff (32s base cap plus up to 25% jitter).
  */
 export function retryDelayMs(attempt: number, err?: unknown): number {
-  const requested = err === undefined ? undefined : retryAfterMs(err)
-  if (requested !== undefined) return requested
   const base = Math.min(BASE_DELAY_MS * Math.pow(2, attempt - 1), MAX_DELAY_MS)
-  return base + Math.random() * 0.25 * base
+  const backoff = base + Math.random() * 0.25 * base
+  return Math.max(backoff, retryAfterMs(err) ?? 0)
 }
 
 /** Resolves after `ms`, or as soon as `signal` aborts. */

@@ -271,6 +271,62 @@ describe('runStep request retries', () => {
     return tracked
   }
 
+  function rateLimited(responseHeaders: Record<string, string>) {
+    return new APICallError({
+      message: 'Rate limit exceeded',
+      url: 'https://llm.test/v1/messages',
+      requestBodyValues: {},
+      statusCode: 429,
+      responseHeaders,
+    })
+  }
+
+  it('waits the full 60 seconds when the server asks for exactly the limit', async () => {
+    const { args, requests } = stepArgs(() => {
+      if (requests.length === 1) throw rateLimited({ 'retry-after': '60' })
+      return textStream('Recovered.')
+    })
+    const retries = vi.fn()
+    args.eventBus.on('transient_retry', retries)
+
+    const pending = runStep(args)
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(requests).toHaveLength(1)
+    expect(retries).toHaveBeenCalledWith(
+      expect.objectContaining({ backoffMs: 60_000 }),
+      'transient_retry',
+    )
+    expect((await settled(pending)).text).toBe('Recovered.')
+    expect(requests).toHaveLength(2)
+  })
+
+  it.each([
+    ['retry-after', '61'],
+    ['retry-after-ms', '60001'],
+    ['retry-after', 'Wed, 01 Jan 2025 00:02:00 GMT'],
+  ])(
+    'skips retry without waiting or notifying for %s: %s',
+    async (header, value) => {
+      vi.setSystemTime(new Date('2025-01-01T00:00:00Z'))
+      const { args, requests } = stepArgs(() => {
+        if (requests.length === 1) throw rateLimited({ [header]: value })
+        return textStream('Unexpected retry.')
+      })
+      const retries = vi.fn()
+      args.eventBus.on('transient_retry', retries)
+
+      const started = Date.now()
+      const result = await settled(runStep(args))
+
+      expect(requests).toHaveLength(1)
+      expect(retries).not.toHaveBeenCalled()
+      expect(Date.now() - started).toBeLessThanOrEqual(1_000)
+      expect(result.completedCleanly).toBe(false)
+      expect(result.completionError).toContain('Rate limit exceeded')
+      expect(result.completionError).toContain('60s limit')
+    },
+  )
+
   it.each([0, 20])(
     'keeps a tool pair across a disconnect (tool delay: %i ms)',
     async delay => {
