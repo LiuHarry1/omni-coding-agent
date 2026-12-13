@@ -48,26 +48,30 @@ export async function postTurn(input: {
     logLabel,
   } = input
 
-  try {
-    const memAtts = await consumeMemoryPrefetchIfReady(
-      memoryPrefetch,
-      toolUseContext?.readFileState,
-      step,
-    )
-    for (const att of memAtts) {
-      messages.push(ensureMessageUuid(att))
-    }
-    if (memAtts.length > 0) {
-      console.log(
-        `[${agentLogTag(logLabel)}] relevant_memories attached count=${memAtts.length} step=${step}`,
+  // A direct answer has no follow-up request to receive a background recall.
+  // Fast hits and explicit recall are handled separately before step zero.
+  if (memoryPrefetch && stepResult.toolCalls.length > 0) {
+    try {
+      const memAtts = await consumeMemoryPrefetchIfReady(
+        memoryPrefetch,
+        toolUseContext?.readFileState,
+        step,
+      )
+      for (const att of memAtts) {
+        messages.push(ensureMessageUuid(att))
+      }
+      if (memAtts.length > 0) {
+        console.log(
+          `[${agentLogTag(logLabel)}] relevant_memories attached count=${memAtts.length} step=${step}`,
+        )
+      }
+    } catch (e) {
+      console.warn(
+        `[${agentLogTag(logLabel)}] memory prefetch consume failed: ${
+          e instanceof Error ? e.message : e
+        }`,
       )
     }
-  } catch (e) {
-    console.warn(
-      `[${agentLogTag(logLabel)}] memory prefetch consume failed: ${
-        e instanceof Error ? e.message : e
-      }`,
-    )
   }
 
   if (sessionId && onAfterStep) {

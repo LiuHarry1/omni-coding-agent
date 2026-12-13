@@ -6,6 +6,7 @@ import { FILE_READ_TOOL_NAME } from '../../constants/tool_names.js'
 import { memoryHeader } from './memoryAge.js'
 import {
   formatMemoryManifest,
+  listMemoryFiles,
   readFileCapped,
   scanMemoryFiles,
   type MemoryFileMeta,
@@ -13,6 +14,7 @@ import {
 import { selectedMemoriesJsonSchema, sideQueryJson } from './sideQuery.js'
 import {
   createMemorySelector,
+  type MemoryDirectoryState,
   type MemorySelector,
   type SelectorMessage,
 } from './state.js'
@@ -159,11 +161,21 @@ function scoreFastMemory(
   return { score, exact: false }
 }
 
-/** The synchronous cold scan is shared by both lanes and all later turns. */
+/** Keep the prompt prefix stable for additions and edits, but not missing names. */
 function directoryState(selector: MemorySelector, dir: string) {
   const cached = selector.stateByDir.get(dir)
-  if (cached) return cached
-  const memories = scanMemoryFiles(dir, { headerOnly: true })
+  let filenames: Set<string> | undefined
+  if (cached) {
+    try {
+      const names = listMemoryFiles(dir)
+      if (cached.memories.every(m => names.has(m.filename))) return cached
+      filenames = names
+    } catch {
+      // Retry with a best-effort scan, never trust an unverified manifest.
+    }
+    selector.stateByDir.delete(dir)
+  }
+  const memories = scanMemoryFiles(dir, { headerOnly: true, filenames })
   // Do not freeze an empty directory before the first memory is written.
   if (!memories.length) return
   const messages: SelectorMessage[] = [
@@ -261,6 +273,11 @@ export type FindRelevantOpts = {
   modelId: string
   selector?: MemorySelector
   signal?: AbortSignal
+  /** Reuse the fast lane's validated manifest and defer history until consumption. */
+  prefetch?: {
+    state: MemoryDirectoryState
+    pendingHistory: Array<() => void>
+  }
   /** Injected selector for tests. */
   selectFn?: SelectRelevantFn
 }
@@ -290,8 +307,12 @@ export async function findRelevantMemories(
 ): Promise<RelevantMemory[]> {
   if (opts.signal?.aborted) return []
   const selector = opts.selector ?? createMemorySelector()
-  const state = directoryState(selector, memoryDir)
-  if (!state || state.memories.every(m => alreadySurfaced.has(m.filePath)))
+  const state = opts.prefetch?.state ?? directoryState(selector, memoryDir)
+  if (
+    !state ||
+    selector.stateByDir.get(memoryDir) !== state ||
+    state.memories.every(m => alreadySurfaced.has(m.filePath))
+  )
     return []
   const prompt: SelectorMessage = {
     role: 'user',
@@ -327,13 +348,19 @@ export async function findRelevantMemories(
     if (matches.size === 5) break
   }
   const memories = [...matches]
-  // Append to the current history, not the snapshot taken before awaiting.
-  state.messages.push(prompt, {
+  const answer: SelectorMessage = {
     role: 'assistant',
     content: JSON.stringify({
       selected_memories: memories.map(m => m.filename),
     }),
-  })
+  }
+  const commit = () => {
+    if (opts.signal?.aborted || selector.stateByDir.get(memoryDir) !== state)
+      return
+    state.messages.push(prompt, answer)
+  }
+  if (opts.prefetch) opts.prefetch.pendingHistory.push(commit)
+  else commit()
   return memories.map(m => ({ path: m.filePath, mtimeMs: m.mtimeMs }))
 }
 

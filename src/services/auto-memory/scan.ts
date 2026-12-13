@@ -139,19 +139,19 @@ function readMemoryHeader(filePath: string, size: number): string {
   }
 }
 
-/** List topic .md files under memdir (excludes MEMORY.md), newest first. */
-export function scanMemoryFiles(
+/** Relative names only, without reading headers, statting files or applying the scan cap. */
+export function listMemoryFiles(
   memPath: string,
-  opts: { headerOnly?: boolean } = {},
-): MemoryFileMeta[] {
-  if (!fs.existsSync(memPath)) return []
-  const out: MemoryFileMeta[] = []
-
+  { skipUnreadable = false } = {},
+): Set<string> {
+  const filenames = new Set<string>()
   const walk = (dir: string): void => {
     let entries: fs.Dirent[]
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true })
-    } catch {
+    } catch (error) {
+      // Validation needs a complete listing. A fresh scan can salvage readable subtrees.
+      if (!skipUnreadable) throw error
       return
     }
     for (const ent of entries) {
@@ -170,32 +170,45 @@ export function scanMemoryFiles(
       }
       if (!ent.isFile() || !ent.name.endsWith('.md')) continue
       if (ent.name === AUTO_MEM_ENTRYPOINT) continue
-      let content: string
-      let st: fs.Stats
-      try {
-        st = fs.statSync(abs)
-        content = opts.headerOnly
-          ? readMemoryHeader(abs, st.size)
-          : fs.readFileSync(abs, 'utf-8')
-      } catch {
-        continue
-      }
-      const fm = parseFrontmatter(content)
-      const rel = path.relative(memPath, abs).split(path.sep).join('/')
-      out.push({
-        filename: rel,
-        filePath: abs,
-        absPath: abs,
-        relPath: rel,
-        name: fm.name,
-        description: fm.description ?? null,
-        type: parseMemoryType(fm.type),
-        mtimeMs: st.mtimeMs,
-      })
+      filenames.add(path.relative(memPath, abs).split(path.sep).join('/'))
     }
   }
-
   walk(memPath)
+  return filenames
+}
+
+/** List topic .md files under memdir (excludes MEMORY.md), newest first. */
+export function scanMemoryFiles(
+  memPath: string,
+  opts: { headerOnly?: boolean; filenames?: ReadonlySet<string> } = {},
+): MemoryFileMeta[] {
+  const out: MemoryFileMeta[] = []
+  const filenames =
+    opts.filenames ?? listMemoryFiles(memPath, { skipUnreadable: true })
+  for (const rel of filenames) {
+    const abs = path.join(memPath, rel)
+    let content: string
+    let st: fs.Stats
+    try {
+      st = fs.statSync(abs)
+      content = opts.headerOnly
+        ? readMemoryHeader(abs, st.size)
+        : fs.readFileSync(abs, 'utf-8')
+    } catch {
+      continue
+    }
+    const fm = parseFrontmatter(content)
+    out.push({
+      filename: rel,
+      filePath: abs,
+      absPath: abs,
+      relPath: rel,
+      name: fm.name,
+      description: fm.description ?? null,
+      type: parseMemoryType(fm.type),
+      mtimeMs: st.mtimeMs,
+    })
+  }
   out.sort((a, b) => b.mtimeMs - a.mtimeMs)
   return out.slice(0, MAX_SCAN_FILES)
 }

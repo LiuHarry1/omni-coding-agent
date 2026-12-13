@@ -5,15 +5,14 @@ import type { MemoryFileMeta } from './scan.js'
 
 export type SelectorMessage = { role: 'user' | 'assistant'; content: string }
 
+export type MemoryDirectoryState = {
+  memories: MemoryFileMeta[]
+  byFilename: Map<string, MemoryFileMeta>
+  messages: SelectorMessage[]
+}
+
 export type MemorySelector = {
-  stateByDir: Map<
-    string,
-    {
-      memories: MemoryFileMeta[]
-      byFilename: Map<string, MemoryFileMeta>
-      messages: SelectorMessage[]
-    }
-  >
+  stateByDir: Map<string, MemoryDirectoryState>
 }
 
 export function createMemorySelector(): MemorySelector {

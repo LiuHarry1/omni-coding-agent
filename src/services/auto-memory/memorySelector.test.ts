@@ -1,14 +1,24 @@
 import { createAnthropic } from '@ai-sdk/anthropic'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { EventBus } from '../../core/event-bus.js'
 import { createAssistantMessage } from '../../core/message-factory.js'
+import { postTurn } from '../../core/query/post-turn.js'
 import type { Message, Session } from '../../core/types.js'
 import { resyncDerivedSessionState } from '../../session/store.js'
 import type { IProvider } from '../llm/types.js'
 import {
+  consumeImmediateMemoryPrefetch,
   consumeMemoryPrefetchIfReady,
+  consumeMemoryPrefetchWithTimeout,
   startRelevantMemoryPrefetch,
   type StartPrefetchOpts,
 } from './prefetch.js'
@@ -271,6 +281,185 @@ describe('session memory selector', () => {
     expect(scans).toHaveBeenCalledExactlyOnceWith(dir, { headerOnly: true })
     expect(requests).toHaveLength(1)
     expect(requests[0]!.messages.map(m => m.role)).toEqual(['user'])
+  })
+
+  it('keeps additions and edited headers cached until a listed file disappears, even after all were surfaced', async () => {
+    const { dir, requests, replies, recall } = fixture()
+    const scans = vi.spyOn(scan, 'scanMemoryFiles')
+    const listings = vi.spyOn(scan, 'listMemoryFiles')
+    await recall('first question')
+    mkdirSync(join(dir, 'nested'))
+    topic(join(dir, 'nested'), 'new.md', 'fresh topic')
+    topic(dir, 'expiry.md', 'updated description')
+    replies.push(['expiry.md', 'renew.md'])
+    const surfaced = await recall('second question')
+    expect(listings).toHaveBeenCalledTimes(1)
+    expect(scans).toHaveBeenCalledTimes(1)
+    expect(requests[1]!.messages[0]!.content[0]).toEqual(
+      requests[0]!.messages[0]!.content[0],
+    )
+    expect(JSON.stringify(surfaced)).toContain('updated description')
+    await recall('all already surfaced', surfaced)
+    expect(requests).toHaveLength(2)
+    rmSync(join(dir, 'renew.md'))
+    replies.push(['renew.md', 'nested/new.md'])
+    const refreshed = await recall('after removal', surfaced)
+    expect(scans).toHaveBeenCalledTimes(2)
+    expect(listings).toHaveBeenCalledTimes(3)
+    const blocks = requests[2]!.messages.flatMap(m => m.content)
+    expect(blocks).toHaveLength(2)
+    expect(blocks[0]!.text).toContain('updated description')
+    expect(blocks[0]!.text).toContain('nested/new.md')
+    expect(blocks[0]!.text).not.toContain('renew.md')
+    expect(JSON.stringify(refreshed)).toContain('private body of new.md')
+  })
+
+  it('refreshes before a fast match, drops an empty directory and recovers when it returns', async () => {
+    const { dir, opts, requests, recall } = fixture()
+    const fast = (queryText: string) =>
+      startRelevantMemoryPrefetch([], { ...opts, queryText })!
+    const old = fast('expiry.md')
+    renameSync(join(dir, 'expiry.md'), join(dir, 'renamed.md'))
+    const current = fast('renamed.md')
+    expect(consumeImmediateMemoryPrefetch(old, undefined, 0)).toEqual([])
+    expect(consumeImmediateMemoryPrefetch(current, undefined, 0)).toHaveLength(
+      1,
+    )
+    old.dispose()
+    current.dispose()
+    rmSync(dir, { recursive: true })
+    expect(await recall('missing directory')).toEqual([])
+    expect(getAutoMemoryState('one').selector.stateByDir.has(dir)).toBe(false)
+    expect(requests).toHaveLength(0)
+    mkdirSync(dir)
+    topic(dir, 'restored.md', 'new topic')
+    await recall('which options are available')
+    expect(JSON.stringify(requests[0])).toContain('restored.md')
+  })
+
+  it('rebuilds after a listing error without replaying history or accepting a late reply', async () => {
+    const { opts, dir, requests, recall } = fixture()
+    await recall('initial question')
+    let release!: (value: string[]) => void
+    const late = startRelevantMemoryPrefetch([], {
+      ...opts,
+      queryText: 'pending lookup',
+      selectFn: () =>
+        new Promise(resolve => {
+          release = resolve
+        }),
+    })!
+    vi.spyOn(scan, 'listMemoryFiles').mockImplementationOnce(() => {
+      throw new Error('listing failed')
+    })
+    await recall('after failed listing')
+    release(['expiry.md'])
+    expect(await late.promise).toEqual([])
+    expect(await consumeMemoryPrefetchIfReady(late, undefined, 0)).toEqual([])
+    expect(JSON.stringify(requests[1])).not.toContain('initial question')
+    expect(
+      getAutoMemoryState('one').selector.stateByDir.get(dir)!.messages,
+    ).toHaveLength(3)
+    late.dispose()
+  })
+
+  it('matches the selector history across direct answers, tool steps, empty results and deletion', async () => {
+    const { dir, opts, replies, requests } = fixture()
+    const turn = async (queryText: string, withTool = false) => {
+      const handle = startRelevantMemoryPrefetch([], { ...opts, queryText })!
+      const messages: Message[] = []
+      try {
+        await handle.promise
+        await postTurn({
+          step: 0,
+          stepResult: {
+            text: 'answer',
+            completedCleanly: true,
+            toolResults: [],
+            toolCalls: withTool
+              ? [{ toolName: 'Read', toolCallId: 'r', input: {} }]
+              : [],
+          },
+          messages,
+          memoryPrefetch: handle,
+          activeTools: {},
+          eventBus: new EventBus(),
+          provider: opts.provider,
+          resolvedModel: opts.modelId,
+          activeSystemPrompt: '',
+        })
+        expect(handle.consumedOnIteration).toBe(withTool ? 0 : -1)
+        return messages
+      } finally {
+        handle.dispose()
+      }
+    }
+    replies.push(['expiry.md'], [], ['renew.md'])
+    expect(await turn('direct answer')).toEqual([])
+    expect(await turn('tool without matches', true)).toEqual([])
+    expect(await turn('tool with matches', true)).toHaveLength(1)
+    await turn('next direct answer')
+    await turn('another direct answer')
+    rmSync(join(dir, 'renew.md'))
+    await turn('after deletion')
+    // The AI SDK combines adjacent user messages; count the original blocks.
+    expect(
+      requests.map(r => r.messages.flatMap(m => m.content).length),
+    ).toEqual([2, 2, 4, 6, 6, 2])
+    expect(JSON.stringify(requests[2])).not.toContain('direct answer')
+    expect(JSON.stringify(requests[2])).toContain('tool without matches')
+    expect(JSON.stringify(requests[5])).not.toContain('renew.md')
+  })
+
+  it('stages history across a timeout and commits exactly once, even with concurrent consumers', async () => {
+    const { opts, dir } = fixture()
+    let release!: (value: string[]) => void
+    const handle = startRelevantMemoryPrefetch([], {
+      ...opts,
+      queryText: '上次我们讨论了什么方案？',
+      selectFn: () =>
+        new Promise(resolve => {
+          release = resolve
+        }),
+    })!
+    const history =
+      getAutoMemoryState('one').selector.stateByDir.get(dir)!.messages
+    expect(
+      (await consumeMemoryPrefetchWithTimeout(handle, undefined, 0, 1))
+        .timedOut,
+    ).toBe(true)
+    release(['expiry.md'])
+    await handle.promise
+    expect(history).toHaveLength(1)
+    const consume = () => consumeMemoryPrefetchIfReady(handle, undefined, 1)
+    expect((await Promise.all([consume(), consume()])).flat()).toHaveLength(1)
+    expect(history).toHaveLength(3)
+    handle.dispose()
+  })
+
+  it('drops only the replaced directory from a settled multi-directory prefetch', async () => {
+    const { opts, dir, recall } = fixture()
+    const other = directory()
+    topic(other, 'other.md', 'other preference')
+    const handle = startRelevantMemoryPrefetch([], {
+      ...opts,
+      memPaths: [dir, other],
+      queryText: 'pending query',
+      selectFn: async () => ['expiry.md', 'other.md'],
+    })!
+    await handle.promise
+    const states = getAutoMemoryState('one').selector.stateByDir
+    const old = states.get(dir)!
+    rmSync(join(dir, 'expiry.md'))
+    await recall('fresh query')
+    const attachments = await consumeMemoryPrefetchIfReady(handle, undefined, 1)
+    expect(attachments[0]?.attachment).toMatchObject({
+      memories: [{ path: join(other, 'other.md') }],
+    })
+    expect(old.messages).toHaveLength(1)
+    expect(states.get(dir)!.messages).toHaveLength(3)
+    expect(states.get(other)!.messages).toHaveLength(3)
+    handle.dispose()
   })
 
   it('ignores late responses after reset or abort, including settled but unconsumed attachments', async () => {

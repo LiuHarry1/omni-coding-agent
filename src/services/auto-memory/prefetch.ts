@@ -56,8 +56,9 @@ export type MemoryPrefetch = {
   promise: Promise<Attachment[]>
   settledAt: number | null
   /** -1 until the semantic lane is consumed. */
-  consumedOnIteration: number
-  isCurrent: () => boolean
+  readonly consumedOnIteration: number
+  markConsumed: (iteration: number) => boolean
+  isCurrent: (filePath?: string) => boolean
   dispose: () => void
 }
 
@@ -233,8 +234,23 @@ export function startRelevantMemoryPrefetch(
     ? getAutoMemoryState(opts.sessionId).selector
     : createMemorySelector()
   const { stateByDir } = selector
-  const isCurrent = () =>
-    !controller.signal.aborted && selector.stateByDir === stateByDir
+  const directories: typeof stateByDir = new Map()
+  const pendingHistory: Array<() => void> = []
+  const isCurrent = (filePath?: string) => {
+    if (controller.signal.aborted || selector.stateByDir !== stateByDir)
+      return false
+    // A later recall may have replaced just one directory after we settled.
+    if (filePath) {
+      for (const [dir, state] of directories) {
+        if (
+          stateByDir.get(dir) !== state &&
+          state.memories.some(m => m.filePath === filePath)
+        )
+          return false
+      }
+    }
+    return true
+  }
   const readFileState = opts.readFileState
   const unavailablePaths = new Set(surfaced.paths)
   for (const filePath of readFileState?.keys() ?? []) {
@@ -255,6 +271,8 @@ export function startRelevantMemoryPrefetch(
       unavailablePaths,
       selector,
     )
+    const state = stateByDir.get(dir)
+    if (state) directories.set(dir, state)
     if (fast.strong) {
       immediateStrong = true
       strongFromDirs.push(...fast.matches)
@@ -286,30 +304,30 @@ export function startRelevantMemoryPrefetch(
     try {
       const allSelected = (
         await Promise.all(
-          searchDirs
-            .filter(dir => stateByDir.has(dir))
-            .map(dir =>
-              findRelevantMemories(
-                input!,
-                dir,
-                {
-                  provider: opts.provider,
-                  modelId: opts.modelId,
-                  selector,
-                  signal: controller.signal,
-                  selectFn: opts.selectFn,
-                },
-                unavailablePaths,
-              ).catch(() => []),
-            ),
+          Array.from(directories, ([dir, state]) =>
+            findRelevantMemories(
+              input!,
+              dir,
+              {
+                provider: opts.provider,
+                modelId: opts.modelId,
+                selector,
+                prefetch: { state, pendingHistory },
+                signal: controller.signal,
+                selectFn: opts.selectFn,
+              },
+              unavailablePaths,
+            ).catch(() => []),
+          ),
         )
       ).flat()
       if (!isCurrent()) return []
       const filtered = allSelected
         .filter(
           m =>
+            isCurrent(m.path) &&
             !surfaced.paths.has(m.path) &&
-            !(readFileState && readFileState.has(m.path)),
+            !readFileState?.has(m.path),
         )
         .slice(0, 5)
       const memories = await readMemoriesForSurfacing(
@@ -327,6 +345,7 @@ export function startRelevantMemoryPrefetch(
     }
   })()
 
+  let consumedOnIteration = -1
   const handle: MemoryPrefetch = {
     isCurrent,
     immediate,
@@ -334,9 +353,24 @@ export function startRelevantMemoryPrefetch(
     immediateConsumedOnIteration: -1,
     promise,
     settledAt: null,
-    consumedOnIteration: -1,
+    get consumedOnIteration() {
+      return consumedOnIteration
+    },
+    markConsumed(iteration) {
+      if (
+        handle.settledAt === null ||
+        !isCurrent() ||
+        consumedOnIteration !== -1
+      )
+        return false
+      consumedOnIteration = iteration
+      for (const commit of pendingHistory) commit()
+      pendingHistory.length = 0
+      return true
+    },
     dispose() {
       controller.abort()
+      pendingHistory.length = 0
       opts.abortSignal?.removeEventListener('abort', onParentAbort)
     },
   }
@@ -349,12 +383,13 @@ export function startRelevantMemoryPrefetch(
 function attachmentMessages(
   attachments: readonly Attachment[],
   readFileState: ReadFileState | undefined,
+  isCurrent: MemoryPrefetch['isCurrent'],
 ): AttachmentMessage[] {
   const out: AttachmentMessage[] = []
   for (const attachment of attachments) {
     if (attachment.type !== 'relevant_memories') continue
     const memories = attachment.memories.filter(
-      memory => !(readFileState && readFileState.has(memory.path)),
+      memory => isCurrent(memory.path) && !readFileState?.has(memory.path),
     )
     if (memories.length === 0) continue
     out.push(
@@ -376,7 +411,11 @@ export function consumeImmediateMemoryPrefetch(
   if (!prefetch?.isCurrent() || prefetch.immediateConsumedOnIteration !== -1)
     return []
   prefetch.immediateConsumedOnIteration = iterationIndex
-  return attachmentMessages(prefetch.immediate, readFileState)
+  return attachmentMessages(
+    prefetch.immediate,
+    readFileState,
+    prefetch.isCurrent,
+  )
 }
 
 /** Consume settled prefetch into attachment messages (zero-wait if settled). */
@@ -393,14 +432,13 @@ export async function consumeMemoryPrefetchIfReady(
     return []
   }
   const attachments = await prefetch.promise
-  if (!prefetch.isCurrent()) return []
-  prefetch.consumedOnIteration = iterationIndex
-  return attachmentMessages(attachments, readFileState)
+  if (!prefetch.markConsumed(iterationIndex)) return []
+  return attachmentMessages(attachments, readFileState, prefetch.isCurrent)
 }
 
 /**
  * Wait a bounded amount for explicit recall. A timeout leaves the semantic
- * lane unconsumed so post-turn can still attach a late result.
+ * lane unconsumed so a later tool step can still attach the result.
  */
 export async function consumeMemoryPrefetchWithTimeout(
   prefetch: MemoryPrefetch | undefined,
