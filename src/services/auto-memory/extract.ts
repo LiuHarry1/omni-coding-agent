@@ -16,6 +16,7 @@ import type {
   RunAgentFn,
 } from '../../core/types.js'
 import { isRoleMessage } from '../../core/types.js'
+import { isUserQueuedMessage } from '../../utils/attachments/queued-commands.js'
 import { isInterruptMessage } from '../../utils/interrupt.js'
 import { isSystemReminderContent } from '../../utils/system-reminder.js'
 import {
@@ -69,6 +70,9 @@ function hasEnoughWords(text: string): boolean {
 }
 
 function hasUserProse(message: Message): boolean {
+  // The attachment wrapper is always meta, even for a human follow-up.
+  if (isUserQueuedMessage(message))
+    return hasEnoughWords(message.attachment.prompt)
   if (
     !isRoleMessage(message) ||
     message.role !== 'user' ||

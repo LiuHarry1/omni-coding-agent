@@ -6,7 +6,10 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { randomUUID } from 'crypto'
+import { createAttachmentMessage } from '../core/message-factory.js'
 import type { Message, ToolContext } from '../core/types.js'
+import { getQueuedCommandAttachments } from '../utils/attachments/queued-commands.js'
+import type { QueuedCommand } from '../utils/messageQueueManager.js'
 import {
   buildAutoMemorySystemAppend,
   clearAllAutoMemoryState,
@@ -440,11 +443,24 @@ function writeResult(toolCallId: string, isError = false): Message {
     mediaType: 'image/png' as const,
   }
   const text = (text: string) => ({ type: 'text' as const, text })
+  const queued = (...commands: QueuedCommand[]) =>
+    getQueuedCommandAttachments(commands).map(createAttachmentMessage)
   try {
     messages.push(
       say('好的'),
       say('继续'),
       say('OK'),
+      ...queued(
+        { mode: 'prompt', value: 'Please' },
+        { mode: 'prompt', value: 'use pnpm' },
+        { mode: 'prompt', value: 'internal prompt only', isMeta: true },
+        { mode: 'task-notification', value: 'background task completed' },
+        {
+          mode: 'prompt',
+          value: 'coordinator sent instructions',
+          origin: { kind: 'coordinator' },
+        },
+      ),
       say('[Request interrupted by user]'),
       { role: 'user', content: 'please remember this', isMeta: true },
       { role: 'user', content: 'a long summary', isCompactSummary: true },
@@ -564,6 +580,42 @@ function writeResult(toolCallId: string, isError = false): Message {
     assert(
       (await short).error === 'skipped_no_prose',
       'coalesced snapshot rechecks the updated cursor',
+    )
+
+    const beforeQueued = calls
+    messages.push(
+      say('继续'),
+      ...queued({ mode: 'prompt', value: '以后这个项目统一使用中文回答。' }),
+    )
+    await extract()
+    assert(
+      calls === beforeQueued + 1,
+      'queued Chinese prose triggers extraction',
+    )
+    messages.push(
+      ...queued(
+        { mode: 'prompt', value: 'Please use pnpm', origin: { kind: 'human' } },
+        { mode: 'prompt', value: 'Always run tests' },
+      ),
+    )
+    await extract(2)
+    messages.push(say('好的'))
+    await extract(2)
+    assert(
+      calls === beforeQueued + 1 && state.turnsSinceExtract === 1,
+      'multiple queued prompts count once and are not counted again',
+    )
+    messages.push(
+      ...queued({
+        mode: 'prompt',
+        value: 'Use pnpm here',
+        origin: { kind: 'human' },
+      }),
+    )
+    await extract(2)
+    assert(
+      calls === beforeQueued + 2,
+      'explicit human origin counts as user input',
     )
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
