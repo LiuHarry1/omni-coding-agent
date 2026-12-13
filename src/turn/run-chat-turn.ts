@@ -853,6 +853,7 @@ export async function runChatTurn(
           attachmentFiles,
           displayUserMessage: message,
           isMeta,
+          expectVisibleResponse: !isMeta,
           subagentNames: prepared.subagentNames,
           deferredToolPool: prepared.deferredToolPool,
           refreshTools: prepared.refreshTools,

@@ -3,6 +3,7 @@ export type Continue =
   | { reason: 'next_turn' }
   /** Ask for a missing tool call once without consuming another step. */
   | { reason: 'malformed_tool_use_retry' }
+  | { reason: 'empty_response_retry' }
   | { reason: 'max_output_tokens_recovery'; attempt: number }
   /** An approved plan was answered with text only; nudge towards a tool call. */
   | { reason: 'plan_build_kickoff' }

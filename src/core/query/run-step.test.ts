@@ -163,6 +163,105 @@ it('shares allow_large only within one model response, including after an API re
   }
 })
 
+describe('query with an empty response', () => {
+  it.each(['no blocks', 'whitespace', 'reasoning'])(
+    'requests visible text once after %s without resending the empty assistant turn',
+    async kind => {
+      const type = kind === 'reasoning' ? 'reasoning' : 'text'
+      const { args, requests } = stepArgs(() => {
+        if (requests.length > 1) return textStream('Recovered.')
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'stream-start', warnings: [] },
+              ...(kind === 'no blocks'
+                ? []
+                : [
+                    { type: `${type}-start`, id: 'a' },
+                    {
+                      type: `${type}-delta`,
+                      id: 'a',
+                      delta: kind === 'reasoning' ? 'Planning' : ' \n ',
+                    },
+                    { type: `${type}-end`, id: 'a' },
+                  ]),
+              {
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'end_turn' },
+                usage,
+              },
+            ] as never,
+          }),
+        }
+      })
+      const h = createQueryHarness({
+        provider: args.provider,
+        expectVisibleResponse: true,
+        maxSteps: 1,
+      })
+      h.deps.runStep.mockImplementation(runStep)
+      const result = await query(h.options)
+
+      expect(result.finalText).toBe('Recovered.')
+      expect(result.transitions).toEqual([{ reason: 'empty_response_retry' }])
+      expect(h.deps.runStep.mock.calls.map(([a]) => a.step)).toEqual([0, 0])
+      expect(requests).toHaveLength(2)
+      expect(requests[1]!.prompt.some(m => m.role === 'assistant')).toBe(false)
+      expect(JSON.stringify(requests[1]!.prompt)).toContain('no visible output')
+      expect(result.messages.at(-2)).toMatchObject({
+        role: 'user',
+        isMeta: true,
+        uuid: expect.any(String),
+        content: expect.stringContaining('<system-reminder>'),
+      })
+      expect(h.deps.postTurn).toHaveBeenCalledTimes(1)
+      expect(h.resultEvents()).toHaveLength(1)
+    },
+  )
+
+  it('resets the retry after a tool round without replaying the tool', async () => {
+    const execute = vi.fn(async () => 'read-once')
+    const { args, requests } = stepArgs(() => {
+      if (requests.length === 1 || requests.length === 3) return textStream(' ')
+      if (requests.length > 3) return textStream('Done.')
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'stream-start', warnings: [] },
+            {
+              type: 'tool-call',
+              toolCallId: 'r1',
+              toolName: 'Read',
+              input: '{}',
+            },
+            {
+              type: 'finish',
+              finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+              usage,
+            },
+          ] as never,
+        }),
+      }
+    })
+    const h = createQueryHarness({
+      provider: args.provider,
+      expectVisibleResponse: true,
+      maxSteps: 2,
+      tools: {
+        Read: tool({ inputSchema: z.object({}), execute }),
+      } as unknown as RunStepArgs['tools'],
+    })
+    h.deps.runStep.mockImplementation(runStep)
+    const result = await query(h.options)
+
+    expect(result.finalText).toBe('Done.')
+    expect(h.deps.runStep.mock.calls.map(([a]) => a.step)).toEqual([0, 0, 1, 1])
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(requests).toHaveLength(4)
+    expect(JSON.stringify(requests[3]!.prompt)).toContain('read-once')
+  })
+})
+
 describe('query with a missing tool call', () => {
   it('retries a finish-only SDK stream in the same step and executes the recovered call once', async () => {
     const execute = vi.fn(async () => 'file contents')

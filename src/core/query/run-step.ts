@@ -98,6 +98,7 @@ export interface RunStepArgs {
   modelMessages?: Message[]
   tools: Record<string, AnyTool>
   toolChoice?: 'auto' | 'none' | 'required'
+  expectVisibleResponse?: boolean
   systemPrompt: string
   provider: IProvider
   resolvedModel: string
@@ -169,6 +170,7 @@ function failAfterOutput(result: StreamResult, error: unknown): void {
   result.completedCleanly = false
   delete result.truncated
   delete result.missingToolCall
+  delete result.emptyResponse
   result.completionError ??= `Upstream stream failed after partial output: ${String(error)}`
 }
 
@@ -406,8 +408,12 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
           ;(m as AssistantMessage).timestamp = receivedAt
         }
       }
-      messages.push(...sdkMessages)
-      ensureMessageUuids(sdkMessages)
+      // Keep usage and diagnostics, but don't turn a reasoning-only attempt
+      // into assistant text when the next request is prepared.
+      if (!(args.expectVisibleResponse && stepResult.emptyResponse)) {
+        messages.push(...sdkMessages)
+        ensureMessageUuids(sdkMessages)
+      }
 
       if (stepResult.toolResults.length > 0) {
         // These results become one message; bound them together before it is

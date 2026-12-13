@@ -8,6 +8,7 @@ import {
 import { extractPartialResult } from '../tools/AgentTool/finalizeAgentTool.js'
 import { getDeferredToolsDeltaAttachments } from '../tools/ToolSearchTool/deferredToolsDelta.js'
 import { finalizeInterruptedTurn } from '../utils/interrupt.js'
+import { wrapInSystemReminder } from '../utils/system-reminder.js'
 import type { TodoItem } from './types.js'
 import type { IProvider } from '../services/llm/types.js'
 import type { ConcurrencyPolicyFn } from './concurrency-policy.js'
@@ -294,6 +295,7 @@ export async function* queryEvents(
 
   const dumpPrompts = createDumpRecorder(sessionId, logLabel)
   let autoCompactTracking = createAutoCompactTracking()
+  let retriedEmptyResponse = false
 
   let state: State = {
     turnCount: 1,
@@ -559,6 +561,7 @@ export async function* queryEvents(
       const stepResult = await deps.runStep({
         messages,
         modelMessages: activeMessages,
+        expectVisibleResponse: opts.expectVisibleResponse,
         tools: activeTools,
         systemPrompt: activeSystemPrompt,
         provider: requestModel.provider,
@@ -648,7 +651,9 @@ export async function* queryEvents(
       }
 
       const { toolCalls } = stepResult
-      const finalText = stepResult.text || priorText
+      const emptyResponse =
+        opts.expectVisibleResponse && stepResult.emptyResponse
+      const finalText = emptyResponse ? priorText : stepResult.text || priorText
       const outputCapRejected =
         !fellBack &&
         (capRejectedBefore || stepResult.outputCapRejected === true)
@@ -666,28 +671,44 @@ export async function* queryEvents(
         pendingToolUseSummary: undefined,
       }
 
-      // A tool-use finish with no call is not an answer. Retry this step
-      // before running after-step callbacks, plan kickoff or Stop hooks.
-      if (stepResult.missingToolCall) {
+      // Recover in the same step, before after-step callbacks and Stop hooks.
+      // A pending plan already has a more specific implementation reminder.
+      const retryEmpty =
+        emptyResponse && !retriedEmptyResponse && !planBuildPending
+      if (stepResult.missingToolCall || retryEmpty) {
         if (abortSignal?.aborted) return yield* finishInterrupted()
-        if (transition?.reason === 'malformed_tool_use_retry') {
+        if (retryEmpty) {
+          retriedEmptyResponse = true
+          appendMetaMessage(
+            wrapInSystemReminder(
+              '[Your previous response had no visible output. Please continue and produce a user-visible response.]',
+            ),
+          )
+        } else if (transition?.reason === 'malformed_tool_use_retry') {
           return yield* finishModelError(
             'The model reported a tool call but returned none on both attempts.',
             finalText,
           )
+        } else {
+          appendMetaMessage(
+            'Your tool call was missing. Please retry with a complete tool call.',
+          )
         }
-        appendMetaMessage(
-          'Your tool call was missing. Please retry with a complete tool call.',
-        )
         await onStepCommitted?.(messages)
         wire.thinking()
         state = {
           ...nextStep,
           turnCount,
           maxOutputTokensRecoveryCount,
+          maxOutputTokensOverride:
+            retryEmpty && !fellBack && !outputCapRejected
+              ? maxOutputTokensOverride
+              : undefined,
           planBuildPending,
           stopHookActive,
-          transition: { reason: 'malformed_tool_use_retry' },
+          transition: retryEmpty
+            ? { reason: 'empty_response_retry' }
+            : { reason: 'malformed_tool_use_retry' },
         }
         continue
       }
@@ -782,6 +803,10 @@ export async function* queryEvents(
 
       if (toolCalls.length === 0) {
         if (!kickoffOwed) {
+          // After a second empty reply, don't pick up an earlier turn's answer.
+          const answer = emptyResponse
+            ? priorText
+            : (extractPartialResult(messages) ?? finalText)
           // The model is done. Stop hooks may end the turn with a reason of
           // their own, or send it back to work with feedback.
           if (hooks?.has('Stop')) {
@@ -799,7 +824,7 @@ export async function* queryEvents(
                   reason: 'stop_hook_prevented',
                   notice: hookStopNotice(hookStoppedMessage(stop)),
                 },
-                extractPartialResult(messages) ?? finalText,
+                answer,
               )
             }
             if (stop.blockingErrors.length > 0) {
@@ -820,10 +845,7 @@ export async function* queryEvents(
               continue
             }
           }
-          return yield* finish(
-            { reason: 'completed' },
-            extractPartialResult(messages) ?? finalText,
-          )
+          return yield* finish({ reason: 'completed' }, answer)
         }
         appendMetaMessage(`<system-reminder>
 The user approved your plan and expects implementation to start now.
@@ -843,6 +865,7 @@ Do not reply with a summary or status update only -- call TodoWrite, Write, Edit
       }
 
       // One completed tool round, regardless of parallel calls or request retries.
+      retriedEmptyResponse = false
       if (autoCompactTracking.turnsSinceCompact !== undefined) {
         autoCompactTracking.turnsSinceCompact++
       }

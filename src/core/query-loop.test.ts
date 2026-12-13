@@ -11,7 +11,12 @@ import { createQueryHarness, type StepScript } from './query-test-harness.js'
 import type { HookRunner } from './hooks/hooks.js'
 import type { AggregatedHookResult } from './hooks/types.js'
 import type { IProvider } from '../services/llm/types.js'
-import type { AnyTool, AttachmentMessage, TodoItem } from './types.js'
+import type {
+  AnyTool,
+  AttachmentMessage,
+  CompactionConfig,
+  TodoItem,
+} from './types.js'
 
 const toolStep = (toolName: string): StepScript => ({
   toolCalls: [{ toolCallId: `call-${toolName}`, toolName, input: {} }],
@@ -478,6 +483,74 @@ describe('query loop: hooks', () => {
 
   const blocking = (text: string): Partial<AggregatedHookResult> => ({
     blockingErrors: [{ blockingError: text, command: 'check' }],
+  })
+
+  it('stops after two empty replies without returning an earlier turn or running Stop twice', async () => {
+    const { hooks, seenActive } = stopHooks([{}])
+    const h = createQueryHarness({
+      expectVisibleResponse: true,
+      hooks,
+      maxSteps: 1,
+      messages: [
+        { role: 'user', content: 'first' },
+        { role: 'assistant', content: [{ type: 'text', text: 'Old answer' }] },
+        { role: 'user', content: 'second' },
+      ],
+    })
+    h.scriptSteps([{ emptyResponse: true }, { emptyResponse: true, text: ' ' }])
+    const result = await query(h.options)
+
+    expect(result.terminal.reason).toBe('completed')
+    expect(result.finalText).toBe('')
+    expect(result.transitions).toEqual([{ reason: 'empty_response_retry' }])
+    expect(seenActive).toEqual([false])
+    expect(h.deps.runStep).toHaveBeenCalledTimes(2)
+    expect(h.resultEvents()).toHaveLength(1)
+  })
+
+  it('does not nudge a caller that accepts an empty response', async () => {
+    const h = createQueryHarness()
+    h.scriptSteps([{ emptyResponse: true }])
+    const result = await query(h.options)
+    expect(result.transitions).toEqual([])
+    expect(result.reason).toBe('completed')
+  })
+
+  it('preserves the continuation and its raised token cap across an empty response', async () => {
+    const h = createQueryHarness({
+      expectVisibleResponse: true,
+      provider: { maxOutputTokenCap: () => 128_000 },
+      compaction: { maxOutputTokens: 16_384 } as CompactionConfig,
+    })
+    h.scriptSteps([
+      { text: 'Hel', truncated: true },
+      { emptyResponse: true },
+      { text: 'lo' },
+    ])
+    const result = await query(h.options)
+    expect(result.finalText).toBe('Hello')
+    expect(
+      h.deps.runStep.mock.calls.map(([a]) => a.maxOutputTokensOverride),
+    ).toEqual([undefined, 65_536, 65_536])
+  })
+
+  it('keeps the empty reply budget separate from missing calls and Stop hook feedback', async () => {
+    const { hooks, seenActive } = stopHooks([blocking('check it'), {}])
+    const h = createQueryHarness({ hooks, expectVisibleResponse: true })
+    h.scriptSteps([
+      { emptyResponse: true },
+      { missingToolCall: true },
+      { text: 'Answer' },
+      { emptyResponse: true },
+    ])
+    const result = await query(h.options)
+    expect(result.transitions).toEqual([
+      { reason: 'empty_response_retry' },
+      { reason: 'malformed_tool_use_retry' },
+      { reason: 'stop_hook_blocking' },
+    ])
+    expect(seenActive).toEqual([false, true])
+    expect(result.finalText).toBe('Answer')
   })
 
   it('reports repeated missing tool calls once without invoking Stop or spending another step', async () => {

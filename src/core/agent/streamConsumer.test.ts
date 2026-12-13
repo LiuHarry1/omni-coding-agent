@@ -97,6 +97,59 @@ function recordingWire(): {
 
 describe('consumeStream completion integrity', () => {
   it.each([
+    ['stop', 'end_turn'],
+    ['stop', 'stop'],
+    ['stop', undefined],
+    ['other', 'end_turn'],
+  ])(
+    'recognizes an empty normal finish (%s / %s)',
+    async (finishReason, rawFinishReason) => {
+      const result = await consumeStream(
+        fakeStream([{ type: 'finish', finishReason, rawFinishReason }]),
+        recordingWire().wire,
+      )
+      expect(result.emptyResponse).toBe(true)
+    },
+  )
+
+  it.each([
+    { type: 'text-delta', text: 'answer' },
+    { type: 'file' },
+    { type: 'tool-call', toolCallId: 'a', toolName: 'Read', input: {} },
+    { type: 'tool-result', toolCallId: 'a' },
+    { type: 'tool-input-start', id: 'a', toolName: 'Read' },
+    { type: 'abort' },
+    { type: 'error', error: new Error('broken stream') },
+  ])('does not treat a stop with $type as empty', async part => {
+    const result = await consumeStream(
+      fakeStream([
+        { type: 'reasoning-end' },
+        part,
+        { type: 'finish', finishReason: 'stop' },
+      ]),
+      recordingWire().wire,
+    )
+    expect(result.emptyResponse).toBeUndefined()
+  })
+
+  it.each([
+    ['tool-calls', 'tool_use'],
+    ['length', 'max_tokens'],
+    ['content-filter', 'refusal'],
+    ['stop', 'stop_sequence'],
+    ['other', undefined],
+  ])(
+    'leaves %s / %s to its own finish handler',
+    async (finishReason, rawFinishReason) => {
+      const result = await consumeStream(
+        fakeStream([{ type: 'finish', finishReason, rawFinishReason }]),
+        recordingWire().wire,
+      )
+      expect(result.emptyResponse).toBeUndefined()
+    },
+  )
+
+  it.each([
     ['tool-calls', 'tool_use'],
     ['other', 'tool_use'],
     ['other', 'tool_calls'],

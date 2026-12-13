@@ -35,6 +35,8 @@ export interface StreamResult {
   truncated?: boolean
   /** The stream finished for tool use without delivering a call or result. */
   missingToolCall?: boolean
+  /** A normal end of turn with no visible answer (reasoning alone doesn't count). */
+  emptyResponse?: boolean
   /** Tools whose arguments were cut off by the limit; they never ran. */
   truncatedToolNames?: string[]
   /** The endpoint refused the raised output cap; the step ran at the default. */
@@ -117,6 +119,7 @@ export async function consumeStream(
   let finishReason: string | undefined
   let rawFinishReason: string | undefined
   let sawToolBlock = false
+  let sawOtherOutput = false
   let hasCompletedBlock = false
 
   const previewStates = new Map<string, PreviewState>()
@@ -310,6 +313,13 @@ export async function consumeStream(
           break
         }
 
+        case 'file':
+        case 'source':
+        case 'tool-approval-request':
+        case 'tool-output-denied':
+          sawOtherOutput = true
+          break
+
         case 'error':
           streamError = event.error
           hasStreamError = true
@@ -402,14 +412,27 @@ export async function consumeStream(
     finishReason !== 'error' &&
     !hasAmbiguousFinish &&
     !contentFiltered
-  const missingToolCall =
+  const cleanWithoutTools =
     completedCleanly &&
     !sawToolBlock &&
     toolCalls.length === 0 &&
-    toolResults.length === 0 &&
+    toolResults.length === 0
+  const missingToolCall =
+    cleanWithoutTools &&
     (finishReason === 'tool-calls' ||
       (finishReason === 'other' &&
         (rawFinishReason === 'tool_use' || rawFinishReason === 'tool_calls')))
+  // The SDK also maps explicit stop sequences to `stop`. Only a natural
+  // turn end is eligible for a visible-answer reminder.
+  const emptyResponse =
+    cleanWithoutTools &&
+    !sawOtherOutput &&
+    !text.trim() &&
+    ((finishReason === 'stop' &&
+      (rawFinishReason === undefined ||
+        rawFinishReason === 'stop' ||
+        rawFinishReason === 'end_turn')) ||
+      (finishReason === 'other' && rawFinishReason === 'end_turn'))
 
   let completionError: string | undefined
   if (hasIncompleteToolInput) {
@@ -460,6 +483,7 @@ export async function consumeStream(
     ...(hasCompletedBlock ? { hasCompletedBlock: true } : {}),
     completedCleanly,
     ...(missingToolCall ? { missingToolCall: true } : {}),
+    ...(emptyResponse ? { emptyResponse: true } : {}),
     ...(completionError ? { completionError } : {}),
     ...(truncated ? { truncated: true } : {}),
     ...(cutToolNames.size > 0 ? { truncatedToolNames: [...cutToolNames] } : {}),
