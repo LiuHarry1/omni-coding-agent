@@ -54,6 +54,7 @@ import { getInvokedSkillsForAgent } from '../skills/invoked-skills.js'
 import {
   consumeImmediateMemoryPrefetch,
   consumeMemoryPrefetchWithTimeout,
+  resetMemorySelector,
   resolveMemoryRecallDecision,
   startRelevantMemoryPrefetch,
 } from '../services/auto-memory/index.js'
@@ -513,6 +514,7 @@ export async function runChatTurn(
         isSummarizingCompactSource(outcome.source) &&
         outcome.appendMessages?.length
       ) {
+        resetMemorySelector(session.id)
         session.messages.push(...outcome.appendMessages)
         for (const message of outcome.appendMessages) {
           appendMessage(session.id, message)
@@ -732,21 +734,20 @@ export async function runChatTurn(
 
     const prefetchDirs = prepared.memoryBinding.readDirs
     const memoryPrefetch =
-      prefetchDirs.length > 0 && autoMemoryConfig.prefetchEnabled !== false
-        ? startRelevantMemoryPrefetch(
-            getActiveModelMessages(session.messages, session.id),
-            {
-              config: autoMemoryConfig,
-              memPath: prefetchDirs[0]!,
-              memPaths: prefetchDirs,
-              provider: prefetchSide.provider,
-              modelId: prefetchSide.modelId,
-              readFileState: prepared.toolUseContext.readFileState,
-              queryText: prepared.effectiveMessage,
-              abortSignal: turnAbort.signal,
-              sessionId: session.id,
-            },
-          )
+      !isMeta &&
+      prefetchDirs.length > 0 &&
+      autoMemoryConfig.prefetchEnabled !== false
+        ? startRelevantMemoryPrefetch(session.messages, {
+            config: autoMemoryConfig,
+            memPath: prefetchDirs[0]!,
+            memPaths: prefetchDirs,
+            provider: prefetchSide.provider,
+            modelId: prefetchSide.modelId,
+            readFileState: prepared.toolUseContext.readFileState,
+            queryText: prepared.effectiveMessage,
+            abortSignal: turnAbort.signal,
+            sessionId: session.id,
+          })
         : undefined
 
     // Memories recalled before the first request. The loop adds them to the
@@ -864,6 +865,7 @@ export async function runChatTurn(
           toolUseContext: prepared.toolUseContext,
           refreshSystemPrompt,
           memoryPrefetch,
+          onFullCompaction: () => resetMemorySelector(session.id),
           abortSignal: turnAbort.signal,
           onAfterStep: memoryHooks.onAfterStep,
           onTurnEnd: memoryHooks.onTurnEnd,

@@ -158,7 +158,6 @@ async function main(): Promise<void> {
         modelId: 'stub',
         selectFn: async () => ['a.md', 'missing.md', 'b.md'],
       },
-      [],
       new Set(),
     )
     assert(selected.length === 2, 'filters unknown filenames')
@@ -184,11 +183,13 @@ async function main(): Promise<void> {
         provider: stubProvider,
         modelId: 'stub',
         selectFn: async (_q, memories) => {
-          assert(memories.length === 1, 'only unsaved candidate')
+          assert(
+            memories.length === 2,
+            'manifest remains stable before deduplication',
+          )
           return memories.map(m => m.filename)
         },
       },
-      [],
       new Set([selected[0]!.path]),
     )
     assert(

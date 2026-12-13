@@ -17,7 +17,10 @@ import {
   sessionExtractsPaused,
   withSessionExtractsPaused,
 } from '../services/session-memory/extractQueue.js'
-import { resetAutoMemoryState } from '../services/auto-memory/state.js'
+import {
+  resetAutoMemoryState,
+  resetMemorySelector,
+} from '../services/auto-memory/state.js'
 import { resetMicroCompactState } from '../services/compact/microCompact.js'
 import { setToolResultsHostOnly } from '../services/tool-storage/index.js'
 import { removeTasksForSession } from '../services/cron/store.js'
@@ -640,6 +643,7 @@ export function appendRewind(sessionId: string, leafUuid: string | null): void {
  */
 export function resyncDerivedSessionState(session: Session): void {
   clearReadFileState(session.readFileState)
+  resetMemorySelector(session.id)
   session.todos = restoreTodosFromMessages(session.messages)
   session.skillListingAnnounced = session.messages.some(
     message =>

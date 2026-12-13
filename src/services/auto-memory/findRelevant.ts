@@ -11,6 +11,11 @@ import {
   type MemoryFileMeta,
 } from './scan.js'
 import { selectedMemoriesJsonSchema, sideQueryJson } from './sideQuery.js'
+import {
+  createMemorySelector,
+  type MemorySelector,
+  type SelectorMessage,
+} from './state.js'
 
 export type RelevantMemory = {
   path: string
@@ -154,6 +159,28 @@ function scoreFastMemory(
   return { score, exact: false }
 }
 
+/** The synchronous cold scan is shared by both lanes and all later turns. */
+function directoryState(selector: MemorySelector, dir: string) {
+  const cached = selector.stateByDir.get(dir)
+  if (cached) return cached
+  const memories = scanMemoryFiles(dir, { headerOnly: true })
+  // Do not freeze an empty directory before the first memory is written.
+  if (!memories.length) return
+  const messages: SelectorMessage[] = [
+    {
+      role: 'user',
+      content: `Available memories:\n${formatMemoryManifest(memories)}`,
+    },
+  ]
+  const state = {
+    memories,
+    byFilename: new Map(memories.map(m => [m.filename, m])),
+    messages,
+  }
+  selector.stateByDir.set(dir, state)
+  return state
+}
+
 /**
  * Deterministic metadata-only lane. It never reads memory bodies and only
  * reports a strong hit for an exact identity phrase or a uniquely leading
@@ -163,9 +190,12 @@ export function findFastRelevantMemories(
   query: string,
   memoryDir: string,
   alreadySurfaced: ReadonlySet<string> = new Set(),
+  selector = createMemorySelector(),
 ): FastRelevantResult {
+  const state = directoryState(selector, memoryDir)
+  if (!state) return { matches: [], strong: false }
   const queryTokens = fastTokens(query)
-  const ranked = scanMemoryFiles(memoryDir)
+  const ranked = state.memories
     .filter(memory => !alreadySurfaced.has(memory.filePath))
     .map(memory => ({
       memory,
@@ -210,87 +240,101 @@ export function findFastRelevantMemories(
   }
 }
 
-const SELECT_MEMORIES_SYSTEM_PROMPT = `You are selecting memories that will be useful to the coding agent as it processes a user's query. You will be given the user's query and a list of available memory files with their filenames and descriptions.
+const SELECT_MEMORIES_SYSTEM_PROMPT = `You are selecting memories that will be useful to the coding agent as it processes a user's query. The first message lists the available memory files with their filenames and descriptions. Subsequent user messages each contain one query.
 
 Return a list of filenames for the memories that will clearly be useful as the agent processes the user's query (up to 5). Only include memories that you are certain will be helpful based on their name and description.
+- Return only the exact relative filename, including any subdirectory and .md extension. Omit the list marker, type tag, timestamp and description. For example, for "[project] docs/login.md" return "docs/login.md".
 - If you are unsure if a memory will be useful in processing the user's query, then do not include it in your list. Be selective and discerning.
 - If there are no memories in the list that would clearly be useful, feel free to return an empty list.
-- If a list of recently-used tools is provided, do not select memories that are usage reference or API documentation for those tools (the agent is already exercising them). DO still select memories containing warnings, gotchas, or known issues about those tools — active use is exactly when those matter.
+- Be conservative with user profiles and project overviews. Match the subject of the query, not incidental keyword overlap.
+- Do not re-select memories you already returned for an earlier query in this conversation.
 `
 
 export type SelectRelevantFn = (
   query: string,
   memories: MemoryFileMeta[],
-  recentTools: readonly string[],
   signal?: AbortSignal,
 ) => Promise<string[]>
 
 export type FindRelevantOpts = {
   provider: IProvider
   modelId: string
+  selector?: MemorySelector
   signal?: AbortSignal
   /** Injected selector for tests. */
   selectFn?: SelectRelevantFn
 }
 
+/** Some models copy the manifest's type tag. A literal filename wins. */
+function resolveSelection(
+  name: string,
+  byFilename: ReadonlyMap<string, MemoryFileMeta>,
+): MemoryFileMeta | undefined {
+  const exact = byFilename.get(name)
+  if (exact) return exact
+  const tagged = /^\[([a-z]+)\]\s+(.+)$/.exec(name)
+  if (!tagged) return undefined
+  const memory = byFilename.get(tagged[2]!)
+  return memory?.type === tagged[1] ? memory : undefined
+}
+
 /**
  * Find up to 5 relevant topic files. Excludes MEMORY.md (via scan).
- * `alreadySurfaced` filters before the selector call.
+ * Filter after selection so the manifest stays byte-identical across turns.
  */
 export async function findRelevantMemories(
   query: string,
   memoryDir: string,
   opts: FindRelevantOpts,
-  recentTools: readonly string[] = [],
   alreadySurfaced: ReadonlySet<string> = new Set(),
 ): Promise<RelevantMemory[]> {
-  const memories = scanMemoryFiles(memoryDir).filter(
-    m => !alreadySurfaced.has(m.filePath),
-  )
-  if (memories.length === 0) return []
-
-  const select =
-    opts.selectFn ??
-    createSelectRelevantMemories({
-      provider: opts.provider,
-      modelId: opts.modelId,
-    })
-  const selectedFilenames = await select(
-    query,
-    memories,
-    recentTools,
-    opts.signal,
-  )
-  const byFilename = new Map(memories.map(m => [m.filename, m]))
-  return selectedFilenames
-    .map(filename => byFilename.get(filename))
-    .filter((m): m is MemoryFileMeta => m !== undefined)
-    .map(m => ({ path: m.filePath, mtimeMs: m.mtimeMs }))
-}
-
-export function createSelectRelevantMemories(opts: {
-  provider: IProvider
-  modelId: string
-}): SelectRelevantFn {
-  return async (query, memories, recentTools, signal) => {
-    const validFilenames = new Set(memories.map(m => m.filename))
-    const manifest = formatMemoryManifest(memories)
-    const toolsSection =
-      recentTools.length > 0
-        ? `\n\nRecently used tools: ${recentTools.join(', ')}`
-        : ''
-    const parsed = await sideQueryJson({
-      provider: opts.provider,
-      modelId: opts.modelId,
-      system: SELECT_MEMORIES_SYSTEM_PROMPT,
-      user: `Query: ${query}\n\nAvailable memories:\n${manifest}${toolsSection}`,
-      schema: selectedMemoriesJsonSchema,
-      maxOutputTokens: 256,
-      signal,
-    })
-    if (!parsed) return []
-    return parsed.selected_memories.filter(f => validFilenames.has(f))
+  if (opts.signal?.aborted) return []
+  const selector = opts.selector ?? createMemorySelector()
+  const state = directoryState(selector, memoryDir)
+  if (!state || state.memories.every(m => alreadySurfaced.has(m.filePath)))
+    return []
+  const prompt: SelectorMessage = {
+    role: 'user',
+    content: `Select memories relevant to:\n${query}`,
   }
+  const selected = opts.selectFn
+    ? await opts.selectFn(query, state.memories, opts.signal)
+    : (
+        await sideQueryJson({
+          provider: opts.provider,
+          modelId: opts.modelId,
+          system: SELECT_MEMORIES_SYSTEM_PROMPT,
+          messages: [...state.messages, prompt],
+          schema: selectedMemoriesJsonSchema,
+          maxOutputTokens: 256,
+          signal: opts.signal,
+        })
+      )?.selected_memories
+  if (
+    opts.signal?.aborted ||
+    selector.stateByDir.get(memoryDir) !== state ||
+    !Array.isArray(selected) ||
+    !selected.every(name => typeof name === 'string')
+  )
+    return []
+
+  // Normalize before deduplication and replay so the next query sees filenames
+  // rather than learning to copy a previous response's type tags.
+  const matches = new Set<MemoryFileMeta>()
+  for (const name of selected) {
+    const memory = resolveSelection(name, state.byFilename)
+    if (memory && !alreadySurfaced.has(memory.filePath)) matches.add(memory)
+    if (matches.size === 5) break
+  }
+  const memories = [...matches]
+  // Append to the current history, not the snapshot taken before awaiting.
+  state.messages.push(prompt, {
+    role: 'assistant',
+    content: JSON.stringify({
+      selected_memories: memories.map(m => m.filename),
+    }),
+  })
+  return memories.map(m => ({ path: m.filePath, mtimeMs: m.mtimeMs }))
 }
 
 export function readMemoriesForSurfacingSync(

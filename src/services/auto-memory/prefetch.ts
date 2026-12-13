@@ -16,6 +16,7 @@ import type { Attachment } from '../../utils/attachments/types.js'
 import type { ReadFileState } from '../../utils/read/types.js'
 import { createAttachmentMessage } from '../../utils/attachments.js'
 import { getActiveModelMessages } from '../compact/index.js'
+import { createMemorySelector, getAutoMemoryState } from './state.js'
 import {
   findFastRelevantMemories,
   findRelevantMemories,
@@ -56,6 +57,7 @@ export type MemoryPrefetch = {
   settledAt: number | null
   /** -1 until the semantic lane is consumed. */
   consumedOnIteration: number
+  isCurrent: () => boolean
   dispose: () => void
 }
 
@@ -156,50 +158,6 @@ function getUserMessageText(msg: Message): string | undefined {
     .join('\n')
 }
 
-/**
- * Tools that succeeded (never errored) since the previous real user turn.
- */
-export function collectRecentSuccessfulTools(
-  messages: ReadonlyArray<Message>,
-  lastUserMessage: Message,
-): string[] {
-  const lastUserIdx = messages.lastIndexOf(lastUserMessage)
-  if (lastUserIdx < 0) return []
-
-  const errored = new Set<string>()
-  const succeeded = new Set<string>()
-  const toolNameById = new Map<string, string>()
-
-  for (let i = lastUserIdx + 1; i < messages.length; i++) {
-    const m = messages[i]
-    if (!isRoleMessage(m)) continue
-    if (m.role === 'assistant') {
-      for (const part of m.content) {
-        if (part.type === 'tool-call') {
-          toolNameById.set(part.toolCallId, part.toolName)
-        }
-      }
-    }
-    if (m.role === 'tool') {
-      for (const part of m.content) {
-        const name = part.toolName || toolNameById.get(part.toolCallId)
-        if (!name) continue
-        const isErr =
-          part.isError === true ||
-          (typeof part.output?.value === 'string' &&
-            /error|failed/i.test(part.output.value.slice(0, 200)))
-        if (isErr) {
-          errored.add(name)
-          succeeded.delete(name)
-        } else if (!errored.has(name)) {
-          succeeded.add(name)
-        }
-      }
-    }
-  }
-  return [...succeeded]
-}
-
 export type StartPrefetchOpts = {
   config: AutoMemoryConfig
   /** Default auto-memory directory when no @agent mention overrides. */
@@ -232,13 +190,16 @@ export function startRelevantMemoryPrefetch(
   messages: ReadonlyArray<Message>,
   opts: StartPrefetchOpts,
 ): MemoryPrefetch | undefined {
-  if (!opts.config.enabled || opts.config.prefetchEnabled === false) {
+  if (
+    !opts.config.enabled ||
+    opts.config.prefetchEnabled === false ||
+    opts.abortSignal?.aborted
+  ) {
     return undefined
   }
   messages = getActiveModelMessages(messages, opts.sessionId)
 
   let input = opts.queryText
-  let lastUser: Message | undefined
   if (!input) {
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i]
@@ -248,21 +209,7 @@ export function startRelevantMemoryPrefetch(
         !m.isMeta &&
         !m.isCompactSummary
       ) {
-        lastUser = m
         input = getUserMessageText(m)
-        break
-      }
-    }
-  } else {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i]
-      if (
-        isRoleMessage(m) &&
-        m.role === 'user' &&
-        !m.isMeta &&
-        !m.isCompactSummary
-      ) {
-        lastUser = m
         break
       }
     }
@@ -282,15 +229,18 @@ export function startRelevantMemoryPrefetch(
   const onParentAbort = () => controller.abort()
   opts.abortSignal?.addEventListener('abort', onParentAbort, { once: true })
 
-  const recentTools = lastUser
-    ? collectRecentSuccessfulTools(messages, lastUser)
-    : []
+  const selector = opts.sessionId
+    ? getAutoMemoryState(opts.sessionId).selector
+    : createMemorySelector()
+  const { stateByDir } = selector
+  const isCurrent = () =>
+    !controller.signal.aborted && selector.stateByDir === stateByDir
   const readFileState = opts.readFileState
   const unavailablePaths = new Set(surfaced.paths)
   for (const filePath of readFileState?.keys() ?? []) {
     unavailablePaths.add(filePath)
   }
-  const searchDirs = resolveSearchDirs(opts)
+  const searchDirs = [...new Set(resolveSearchDirs(opts))]
   // Strong hit if any dir had a strong exclusive result — recompute per dir.
   let immediateStrong = false
   const strongFromDirs: Array<{
@@ -299,7 +249,12 @@ export function startRelevantMemoryPrefetch(
     score: number
   }> = []
   for (const dir of searchDirs) {
-    const fast = findFastRelevantMemories(trimmed, dir, unavailablePaths)
+    const fast = findFastRelevantMemories(
+      trimmed,
+      dir,
+      unavailablePaths,
+      selector,
+    )
     if (fast.strong) {
       immediateStrong = true
       strongFromDirs.push(...fast.matches)
@@ -331,22 +286,25 @@ export function startRelevantMemoryPrefetch(
     try {
       const allSelected = (
         await Promise.all(
-          searchDirs.map(dir =>
-            findRelevantMemories(
-              input!,
-              dir,
-              {
-                provider: opts.provider,
-                modelId: opts.modelId,
-                signal: controller.signal,
-                selectFn: opts.selectFn,
-              },
-              recentTools,
-              unavailablePaths,
-            ).catch(() => []),
-          ),
+          searchDirs
+            .filter(dir => stateByDir.has(dir))
+            .map(dir =>
+              findRelevantMemories(
+                input!,
+                dir,
+                {
+                  provider: opts.provider,
+                  modelId: opts.modelId,
+                  selector,
+                  signal: controller.signal,
+                  selectFn: opts.selectFn,
+                },
+                unavailablePaths,
+              ).catch(() => []),
+            ),
         )
       ).flat()
+      if (!isCurrent()) return []
       const filtered = allSelected
         .filter(
           m =>
@@ -370,6 +328,7 @@ export function startRelevantMemoryPrefetch(
   })()
 
   const handle: MemoryPrefetch = {
+    isCurrent,
     immediate,
     immediateStrong,
     immediateConsumedOnIteration: -1,
@@ -414,7 +373,8 @@ export function consumeImmediateMemoryPrefetch(
   readFileState: ReadFileState | undefined,
   iterationIndex: number,
 ): AttachmentMessage[] {
-  if (!prefetch || prefetch.immediateConsumedOnIteration !== -1) return []
+  if (!prefetch?.isCurrent() || prefetch.immediateConsumedOnIteration !== -1)
+    return []
   prefetch.immediateConsumedOnIteration = iterationIndex
   return attachmentMessages(prefetch.immediate, readFileState)
 }
@@ -433,6 +393,7 @@ export async function consumeMemoryPrefetchIfReady(
     return []
   }
   const attachments = await prefetch.promise
+  if (!prefetch.isCurrent()) return []
   prefetch.consumedOnIteration = iterationIndex
   return attachmentMessages(attachments, readFileState)
 }

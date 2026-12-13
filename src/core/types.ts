@@ -612,17 +612,8 @@ export interface AgentOptions {
   /**
    * Prefetch handle started by the turn host (non-blocking relevance select).
    * Consumed post-tools inside runAgent; disposed by the host in finally.
-   * Shape matches `MemoryPrefetch` in services/auto-memory/prefetch.ts.
    */
-  memoryPrefetch?: {
-    immediate: Attachment[]
-    immediateStrong: boolean
-    immediateConsumedOnIteration: number
-    promise: Promise<Attachment[]>
-    settledAt: number | null
-    consumedOnIteration: number
-    dispose: () => void
-  }
+  memoryPrefetch?: import('../services/auto-memory/prefetch.js').MemoryPrefetch
   /**
    * Names of tools that are subagent wrappers. Used purely for UI: when
    * provided, the agent tags `tool_call` / `tool_input_start` events with

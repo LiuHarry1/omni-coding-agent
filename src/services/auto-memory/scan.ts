@@ -117,8 +117,33 @@ function normalizeIndentedMemoryKeys(content: string): string | undefined {
   return next === content ? undefined : next
 }
 
+/** Recall only needs frontmatter. Bound even a file with no line breaks. */
+function readMemoryHeader(filePath: string, size: number): string {
+  const fd = fs.openSync(filePath, 'r')
+  try {
+    const buffer = Buffer.allocUnsafe(Math.min(size, 64 * 1024))
+    let offset = 0
+    let lines = 0
+    while (offset < buffer.length && lines < 30) {
+      const length = Math.min(4096, buffer.length - offset)
+      const n = fs.readSync(fd, buffer, offset, length, null)
+      if (!n) break
+      const end = offset + n
+      while (offset < end && lines < 30) {
+        if (buffer[offset++] === 10) lines++
+      }
+    }
+    return buffer.toString('utf8', 0, offset)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
 /** List topic .md files under memdir (excludes MEMORY.md), newest first. */
-export function scanMemoryFiles(memPath: string): MemoryFileMeta[] {
+export function scanMemoryFiles(
+  memPath: string,
+  opts: { headerOnly?: boolean } = {},
+): MemoryFileMeta[] {
   if (!fs.existsSync(memPath)) return []
   const out: MemoryFileMeta[] = []
 
@@ -149,7 +174,9 @@ export function scanMemoryFiles(memPath: string): MemoryFileMeta[] {
       let st: fs.Stats
       try {
         st = fs.statSync(abs)
-        content = fs.readFileSync(abs, 'utf-8')
+        content = opts.headerOnly
+          ? readMemoryHeader(abs, st.size)
+          : fs.readFileSync(abs, 'utf-8')
       } catch {
         continue
       }

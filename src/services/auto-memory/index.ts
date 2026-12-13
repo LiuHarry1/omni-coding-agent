@@ -45,7 +45,6 @@ export {
 export {
   findFastRelevantMemories,
   findRelevantMemories,
-  createSelectRelevantMemories,
   readMemoriesForSurfacing,
   readMemoriesForSurfacingSync,
   MAX_MEMORY_LINES,
@@ -78,7 +77,6 @@ export {
   consumeMemoryPrefetchWithTimeout,
   consumeMemoryPrefetchIfReady,
   collectSurfacedMemories,
-  collectRecentSuccessfulTools,
   RELEVANT_MEMORIES_CONFIG,
   EXPLICIT_RECALL_TIMEOUT_MS,
 } from './prefetch.js'
@@ -125,6 +123,8 @@ export type {
 } from './extract.js'
 
 export {
+  createMemorySelector,
+  resetMemorySelector,
   getAutoMemoryState,
   resetAutoMemoryState,
   clearAllAutoMemoryState,
