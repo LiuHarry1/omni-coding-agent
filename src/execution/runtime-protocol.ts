@@ -134,6 +134,7 @@ export type RuntimeServerMessage =
       description?: string
     }
   /** Fire-and-forget LSP notifications (e.g. publishDiagnostics → chat attachments). */
+  | { type: 'lsp_event'; event: 'diagnostics_invalidated'; filePath: string }
   | {
       type: 'lsp_event'
       event: 'diagnostics'

@@ -17,6 +17,7 @@ function diagLog(message: string): void {
 
 function isPublishDiagnosticsParams(params: unknown): params is {
   uri: string
+  version?: number
   diagnostics: Array<{
     message: string
     severity?: number
@@ -45,6 +46,7 @@ function isPublishDiagnosticsParams(params: unknown): params is {
 export function registerLSPNotificationHandlers(
   manager: LspServerManager,
   onDiagnostics?: DiagnosticsSink,
+  currentVersion?: (serverName: string, uri: string) => number | undefined,
 ): void {
   const workspaceKey = manager.workspaceKey
   const servers = manager.getAllServers()
@@ -69,22 +71,19 @@ export function registerLSPNotificationHandlers(
             return
           }
 
-          const count = params.diagnostics.length
-          diagLog(
-            `recv publishDiagnostics server=${serverName} uri=${params.uri} count=${count}`,
-          )
-
-          const diagnosticFiles = formatDiagnosticsForAttachment(params)
-          const firstFile = diagnosticFiles[0]
-          if (!firstFile || firstFile.diagnostics.length === 0) {
-            diagLog(
-              `skip empty (not forwarded) server=${serverName} uri=${params.uri}`,
-            )
+          const current = currentVersion?.(serverName, params.uri)
+          if (
+            typeof params.version === 'number' &&
+            current !== undefined &&
+            params.version < current
+          ) {
             return
           }
 
+          // An empty snapshot retracts this server's previous pending errors.
+          const diagnosticFiles = formatDiagnosticsForAttachment(params)
           diagLog(
-            `forward server=${serverName} file=${firstFile.uri} diagnostics=${firstFile.diagnostics.length} via=${onDiagnostics ? 'lsp_event' : 'local-registry'}`,
+            `forward server=${serverName} uri=${params.uri} diagnostics=${params.diagnostics.length} via=${onDiagnostics ? 'lsp_event' : 'local-registry'}`,
           )
 
           if (onDiagnostics) {

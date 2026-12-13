@@ -12,12 +12,7 @@ import {
 } from '../../utils/permissions/filesystem.js'
 import type { DualChannelToolResult, ToolDefinition } from '../../core/types.js'
 import { WRITE_FILE_TOOL_NAME } from '../../constants/tool_names.js'
-import { clearDeliveredDiagnosticsForFile } from '../../services/lsp/LSPDiagnosticRegistry.js'
-import {
-  getLspManager,
-  getLspWorkspaceKey,
-} from '../../services/lsp/manager.js'
-import { isWorkerExecutionBackend } from '../../execution/worker-execution-backend.js'
+import { syncLspAfterWrite } from '../../services/lsp/file-change.js'
 import { fileHistoryTrackEdit } from '../../utils/fileHistory.js'
 import { isWorkerChannelLostError } from '../../execution/worker-channel-error.js'
 import { writesToAgentHost } from '../../execution/fs-route.js'
@@ -198,16 +193,7 @@ export const definition: ToolDefinition = {
             if ('error' in base) return base.error
             await execution.writeText(abs, content, base.expectedHash)
             recordWriteInState(state, abs, content, execution.environmentId)
-            if (isWorkerExecutionBackend(execution)) {
-              try {
-                const workspaceKey = getLspWorkspaceKey(cwd, context.lspServers)
-                clearDeliveredDiagnosticsForFile(workspaceKey, abs)
-                await execution.lspChangeFile(abs, content)
-                await execution.lspSaveFile(abs)
-              } catch {
-                /* LSP optional */
-              }
-            }
+            await syncLspAfterWrite(cwd, context, abs, content, 'remote')
             const kind = existed ? 'update' : 'create'
             return {
               data: makeData(
@@ -249,33 +235,7 @@ export const definition: ToolDefinition = {
           return `Error: ${err instanceof Error ? err.message : String(err)}`
         }
         const afterPostToolUse = recordWriteInState(state, abs, content)
-
-        const manager = getLspManager(cwd, context.lspServers)
-        if (manager) {
-          const workspaceKey = getLspWorkspaceKey(cwd, context.lspServers)
-          clearDeliveredDiagnosticsForFile(workspaceKey, abs)
-          console.log(`[lsp:diagnostics] sync write start file=${file_path}`)
-          void (async () => {
-            try {
-              await manager.changeFile(abs, content)
-              await manager.saveFile(abs)
-              const server = manager.getServerForFile(abs)
-              console.log(
-                `[lsp:diagnostics] sync write done file=${file_path} server=${server?.name ?? 'none'} state=${server?.state ?? 'none'}`,
-              )
-            } catch (err) {
-              console.warn(
-                `[lsp] failed to sync write for ${abs}: ${
-                  err instanceof Error ? err.message : String(err)
-                }`,
-              )
-            }
-          })()
-        } else {
-          console.log(
-            `[lsp:diagnostics] sync write skip file=${file_path} reason=no-lsp-config`,
-          )
-        }
+        void syncLspAfterWrite(cwd, context, abs, content, 'local')
 
         return {
           afterPostToolUse,

@@ -13,7 +13,9 @@ const MAX_DIAGNOSTICS_PER_FILE = 10
 const MAX_TOTAL_DIAGNOSTICS = 30
 const MAX_DELIVERED_FILES = 500
 
-const pendingByWorkspace = new Map<string, PendingLspDiagnosticSet[]>()
+// publishDiagnostics replaces the snapshot for one (file, server) pair.
+type PendingByFile = Map<string, Map<string, Diagnostic[]>>
+const pendingByWorkspace = new Map<string, PendingByFile>()
 const deliveredByWorkspace = new Map<string, Map<string, Set<string>>>()
 
 function severityRank(severity: Diagnostic['severity']): number {
@@ -112,59 +114,60 @@ export function registerPendingLSPDiagnostic(
   console.log(
     `[lsp:diagnostics] register workspace=${workspaceKey} server=${serverName} files=${files.length} diagnostics=${diagCount}`,
   )
-  const pending = pendingByWorkspace.get(workspaceKey) ?? []
-  pending.push({ serverName, files })
-  pendingByWorkspace.set(workspaceKey, pending)
+  const pending: PendingByFile =
+    pendingByWorkspace.get(workspaceKey) ?? new Map()
+  for (const file of files) {
+    const uri = normalizeUri(file.uri)
+    const servers = pending.get(uri) ?? new Map<string, Diagnostic[]>()
+    if (file.diagnostics.length) servers.set(serverName, file.diagnostics)
+    else servers.delete(serverName)
+    if (servers.size) pending.set(uri, servers)
+    else pending.delete(uri)
+  }
+  if (pending.size) pendingByWorkspace.set(workspaceKey, pending)
+  else pendingByWorkspace.delete(workspaceKey)
 }
 
 export function checkForLSPDiagnostics(
   workspaceKey: string,
 ): PendingLspDiagnosticSet[] {
-  const pending = pendingByWorkspace.get(workspaceKey) ?? []
+  const pending = pendingByWorkspace.get(workspaceKey)
   pendingByWorkspace.delete(workspaceKey)
-  if (pending.length === 0) {
+  if (!pending?.size) {
     console.log(`[lsp:diagnostics] drain workspace=${workspaceKey} pending=0`)
     return []
   }
 
   console.log(
-    `[lsp:diagnostics] drain workspace=${workspaceKey} pendingSets=${pending.length}`,
+    `[lsp:diagnostics] drain workspace=${workspaceKey} pendingFiles=${pending.size}`,
   )
 
   const delivered = deliveredForWorkspace(workspaceKey)
-  const fileMap = new Map<string, DiagnosticFile>()
-  const seenThisDrain = new Map<string, Set<string>>()
+  const files: DiagnosticFile[] = []
   const serverNames = new Set<string>()
   let skippedDuplicates = 0
   let incomingDiagnostics = 0
 
-  for (const set of pending) {
-    serverNames.add(set.serverName)
-    for (const file of set.files) {
-      const fileDiagnostics = fileMap.get(file.uri) ?? {
-        uri: file.uri,
-        diagnostics: [],
-      }
-      const seen = seenThisDrain.get(file.uri) ?? new Set<string>()
-      const alreadyDelivered = delivered.get(file.uri) ?? new Set<string>()
-
-      for (const diag of file.diagnostics) {
+  for (const [uri, servers] of pending) {
+    const diagnostics: Diagnostic[] = []
+    const seen = new Set<string>()
+    const alreadyDelivered = delivered.get(uri)
+    for (const [serverName, snapshot] of servers) {
+      serverNames.add(serverName)
+      for (const diag of snapshot) {
         incomingDiagnostics++
         const key = diagnosticKey(diag)
-        if (seen.has(key) || alreadyDelivered.has(key)) {
+        if (seen.has(key) || alreadyDelivered?.has(key)) {
           skippedDuplicates++
           continue
         }
         seen.add(key)
-        fileDiagnostics.diagnostics.push(diag)
+        diagnostics.push(diag)
       }
-
-      seenThisDrain.set(file.uri, seen)
-      fileMap.set(file.uri, fileDiagnostics)
     }
+    if (diagnostics.length) files.push({ uri, diagnostics })
   }
 
-  const files = [...fileMap.values()].filter(f => f.diagnostics.length > 0)
   let total = 0
   for (const file of files) {
     file.diagnostics.sort(
@@ -217,18 +220,16 @@ export function clearAllLSPDiagnostics(workspaceKey: string): void {
   }
 }
 
-export function clearDeliveredDiagnosticsForFile(
+/** Invalidate only the pre-edit version; a fresh check may report the same error. */
+export function invalidateDiagnosticsForFile(
   workspaceKey: string,
   filePath: string,
 ): void {
-  const hadDelivered =
-    deliveredByWorkspace.get(workspaceKey)?.has(filePath) ?? false
-  deliveredByWorkspace.get(workspaceKey)?.delete(filePath)
-  if (hadDelivered) {
-    console.log(
-      `[lsp:diagnostics] clearDelivered workspace=${workspaceKey} file=${filePath}`,
-    )
-  }
+  const uri = normalizeUri(filePath)
+  const pending = pendingByWorkspace.get(workspaceKey)
+  pending?.delete(uri)
+  if (pending?.size === 0) pendingByWorkspace.delete(workspaceKey)
+  deliveredByWorkspace.get(workspaceKey)?.delete(uri)
 }
 
 export function resetAllLSPDiagnosticState(workspaceKey: string): void {

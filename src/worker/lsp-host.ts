@@ -22,11 +22,7 @@ let workspaceCwd = ''
 let sendEvent: ((msg: RuntimeServerMessage) => void) | undefined
 const pendingDiagnostics = new Map<
   string,
-  {
-    serverName: string
-    files: DiagnosticFile[]
-    timer: ReturnType<typeof setTimeout>
-  }
+  { uri: string; timer: ReturnType<typeof setTimeout> }
 >()
 
 function stableStringify(value: unknown): string {
@@ -50,43 +46,37 @@ export function setLspEventSender(
   sendEvent = fn
 }
 
-function flushDiagnosticsDebounce(): void {
-  for (const entry of pendingDiagnostics.values()) {
+function flushDiagnosticsDebounce(filePath?: string): void {
+  for (const [key, entry] of pendingDiagnostics) {
+    if (filePath !== undefined && entry.uri !== filePath) continue
     clearTimeout(entry.timer)
+    pendingDiagnostics.delete(key)
   }
-  pendingDiagnostics.clear()
 }
 
 function emitDiagnosticsDebounced(
   serverName: string,
-  files: DiagnosticFile[],
+  file: DiagnosticFile,
 ): void {
-  const uri = files[0]?.uri ?? ''
+  const { uri } = file
   const key = `${serverName}\0${uri}`
   const existing = pendingDiagnostics.get(key)
   if (existing) clearTimeout(existing.timer)
 
-  const timer = setTimeout(() => {
+  const emit = () => {
     pendingDiagnostics.delete(key)
-    if (!sendEvent) {
-      console.error(
-        `[lsp:diagnostics:verify] drop emit (no sender) server=${serverName} uri=${uri}`,
-      )
-      return
-    }
-    const count = files.reduce((n, f) => n + f.diagnostics.length, 0)
-    console.error(
-      `[lsp:diagnostics:verify] emit lsp_event server=${serverName} uri=${uri} diagnostics=${count}`,
-    )
-    sendEvent({
+    sendEvent?.({
       type: 'lsp_event',
       event: 'diagnostics',
       serverName,
-      files,
+      files: [file],
     })
-  }, DIAGNOSTICS_DEBOUNCE_MS)
+  }
 
-  pendingDiagnostics.set(key, { serverName, files, timer })
+  // Retract a previous snapshot immediately, before the next attachment drain.
+  if (!file.diagnostics.length) return emit()
+  const timer = setTimeout(emit, DIAGNOSTICS_DEBOUNCE_MS)
+  pendingDiagnostics.set(key, { uri, timer })
 }
 
 export function configureLspHost(
@@ -111,7 +101,7 @@ export function configureLspHost(
   void manager?.shutdown()
   manager = createLspServerManager(workspaceCwd, servers, key, {
     onDiagnostics: ({ serverName, files }) => {
-      emitDiagnosticsDebounced(serverName, files)
+      for (const file of files) emitDiagnosticsDebounced(serverName, file)
     },
   })
   managerKey = key
@@ -153,6 +143,12 @@ export async function runLspOp(op: WorkerLspOp): Promise<unknown> {
     }
     case 'changeFile': {
       if (!manager) return null
+      flushDiagnosticsDebounce(op.filePath)
+      sendEvent?.({
+        type: 'lsp_event',
+        event: 'diagnostics_invalidated',
+        filePath: op.filePath,
+      })
       await manager.changeFile(op.filePath, op.content)
       return null
     }

@@ -7,7 +7,10 @@ import type { WorkerFsOp, WorkerLspOp } from './runtime-protocol.js'
 import type { ExecResult, ExecutionBackend } from './execution-backend.js'
 import type { LspServerConfig } from '../core/types.js'
 import type { ShellKind } from '../utils/shell/spawn-shell.js'
-import { registerPendingLSPDiagnostic } from '../services/lsp/LSPDiagnosticRegistry.js'
+import {
+  invalidateDiagnosticsForFile,
+  registerPendingLSPDiagnostic,
+} from '../services/lsp/LSPDiagnosticRegistry.js'
 import { getLspWorkspaceKey } from '../services/lsp/manager.js'
 import { WorkerChannelLostError } from './worker-channel-error.js'
 
@@ -83,6 +86,11 @@ export class WorkerExecutionBackend implements ExecutionBackend {
     this.unsub = runtime.onMessage(msg => {
       if (msg.type === 'error') {
         this.failChannel(msg.message)
+        return
+      }
+      if (msg.type === 'lsp_event' && msg.event === 'diagnostics_invalidated') {
+        // Ordered after any pre-change diagnostics already in transit.
+        invalidateDiagnosticsForFile(this.workspaceKey, msg.filePath)
         return
       }
       if (msg.type === 'lsp_event' && msg.event === 'diagnostics') {

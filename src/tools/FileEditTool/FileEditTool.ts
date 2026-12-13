@@ -16,12 +16,7 @@ import type {
   ValidationResult,
 } from '../../core/types.js'
 import { EDIT_FILE_TOOL_NAME } from '../../constants/tool_names.js'
-import { clearDeliveredDiagnosticsForFile } from '../../services/lsp/LSPDiagnosticRegistry.js'
-import {
-  getLspManager,
-  getLspWorkspaceKey,
-} from '../../services/lsp/manager.js'
-import { isWorkerExecutionBackend } from '../../execution/worker-execution-backend.js'
+import { syncLspAfterWrite } from '../../services/lsp/file-change.js'
 import { fileHistoryTrackEdit } from '../../utils/fileHistory.js'
 import { isWorkerChannelLostError } from '../../execution/worker-channel-error.js'
 import { writesToAgentHost } from '../../execution/fs-route.js'
@@ -240,16 +235,7 @@ export const definition: ToolDefinition = {
             const { matchCount, newContent } = plan
             await execution.writeText(abs, newContent, contentHash(content))
             recordWriteInState(state, abs, newContent, execution.environmentId)
-            if (isWorkerExecutionBackend(execution)) {
-              try {
-                const workspaceKey = getLspWorkspaceKey(cwd, context.lspServers)
-                clearDeliveredDiagnosticsForFile(workspaceKey, abs)
-                await execution.lspChangeFile(abs, newContent)
-                await execution.lspSaveFile(abs)
-              } catch {
-                /* LSP optional */
-              }
-            }
+            await syncLspAfterWrite(cwd, context, abs, newContent, 'remote')
             const replacements = replace_all ? matchCount : 1
             return ok({
               type: 'update',
@@ -302,33 +288,7 @@ export const definition: ToolDefinition = {
           return `Error: ${err instanceof Error ? err.message : String(err)}`
         }
         const afterPostToolUse = recordWriteInState(state, abs, newContent)
-
-        const manager = getLspManager(cwd, context.lspServers)
-        if (manager) {
-          const workspaceKey = getLspWorkspaceKey(cwd, context.lspServers)
-          clearDeliveredDiagnosticsForFile(workspaceKey, abs)
-          console.log(`[lsp:diagnostics] sync edit start file=${file_path}`)
-          void (async () => {
-            try {
-              await manager.changeFile(abs, newContent)
-              await manager.saveFile(abs)
-              const server = manager.getServerForFile(abs)
-              console.log(
-                `[lsp:diagnostics] sync edit done file=${file_path} server=${server?.name ?? 'none'} state=${server?.state ?? 'none'}`,
-              )
-            } catch (err) {
-              console.warn(
-                `[lsp] failed to sync edit for ${abs}: ${
-                  err instanceof Error ? err.message : String(err)
-                }`,
-              )
-            }
-          })()
-        } else {
-          console.log(
-            `[lsp:diagnostics] sync edit skip file=${file_path} reason=no-lsp-config`,
-          )
-        }
+        void syncLspAfterWrite(cwd, context, abs, newContent, 'local')
 
         const oldLines = content.split('\n').length
         const newLines = newContent.split('\n').length

@@ -82,7 +82,7 @@ export function createLspServerInstance(
             publishDiagnostics: {
               relatedInformation: true,
               tagSupport: { valueSet: [1, 2] },
-              versionSupport: false,
+              versionSupport: true,
               codeDescriptionSupport: true,
               dataSupport: false,
             },

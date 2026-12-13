@@ -219,7 +219,14 @@ export function createLspServerManager(
     shutdown,
   }
 
-  registerLSPNotificationHandlers(manager, options?.onDiagnostics)
+  registerLSPNotificationHandlers(
+    manager,
+    options?.onDiagnostics,
+    (serverName, uri) =>
+      openedFiles.get(uri) === serverName
+        ? documentVersions.get(uri)
+        : undefined,
+  )
   return manager
 }
 
