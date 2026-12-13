@@ -46,7 +46,7 @@ import {
   repairSessionMemoryStructure,
   validateSessionMemoryStructure,
 } from './template.js'
-import { enqueueSessionExtract } from './extractQueue.js'
+import { enqueueSessionExtract, sessionExtractsPaused } from './extractQueue.js'
 
 /** Cap fork agent turns (session memory typically finishes in 1–2 rounds). */
 const SESSION_MEMORY_MAX_STEPS = 5
@@ -164,6 +164,7 @@ export type ExtractSessionMemoryResult = {
  */
 async function runSessionMemoryExtract(
   args: ExtractSessionMemoryArgs,
+  abortSignal: AbortSignal,
 ): Promise<ExtractSessionMemoryResult> {
   const {
     messages,
@@ -184,6 +185,7 @@ async function runSessionMemoryExtract(
       sessionId,
       cwd,
     )
+    abortSignal.throwIfAborted()
     const template = loadSessionMemoryTemplate(cwd)
     const validCurrent = validateSessionMemoryStructure(current)
       ? current
@@ -222,6 +224,7 @@ async function runSessionMemoryExtract(
       )
       await runForkedAgent({
         prompt: userPrompt,
+        abortSignal,
         runAgent,
         cacheSafeParams: {
           ...cacheSafeParams,
@@ -237,6 +240,7 @@ async function runSessionMemoryExtract(
     } else {
       await runForkedAgent({
         prompt: userPrompt,
+        abortSignal,
         runAgent,
         systemPrompt: SESSION_MEMORY_FORK_SYSTEM_PROMPT,
         tools: { [EDIT_FILE_TOOL_NAME]: editTool },
@@ -251,6 +255,7 @@ async function runSessionMemoryExtract(
       })
     }
 
+    abortSignal.throwIfAborted()
     let after = fs.readFileSync(memoryPath, 'utf-8')
     if (!validateSessionMemoryStructure(after)) {
       const repaired = repairSessionMemoryStructure(after, validCurrent)
@@ -283,6 +288,7 @@ async function runSessionMemoryExtract(
     )
     return { ok: true, memoryPath }
   } catch (e) {
+    if (abortSignal.aborted) return { ok: false, error: 'cancelled' }
     const msg = e instanceof Error ? e.message : String(e)
     console.warn(`[session-memory] extract failed: ${msg}`)
     return { ok: false, error: msg }
@@ -302,6 +308,8 @@ export async function extractSessionMemory(
 ): Promise<ExtractSessionMemoryResult> {
   const { messages, sessionId, config, force } = args
   if (!config.enabled) return { ok: false, error: 'disabled' }
+  // Threshold checks themselves can persist state, before the queue is reached.
+  if (sessionExtractsPaused(sessionId)) return { ok: false, error: 'cancelled' }
 
   // Fill missing uuids on the live session (idempotent) so keep-cursors resolve.
   ensureMessageUuids(messages)

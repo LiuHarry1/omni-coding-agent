@@ -2,9 +2,11 @@
  * Per-session / per-memdir extract queue (sequential + latest-wins).
  *
  * - Only one extract runs per lockKey at a time.
- * - Auto extracts: at most one pending; newer replaces older (`coalesced`).
+ * - Auto extracts: latest pending snapshot per session, even on a shared key.
  * - Force (manual): FIFO queue, never dropped.
  */
+
+import { AsyncLocalStorage } from 'node:async_hooks'
 
 export type ExtractQueueResult = {
   ok: boolean
@@ -13,89 +15,138 @@ export type ExtractQueueResult = {
   written?: number
 }
 
-type QueueItem<TArgs> = {
-  args: TArgs
-  run: (args: TArgs) => Promise<ExtractQueueResult>
+type QueueItem = {
+  sessionId: string
+  run: (signal: AbortSignal) => Promise<ExtractQueueResult>
   resolve: (value: ExtractQueueResult) => void
   reject: (reason?: unknown) => void
 }
 
-type KeyedQueue<TArgs> = {
-  force: QueueItem<TArgs>[]
-  pendingAuto: QueueItem<TArgs> | null
-  busy: boolean
+type KeyedQueue = {
+  force: QueueItem[]
+  pendingAuto: Map<string, QueueItem>
+  active?: {
+    sessionId: string
+    controller: AbortController
+    done: Promise<ExtractQueueResult>
+  }
 }
 
-const queues = new Map<string, KeyedQueue<unknown>>()
+const queues = new Map<string, KeyedQueue>()
+const paused = new Set<string>()
+const cancelled = { ok: false, error: 'cancelled' } as const
 
-function getQueue<TArgs>(lockKey: string): KeyedQueue<TArgs> {
-  let q = queues.get(lockKey) as KeyedQueue<TArgs> | undefined
-  if (!q) {
-    q = { force: [], pendingAuto: null, busy: false }
-    queues.set(lockKey, q as KeyedQueue<unknown>)
-  }
-  return q
+export function sessionExtractsPaused(sessionId: string): boolean {
+  return paused.has(sessionId)
 }
 
 /**
  * Enqueue an extract under an arbitrary lock key (sessionId or memdir path).
  */
-export function enqueueKeyedExtract<TArgs>(
+export function enqueueKeyedExtract<TArgs extends { sessionId: string }>(
   lockKey: string,
   args: TArgs,
   isForce: boolean,
-  run: (args: TArgs) => Promise<ExtractQueueResult>,
+  run: (args: TArgs, signal: AbortSignal) => Promise<ExtractQueueResult>,
   logLabel = 'extract-queue',
+  allowTrailing = true,
 ): Promise<ExtractQueueResult> {
-  const q = getQueue<TArgs>(lockKey)
+  const { sessionId } = args
+  if (paused.has(sessionId)) return Promise.resolve(cancelled)
+  let q = queues.get(lockKey)
+  if (!q) {
+    q = { force: [], pendingAuto: new Map() }
+    queues.set(lockKey, q)
+  }
+  // Throttled auto-memory leaves overlapping input for the next scheduled turn.
+  if (!isForce && !allowTrailing && q.active?.sessionId === sessionId) {
+    return Promise.resolve({ ok: false, error: 'coalesced' })
+  }
 
   return new Promise((resolve, reject) => {
-    const item: QueueItem<TArgs> = { args, run, resolve, reject }
+    const item: QueueItem = {
+      sessionId,
+      // A shared directory may be drained from another session's request scope.
+      run: AsyncLocalStorage.bind((signal: AbortSignal) => run(args, signal)),
+      resolve,
+      reject,
+    }
 
     if (isForce) {
       q.force.push(item)
-    } else if (q.pendingAuto) {
-      q.pendingAuto.resolve({ ok: false, error: 'coalesced' })
-      console.log(`[${logLabel}] coalesce pending extract key=${lockKey}`)
-      q.pendingAuto = item
     } else {
-      q.pendingAuto = item
+      const previous = q.pendingAuto.get(sessionId)
+      if (previous) {
+        previous.resolve({ ok: false, error: 'coalesced' })
+        console.log(`[${logLabel}] coalesce pending extract key=${lockKey}`)
+      }
+      q.pendingAuto.set(sessionId, item)
     }
 
-    void drain(lockKey, logLabel)
+    if (!q.active) void drain(lockKey, q)
   })
 }
 
-function takeNext<TArgs>(q: KeyedQueue<TArgs>): QueueItem<TArgs> | null {
-  if (q.force.length > 0) return q.force.shift() ?? null
-  if (q.pendingAuto) {
-    const item = q.pendingAuto
-    q.pendingAuto = null
-    return item
+async function drain(lockKey: string, q: KeyedQueue): Promise<void> {
+  while (q.force.length || q.pendingAuto.size) {
+    const item = q.force.shift() ?? q.pendingAuto.values().next().value!
+    if (q.pendingAuto.get(item.sessionId) === item)
+      q.pendingAuto.delete(item.sessionId)
+    const controller = new AbortController()
+    const done = Promise.resolve().then(() =>
+      controller.signal.aborted ? cancelled : item.run(controller.signal),
+    )
+    q.active = { sessionId: item.sessionId, controller, done }
+    try {
+      const result = await done
+      item.resolve(controller.signal.aborted ? cancelled : result)
+    } catch (err) {
+      if (controller.signal.aborted) item.resolve(cancelled)
+      else item.reject(err)
+    }
+    q.active = undefined
   }
-  return null
+  if (queues.get(lockKey) === q) queues.delete(lockKey)
 }
 
-async function drain(lockKey: string, logLabel: string): Promise<void> {
-  const q = getQueue(lockKey)
-  if (q.busy) return
-  q.busy = true
-
+/** Keep admission closed through cleanup. Never wait on another session's work. */
+export async function withSessionExtractsPaused(
+  sessionId: string,
+  cleanup: () => void,
+  timeoutMs = 5000,
+): Promise<boolean> {
+  if (paused.has(sessionId)) return false
+  paused.add(sessionId)
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    for (;;) {
-      const item = takeNext(q)
-      if (!item) break
-      try {
-        item.resolve(await item.run(item.args))
-      } catch (err) {
-        item.reject(err)
+    const running: Promise<ExtractQueueResult>[] = []
+    for (const q of queues.values()) {
+      q.pendingAuto.get(sessionId)?.resolve(cancelled)
+      q.pendingAuto.delete(sessionId)
+      q.force = q.force.filter(item => {
+        if (item.sessionId !== sessionId) return true
+        item.resolve(cancelled)
+        return false
+      })
+      if (q.active?.sessionId === sessionId) {
+        running.push(q.active.done)
+        q.active.controller.abort()
       }
     }
-  } finally {
-    q.busy = false
-    if (q.force.length > 0 || q.pendingAuto) {
-      void drain(lockKey, logLabel)
+    if (running.length) {
+      const stopped = await Promise.race([
+        Promise.allSettled(running).then(() => true),
+        new Promise<boolean>(resolve => {
+          timer = setTimeout(() => resolve(false), timeoutMs)
+        }),
+      ])
+      if (!stopped) return false
     }
+    cleanup()
+    return true
+  } finally {
+    clearTimeout(timer)
+    paused.delete(sessionId)
   }
 }
 
@@ -110,7 +161,7 @@ export function resetExtractQueues(): void {
 export function enqueueSessionExtract<TArgs extends { sessionId: string }>(
   args: TArgs,
   isForce: boolean,
-  run: (args: TArgs) => Promise<ExtractQueueResult>,
+  run: (args: TArgs, signal: AbortSignal) => Promise<ExtractQueueResult>,
 ): Promise<ExtractQueueResult> {
   return enqueueKeyedExtract(
     args.sessionId,

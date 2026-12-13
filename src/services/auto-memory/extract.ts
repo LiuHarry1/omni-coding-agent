@@ -16,6 +16,8 @@ import type {
   RunAgentFn,
 } from '../../core/types.js'
 import { isRoleMessage } from '../../core/types.js'
+import { isInterruptMessage } from '../../utils/interrupt.js'
+import { isSystemReminderContent } from '../../utils/system-reminder.js'
 import {
   createFilesystemPermissionContext,
   type FilesystemPermissionContext,
@@ -53,21 +55,49 @@ import { createAutoMemoryWriteTools } from './memoryTools.js'
 
 const AUTO_MEMORY_MAX_STEPS = 5
 
-function countMessagesSince(
-  messages: Message[],
-  sinceUuid: string | undefined,
-): number {
-  let n = 0
-  let found = sinceUuid === undefined
-  for (const message of messages) {
-    if (!found) {
-      if (getMessageUuid(message) === sinceUuid) found = true
-      continue
-    }
-    n++
+const proseSegmenter = new Intl.Segmenter('zh', { granularity: 'word' })
+
+function hasEnoughWords(text: string): boolean {
+  if (isSystemReminderContent(text)) return false
+  if (text.trim().split(/\s+/u, 3).length === 3) return true
+  if (!/\p{Script=Han}/u.test(text)) return false
+  let words = 0
+  for (const part of proseSegmenter.segment(text)) {
+    if (part.isWordLike && ++words >= 3) return true
   }
-  if (!found) return messages.length
-  return n
+  return false
+}
+
+function hasUserProse(message: Message): boolean {
+  if (
+    !isRoleMessage(message) ||
+    message.role !== 'user' ||
+    message.isMeta ||
+    message.isCompactSummary ||
+    message.continuation ||
+    isInterruptMessage(message)
+  )
+    return false
+
+  // Never combine captions across images or count the expanded Skill prompt.
+  const input =
+    message.displayParts ?? message.displayContent ?? message.content
+  const hasAttachment =
+    message.files?.length ||
+    (Array.isArray(message.content) &&
+      message.content.some(p => p.type === 'image' || p.type === 'file'))
+  const qualifies = (text: string) =>
+    !(hasAttachment && /^\(attached .+\)$/u.test(text)) && hasEnoughWords(text)
+  return typeof input === 'string'
+    ? qualifies(input)
+    : input.some(part => part.type === 'text' && qualifies(part.text))
+}
+
+function messagesSince(messages: Message[], uuid?: string): Message[] {
+  // Compaction can remove the cursor. In that case scan the active context.
+  return uuid
+    ? messages.slice(messages.findIndex(m => getMessageUuid(m) === uuid) + 1)
+    : messages
 }
 
 function getWrittenFilePath(block: {
@@ -114,16 +144,10 @@ export function getSuccessfulMemoryWritePathsSince(
   memPath: string,
   cwd?: string,
 ): string[] {
-  let foundStart = sinceUuid === undefined
   const writePathsByCallId = new Map<string, string>()
   const successfulResultIds = new Set<string>()
 
-  for (const message of messages) {
-    if (!foundStart) {
-      if (getMessageUuid(message) === sinceUuid) foundStart = true
-      continue
-    }
-
+  for (const message of messagesSince(messages, sinceUuid)) {
     if (!isRoleMessage(message) || !Array.isArray(message.content)) continue
     if (message.role === 'assistant') {
       for (const block of message.content) {
@@ -292,22 +316,24 @@ function advanceCursor(sessionId: string, messages: Message[]): void {
   const state = getAutoMemoryState(sessionId)
   const uuid = lastMessageUuid(messages)
   if (uuid) state.lastAutoMemoryMessageUuid = uuid
+  state.lastCountedProseUuid = undefined
   state.turnsSinceExtract = 0
 }
 
-/**
- * Should we run extract this turn-end? Updates turnsSinceExtract when true
- * path is considered (caller must only invoke on eligible turn ends).
- */
+/** Count each eligible turn once. Failed attempts remain eligible for retry. */
 export function shouldExtractAutoMemory(
   sessionId: string,
   cfg: AutoMemoryConfig,
   force?: boolean,
+  proseUuid?: string,
 ): boolean {
   if (force) return true
   const every = Math.max(1, cfg.extractEveryNTurns ?? 1)
   const state = getAutoMemoryState(sessionId)
-  state.turnsSinceExtract += 1
+  if (!proseUuid || proseUuid !== state.lastCountedProseUuid) {
+    state.turnsSinceExtract += 1
+    state.lastCountedProseUuid = proseUuid
+  }
   if (state.turnsSinceExtract < every) {
     console.log(
       `[auto-memory] throttle skip turns=${state.turnsSinceExtract}/${every} session=${sessionId}`,
@@ -319,6 +345,7 @@ export function shouldExtractAutoMemory(
 
 async function runAutoMemoryExtract(
   args: ExtractAutoMemoryArgs,
+  abortSignal: AbortSignal,
 ): Promise<ExtractAutoMemoryResult> {
   const {
     messages,
@@ -341,13 +368,12 @@ async function runAutoMemoryExtract(
       cwd,
       trustedDirectory: trustedDirectory ?? config.directory,
     })
-  ensureAutoMemDir(memPath)
-
+  // Check at dequeue time: an earlier extract may have advanced the cursor.
   const state = getAutoMemoryState(sessionId)
-
+  const fresh = messagesSince(messages, state.lastAutoMemoryMessageUuid)
   const directWritePaths = getSuccessfulMemoryWritePathsSince(
-    messages,
-    state.lastAutoMemoryMessageUuid,
+    fresh,
+    undefined,
     memPath,
     cwd,
   )
@@ -362,25 +388,47 @@ async function runAutoMemoryExtract(
     return { ok: true, memoryPath: memPath, written: 0, error: 'skipped_wrote' }
   }
 
-  // Defer behind session-memory if that extract is mid-flight.
-  try {
-    await waitForSessionMemoryExtraction(sessionId)
-  } catch {
-    // ignore
+  if (!force) {
+    let i = fresh.length - 1
+    while (i >= 0 && !hasUserProse(fresh[i])) i--
+    if (i < 0) {
+      advanceCursor(sessionId, messages)
+      return {
+        ok: true,
+        memoryPath: memPath,
+        written: 0,
+        error: 'skipped_no_prose',
+      }
+    }
+    if (
+      !shouldExtractAutoMemory(
+        sessionId,
+        config,
+        false,
+        getMessageUuid(fresh[i]),
+      )
+    ) {
+      return { ok: false, error: 'throttle' }
+    }
   }
 
+  // Defer behind session-memory if that extract is mid-flight.
+  try {
+    await waitForSessionMemoryExtraction(sessionId, abortSignal)
+  } catch {
+    // A failed summary shouldn't prevent a separate long-term extraction.
+  }
+  if (abortSignal.aborted) return { ok: false, error: 'cancelled' }
+
+  ensureAutoMemDir(memPath)
   const beforeScan = scanMemoryFiles(memPath)
   const beforeFiles = new Set(beforeScan.map(f => f.absPath))
   const beforeMtimes = new Map(beforeScan.map(f => [f.absPath, f.mtimeMs]))
 
-  const newMessageCount = countMessagesSince(
-    messages,
-    state.lastAutoMemoryMessageUuid,
-  )
   const existing = buildExistingMemoriesManifest(memPath)
   const skipIndex = config.prefetchEnabled !== false
   const userPrompt = buildExtractAutoMemoryPrompt({
-    newMessageCount: Math.max(1, newMessageCount),
+    newMessageCount: Math.max(1, fresh.length),
     existingMemories: existing,
     memoryDir: memPath,
     skipIndex,
@@ -401,6 +449,7 @@ async function runAutoMemoryExtract(
       }
       await runForkedAgent({
         prompt: userPrompt,
+        abortSignal,
         runAgent,
         cacheSafeParams: {
           ...cacheSafeParams,
@@ -439,6 +488,7 @@ async function runAutoMemoryExtract(
       }
       await runForkedAgent({
         prompt: userPrompt,
+        abortSignal,
         runAgent,
         systemPrompt:
           'You extract durable memories into the auto-memory directory. Follow the user prompt.',
@@ -455,6 +505,7 @@ async function runAutoMemoryExtract(
       })
     }
 
+    abortSignal.throwIfAborted()
     const unvalidatedAfter = scanMemoryFiles(memPath)
     const writtenPaths = unvalidatedAfter
       .filter(f => {
@@ -483,6 +534,7 @@ async function runAutoMemoryExtract(
     )
     return { ok: true, memoryPath: memPath, written }
   } catch (e) {
+    if (abortSignal.aborted) return { ok: false, error: 'cancelled' }
     const msg = e instanceof Error ? e.message : String(e)
     console.warn(`[auto-memory] extract failed: ${msg}`)
     return { ok: false, error: msg, memoryPath: memPath }
@@ -500,9 +552,6 @@ export async function extractAutoMemories(
   }
 
   ensureMessageUuids(args.messages)
-  if (!shouldExtractAutoMemory(args.sessionId, args.config, args.force)) {
-    return { ok: false, error: 'throttle' }
-  }
 
   const memPath =
     args.memoryDir ??
@@ -529,6 +578,7 @@ export async function extractAutoMemories(
     !!args.force,
     runAutoMemoryExtract,
     'auto-memory',
+    (args.config.extractEveryNTurns ?? 1) <= 1,
   )
 }
 

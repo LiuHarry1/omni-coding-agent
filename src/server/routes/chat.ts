@@ -516,6 +516,12 @@ async function handleChatRequest(
     }
   }
 
+  // The session may have been deleted during async setup, before the turn lock.
+  if (getSession(session.id) !== session) {
+    unsubTurnTokens()
+    sendJSON(res, 404, { error: 'Session not found' })
+    return
+  }
   const scope = getRequestScope()
   let durableRun
   try {

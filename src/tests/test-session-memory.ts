@@ -3,6 +3,7 @@
  * Run: npx tsx src/tests/test-session-memory.ts
  */
 import * as fs from 'fs'
+import { tmpdir } from 'node:os'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
 import { randomUUID } from 'crypto'
@@ -44,6 +45,19 @@ import {
 } from '../session/paths.js'
 import { resolveAgentHome } from '../utils/workspace/request-scope.js'
 import { compactIfNeeded } from '../services/compact/index.js'
+import { extractSessionMemory } from '../services/session-memory/extract.js'
+import {
+  enqueueKeyedExtract,
+  enqueueSessionExtract,
+  resetExtractQueues,
+  withSessionExtractsPaused,
+} from '../services/session-memory/extractQueue.js'
+import {
+  createSession,
+  deleteSession,
+  tryBeginTurn,
+  endTurn,
+} from '../session/store.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const SESSION_ID = `sm-test-${randomUUID()}`
@@ -406,8 +420,6 @@ async function main(): Promise<void> {
   )
 
   // Extract queue: sequential + latest-wins coalesce
-  const { enqueueSessionExtract, resetExtractQueues } =
-    await import('../services/session-memory/extractQueue.js')
   resetExtractQueues()
   const order: string[] = []
   let release!: () => void
@@ -451,6 +463,8 @@ async function main(): Promise<void> {
     `latest-wins ran c not b (order=${order.join(',')})`,
   )
   resetExtractQueues()
+
+  await testDeletionBarrier()
 
   // Runtime cursor survives process/cache restart; transient locks do not.
   state.initialized = true
@@ -497,6 +511,108 @@ async function main(): Promise<void> {
   }
   unregisterSessionLocation(SESSION_ID)
   console.log('\nAll session-memory unit checks passed.')
+}
+
+async function testDeletionBarrier() {
+  const home = fs.mkdtempSync(path.join(tmpdir(), 'sm-delete-'))
+  const { id } = createSession({ agentHome: home, cwd: home })
+  const notes = getSessionMemoryPath(id)
+  const summary = getSessionMemoryState(id)
+  let started!: (signal: AbortSignal) => void
+  const signalReady = new Promise<AbortSignal>(resolve => {
+    started = resolve
+  })
+  let finish!: () => void
+  const gate = new Promise<void>(resolve => {
+    finish = resolve
+  })
+  const running = extractSessionMemory({
+    sessionId: id,
+    messages: [user('remember this preference')],
+    provider: {} as IProvider,
+    modelId: 'mock',
+    config: SM_CONFIG,
+    force: true,
+    cwd: home,
+    runAgent: async (_prompt, options) => {
+      started(options.abortSignal!)
+      await gate // a provider that ignores cancellation until released
+      return 'late summary'
+    },
+  })
+  const signal = await signalReady
+  let releaseOther!: () => void
+  const otherGate = new Promise<void>(resolve => {
+    releaseOther = resolve
+  })
+  const other = enqueueKeyedExtract(
+    home,
+    { sessionId: 'B' },
+    false,
+    async (_, s) => {
+      await otherGate
+      assert(!s.aborted, 'shared-directory peer was not aborted')
+      return { ok: true }
+    },
+  )
+  const order: string[] = []
+  const queue = (sessionId: string, label: string, force = false) =>
+    enqueueKeyedExtract(home, { sessionId }, force, async () => {
+      order.push(label)
+      return { ok: true }
+    })
+  const peer = queue('B', 'peer')
+  const first = queue('B', 'first', true)
+  const pending = queue(id, 'pending')
+  const manual = queue(id, 'manual', true)
+  const second = queue('B', 'second', true)
+  const timedOut = await withSessionExtractsPaused(
+    id,
+    () => {
+      throw new Error('cleanup must not run on timeout')
+    },
+    10,
+  )
+  assert(
+    !timedOut && signal.aborted && fs.existsSync(notes),
+    'timeout preserves data and signals the running summary',
+  )
+  assert(
+    (await pending).error === 'cancelled' &&
+      (await manual).error === 'cancelled',
+    'pending auto and manual jobs cancelled',
+  )
+  assert(tryBeginTurn(id), 'timeout releases admission')
+  assert(!(await deleteSession(id)), 'active turn prevents deletion')
+  endTurn(id)
+
+  const deleting = deleteSession(id)
+  assert(
+    !tryBeginTurn(id) && !(await deleteSession(id)),
+    'delete excludes new turns and competing deletes',
+  )
+  assert(
+    (await queue(id, 'late')).error === 'cancelled',
+    'delete blocks new memory jobs',
+  )
+  assert(fs.existsSync(notes), 'files remain until the fork settles')
+  finish()
+  assert(
+    await deleting,
+    'deletion completes without waiting for the other session',
+  )
+  assert(
+    (await running).error === 'cancelled' && summary.notesGeneration === 0,
+    'late summary result not committed',
+  )
+  assert(!fs.existsSync(notes), 'summary removed after cancellation')
+  releaseOther()
+  await Promise.all([other, first, second, peer])
+  assert(
+    order.join(',') === 'first,second,peer',
+    'manual FIFO and pending peer survive shared-directory cancellation',
+  )
+  fs.rmSync(home, { recursive: true, force: true })
 }
 
 main().catch(e => {

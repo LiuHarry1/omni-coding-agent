@@ -12,6 +12,8 @@ import {
   clearAllAutoMemoryState,
   ensureAutoMemDir,
   ensureIndexEntry,
+  extractAutoMemories,
+  getAutoMemoryState,
   getAutoMemPath,
   getSuccessfulMemoryWritePathsSince,
   isAutoMemPath,
@@ -399,6 +401,173 @@ function writeResult(toolCallId: string, isError = false): Message {
   assert(!shouldExtractAutoMemory(sid, throttled), 'custom throttle turn 1')
   assert(!shouldExtractAutoMemory(sid, throttled), 'custom throttle turn 2')
   assert(shouldExtractAutoMemory(sid, throttled), 'custom throttle turn 3')
+}
+
+// Exercise the full queue and fork boundary, not just the word counter.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-prose-'))
+  const sessionId = randomUUID()
+  const state = getAutoMemoryState(sessionId)
+  const messages: Message[] = []
+  let calls = 0
+  let fail = false
+  let blocked: Promise<void> | undefined
+  const extract = (every = 1, force = false) =>
+    extractAutoMemories({
+      sessionId,
+      messages,
+      cwd: dir,
+      memoryDir: dir,
+      modelId: 'mock',
+      provider: {} as never,
+      config: {
+        ...resolveAutoMemoryConfig(DEFAULTS),
+        enabled: true,
+        extractEveryNTurns: every,
+      },
+      force,
+      runAgent: async () => {
+        calls++
+        if (fail) throw new Error('simulated extraction failure')
+        await blocked
+        return 'done'
+      },
+    })
+  const say = (content: string): Message => ({ role: 'user', content })
+  const image = {
+    type: 'image' as const,
+    image: '/sessions/test/uploads/a.png',
+    mediaType: 'image/png' as const,
+  }
+  const text = (text: string) => ({ type: 'text' as const, text })
+  try {
+    messages.push(
+      say('好的'),
+      say('继续'),
+      say('OK'),
+      say('[Request interrupted by user]'),
+      { role: 'user', content: 'please remember this', isMeta: true },
+      { role: 'user', content: 'a long summary', isCompactSummary: true },
+      {
+        role: 'user',
+        content: 'continue with output',
+        continuation: 'max_output_tokens',
+      },
+      { role: 'user', content: [image] },
+      { role: 'user', content: [text('(attached 1 image)'), image] },
+      {
+        role: 'user',
+        content: '(attached my notes.txt)',
+        files: [{ name: 'my notes.txt', kind: 'text', size: 5 }],
+      },
+      { role: 'user', content: [text('Please'), image, text('use pnpm')] },
+      {
+        role: 'user',
+        content: 'expanded skill instructions',
+        displayContent: '/test',
+      },
+      {
+        role: 'user',
+        content: 'expanded skill instructions',
+        displayParts: [text('/test'), { type: 'image', url: image.image }],
+      },
+      writeResult(randomUUID()),
+    )
+    const skipped = await extract()
+    assert(
+      skipped.error === 'skipped_no_prose' && calls === 0,
+      'no fork for short, split, synthetic or expanded input',
+    )
+    assert(
+      state.lastAutoMemoryMessageUuid === messages.at(-1)?.uuid,
+      'no-prose skip advances cursor',
+    )
+    messages.push(say('以后都用 pnpm'))
+    await extract(2)
+    messages.push(say('好的'))
+    await extract(2)
+    assert(
+      calls === 0 && state.turnsSinceExtract === 1,
+      'short reply does not count pending Chinese prose twice',
+    )
+    messages.push({ role: 'user', content: [image, text('Please use pnpm')] })
+    await extract(2)
+    assert(calls === 1, 'a qualifying caption completes the two-turn interval')
+    messages.push(say('请使用中文回答'))
+    const beforeFailure = state.lastAutoMemoryMessageUuid
+    fail = true
+    await extract()
+    assert(
+      calls === 2 && state.lastAutoMemoryMessageUuid === beforeFailure,
+      'failure retains pending input',
+    )
+    fail = false
+    await extract()
+    assert(calls === 3, 'failed Chinese extraction retries')
+    await extract(5, true)
+    assert(calls === 4, 'manual extract bypasses both gates')
+
+    const id = randomUUID()
+    messages.splice(
+      0,
+      messages.length,
+      assistantWrite(path.join(dir, 'x.md'), id),
+      writeResult(id),
+    )
+    const wrote = await extract(3)
+    assert(
+      wrote.error === 'skipped_wrote' && calls === 4,
+      'direct write wins after compaction removed the cursor',
+    )
+    messages.splice(0, messages.length, say('Use pnpm here'))
+    await extract()
+    assert(calls === 5, 'missing cursor scans the active context')
+
+    for (const every of [1, 2]) {
+      const before = calls
+      let release!: () => void
+      blocked = new Promise<void>(resolve => {
+        release = resolve
+      })
+      if (every === 2) {
+        messages.push(say('first eligible turn'))
+        await extract(every)
+      }
+      messages.push(say('remember my settings'))
+      const running = extract(every)
+      messages.push(say('also remember this'))
+      const trailing = extract(every)
+      messages.push(say('好的'))
+      const latest = extract(every)
+      release()
+      await Promise.all([running, trailing, latest])
+      assert(
+        calls === before + (every === 1 ? 2 : 1),
+        `overlap respects interval=${every}`,
+      )
+      if (every === 2) {
+        await extract(every)
+        assert(state.turnsSinceExtract === 1, 'deferred prose remains pending')
+        messages.push(say('new qualifying input'))
+        await extract(every)
+        assert(
+          calls === before + 2,
+          'next eligible turn consumes deferred input',
+        )
+      }
+    }
+    messages.push(say('one more preference'))
+    const running = extract()
+    messages.push(say('继续'))
+    const short = extract()
+    await running
+    assert(
+      (await short).error === 'skipped_no_prose',
+      'coalesced snapshot rechecks the updated cursor',
+    )
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 // ── sandbox carve-out ────────────────────────────

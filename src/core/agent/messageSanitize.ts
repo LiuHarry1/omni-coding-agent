@@ -90,6 +90,20 @@ export function projectMessagesForApi(
     .filter(m => !isCompactBoundaryMessage(m))
     .filter(isRoleMessage)
     .map(m => {
+      if (m.role === 'user' && Array.isArray(m.content)) {
+        // Hydration leaves missing uploads untouched for history/rewind. An
+        // unresolved local path must never reach the SDK as base64 image data.
+        return {
+          ...m,
+          content: m.content.map((part): UserContentPart =>
+            part.type === 'image' &&
+            typeof part.image === 'string' &&
+            /^\/sessions\/[^/]+\/uploads\//.test(part.image)
+              ? { type: 'text', text: '[Image attachment unavailable]' }
+              : part,
+          ),
+        }
+      }
       if (m.role !== 'tool' || !Array.isArray(m.content)) return m
       return {
         ...m,

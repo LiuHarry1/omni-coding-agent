@@ -132,5 +132,29 @@ it.each([
     for (const data of [redPng, blueGif]) {
       expect(body.split(data).length - 1).toBe(1)
     }
+
+    // Replay a historical turn after one attachment has disappeared.
+    await rm(first.absPath)
+    await streamText({
+      model: provider.chatModel(model),
+      messages: prepareMessagesForApi(history, provider),
+      maxRetries: 0,
+      ...provider.streamTextExtras(),
+    }).text
+    const replay = await new Request(...fetchMock.mock.calls[1]).text()
+    expect(replay).not.toContain(first.url)
+    expect(
+      JSON.parse(replay)[id === 'openai' ? 'input' : 'messages'][0].content,
+    ).toEqual([
+      { type: textType, text: 'before' },
+      { type: textType, text: '[Image attachment unavailable]' },
+      { type: textType, text: 'between' },
+      expectedImage(id, 'image/gif', blueGif),
+      { type: textType, text: 'after' },
+    ])
+    expect(history[0].content[1]).toMatchObject({
+      type: 'image',
+      image: first.url,
+    })
   },
 )

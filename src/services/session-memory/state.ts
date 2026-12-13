@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { getSessionMemoryDir, getSessionMemoryStatePath } from './paths.js'
 
 export type SessionMemoryRuntimeState = {
@@ -212,9 +213,11 @@ function abandonStaleExtraction(sessionId: string, reason: string): void {
  */
 export async function waitForSessionMemoryExtraction(
   sessionId: string,
+  signal?: AbortSignal,
 ): Promise<WaitExtractionResult> {
   const start = Date.now()
   while (true) {
+    signal?.throwIfAborted()
     const s = getSessionMemoryState(sessionId)
     if (!s.inFlight || !s.extractionStartedAt) {
       return {
@@ -242,6 +245,6 @@ export async function waitForSessionMemoryExtraction(
         notesGeneration: s.notesGeneration,
       }
     }
-    await new Promise(r => setTimeout(r, 200))
+    await delay(200, undefined, { signal })
   }
 }

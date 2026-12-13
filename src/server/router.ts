@@ -408,7 +408,13 @@ export function createRouter({ staticDir }: RouterOptions) {
           })
           return
         }
-        deleteSession(id)
+        if (!(await deleteSession(id))) {
+          sendJSON(res, 409, {
+            error: 'Session is still busy. Retry deletion shortly.',
+            retryable: true,
+          })
+          return
+        }
         sendJSON(res, 200, { deleted: id })
         return
       }

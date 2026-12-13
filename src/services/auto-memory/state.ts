@@ -3,9 +3,11 @@
  */
 
 export type AutoMemoryRuntimeState = {
-  /** Last message uuid covered by extract or skip-because-wrote. */
+  /** Last message covered by an extraction or a deliberate skip. */
   lastAutoMemoryMessageUuid?: string
-  /** Eligible turn-ends since last extract attempt. */
+  /** A throttled turn remains past the cursor; don't count its prose twice. */
+  lastCountedProseUuid?: string
+  /** Eligible turn-ends since the last cursor advance. */
   turnsSinceExtract: number
 }
 

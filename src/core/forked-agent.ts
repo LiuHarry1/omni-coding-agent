@@ -123,6 +123,7 @@ export function applyCanUseTool(
   tools: Record<string, AnyTool>,
   canUseTool?: CanUseToolFn,
   logLabel?: string,
+  abortSignal?: AbortSignal,
 ): Record<string, AnyTool> {
   if (!canUseTool) return tools
 
@@ -141,6 +142,7 @@ export function applyCanUseTool(
       ...original,
       execute: async (args: unknown, options?: unknown) => {
         const decision = await canUseTool(name, args)
+        abortSignal?.throwIfAborted()
         if (decision.behavior === 'deny') {
           console.log(`[${tag}] tool_deny ${name}`)
           return decision.message
@@ -183,6 +185,7 @@ export function overrideToolExecute(
 export type ForkedAgentParams = {
   /** New user turn appended after forkContextMessages (the fork instruction). */
   prompt: string
+  abortSignal?: AbortSignal
   /** Agent loop entry (usually the exported `runAgent`). */
   runAgent: RunAgentFn
   /**
@@ -249,6 +252,7 @@ export type ForkedAgentResult = {
 export async function runForkedAgent(
   params: ForkedAgentParams,
 ): Promise<ForkedAgentResult> {
+  params.abortSignal?.throwIfAborted()
   const forkLabel = params.forkLabel ?? 'fork'
   const start = Date.now()
 
@@ -276,7 +280,12 @@ export async function runForkedAgent(
     throw new Error(`runForkedAgent[${forkLabel}]: tools required`)
   }
 
-  const tools = applyCanUseTool(rawTools, params.canUseTool, forkLabel)
+  const tools = applyCanUseTool(
+    rawTools,
+    params.canUseTool,
+    forkLabel,
+    params.abortSignal,
+  )
 
   const isolated = createSubagentContext(cache?.toolUseContext, {
     ...params.contextOverrides,
@@ -334,6 +343,7 @@ export async function runForkedAgent(
     const text = await runWithForkedReadFileState(forkReadFileState, () =>
       params.runAgent(params.prompt, {
         throwOnError: true,
+        abortSignal: params.abortSignal,
         tools,
         systemPrompt,
         eventBus: isolated.eventBus,
@@ -351,6 +361,7 @@ export async function runForkedAgent(
       }),
     )
 
+    params.abortSignal?.throwIfAborted()
     const durationMs = Date.now() - start
     const fmt = (n: number) => n.toLocaleString()
     const usageParts = [
@@ -366,6 +377,7 @@ export async function runForkedAgent(
     )
     return { text, durationMs, forkLabel }
   } catch (err) {
+    if (params.abortSignal?.aborted) throw err
     const durationMs = Date.now() - start
     const msg = err instanceof Error ? err.message : String(err)
     console.warn(

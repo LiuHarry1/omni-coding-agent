@@ -13,6 +13,10 @@ import { isCompactBoundaryMessage } from '../core/messages/compact-boundary.js'
 import type { ExternalMode } from '../utils/permissions/permission-mode.js'
 import { createDefaultPermissionMode } from '../utils/permissions/permission-mode.js'
 import { resetSessionMemoryState } from '../services/session-memory/state.js'
+import {
+  sessionExtractsPaused,
+  withSessionExtractsPaused,
+} from '../services/session-memory/extractQueue.js'
 import { resetAutoMemoryState } from '../services/auto-memory/state.js'
 import { resetMicroCompactState } from '../services/compact/microCompact.js'
 import { setToolResultsHostOnly } from '../services/tool-storage/index.js'
@@ -95,9 +99,10 @@ function ensureProjectDir(loc: SessionLocation): void {
 const activeTurns = new Map<string, string>()
 const turnEndListeners = new Set<(sessionId: string) => void>()
 
-/** Returns false when a turn is already running for this session. */
+/** Don't start a turn while another turn or a deletion owns this session. */
 export function tryBeginTurn(sessionId: string, agentHome?: string): boolean {
-  if (activeTurns.has(sessionId)) return false
+  if (activeTurns.has(sessionId) || sessionExtractsPaused(sessionId))
+    return false
   activeTurns.set(sessionId, resolveAgentHome(agentHome))
   return true
 }
@@ -519,7 +524,13 @@ export function listSessions(ownerEmail?: string): SessionInfo[] {
   )
 }
 
-export function deleteSession(id: string): void {
+/** False means busy: keep every file intact until a retry can safely delete it. */
+export async function deleteSession(id: string): Promise<boolean> {
+  if (isTurnActive(id)) return false
+  return withSessionExtractsPaused(id, () => removeSessionData(id))
+}
+
+function removeSessionData(id: string): void {
   const loc = getCachedSessionLocation(id) ?? findSessionLocation(id)
   sessions.delete(id)
   chainTips.delete(id)

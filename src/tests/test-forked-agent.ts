@@ -94,6 +94,36 @@ async function main(): Promise<void> {
   assert(forkThrowsOnError, 'fork requests query error propagation')
   assert(forkResult.text === 'fixture result', 'fork returns successful text')
 
+  const controller = new AbortController()
+  let cancelled = false
+  executed = false
+  try {
+    await runForkedAgent({
+      prompt: 'update notes',
+      cacheSafeParams: params,
+      abortSignal: controller.signal,
+      canUseTool: gate,
+      runAgent: async (_prompt, options) => {
+        assert(
+          options.abortSignal === controller.signal,
+          'fork forwards the queue signal',
+        )
+        controller.abort()
+        const edit = options.tools.Edit as unknown as {
+          execute: (args: unknown) => Promise<unknown>
+        }
+        await edit.execute({ file_path: '/tmp/notes.md' })
+        return 'late result'
+      },
+    })
+  } catch (err) {
+    cancelled = err === controller.signal.reason
+  }
+  assert(
+    cancelled && !executed,
+    'cancelled cache-safe fork cannot start a late Edit',
+  )
+
   // Stale inFlight must be cleared by wait
   const { getSessionMemoryState, waitForSessionMemoryExtraction } =
     await import('../services/session-memory/state.js')
