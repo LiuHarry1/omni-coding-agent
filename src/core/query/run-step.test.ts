@@ -512,6 +512,60 @@ describe('runStep request retries', () => {
     },
   )
 
+  it('keeps failure isolation across retries and sends all results to the fallback model', async () => {
+    const main = stepArgs(() => {
+      throw overloaded()
+    })
+    const fallback = stepArgs(() => {
+      if (fallback.requests.length > 1) return textStream('Done.')
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'stream-start', warnings: [] },
+            ...['Bash', 'Read', 'Grep'].map(toolName => ({
+              type: 'tool-call',
+              toolCallId: `id-${toolName}`,
+              toolName,
+              input: '{}',
+            })),
+            {
+              type: 'finish',
+              finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+              usage,
+            },
+          ] as never,
+        }),
+      }
+    })
+    const stub = (result: string) =>
+      tool({ inputSchema: z.object({}), execute: async () => result })
+    const h = createQueryHarness({
+      provider: main.args.provider,
+      fallbackProvider: fallback.args.provider,
+      isolateToolFailures: true,
+      maxSteps: 2,
+      tools: {
+        Bash: stub('Error: timed out'),
+        Read: stub('file contents'),
+        Grep: stub('search match'),
+      } as unknown as RunStepArgs['tools'],
+    })
+    h.deps.runStep.mockImplementation(runStep)
+    const result = await settled(query(h.options))
+
+    expect(result.finalText).toBe('Done.')
+    expect(main.requests).toHaveLength(3)
+    expect(fallback.requests).toHaveLength(2)
+    const results = fallback.requests[1]!.prompt.flatMap(m =>
+      m.role === 'tool' ? m.content : [],
+    )
+    expect(results).toMatchObject([
+      { toolCallId: 'id-Bash', output: { value: 'Error: timed out' } },
+      { toolCallId: 'id-Read', output: { value: 'file contents' } },
+      { toolCallId: 'id-Grep', output: { value: 'search match' } },
+    ])
+  })
+
   it('switches to the fallback after three overloaded responses in a row', async () => {
     const { fallback, requests: fallbackRequests } = fallbackModel()
     const fallbacks: unknown[] = []

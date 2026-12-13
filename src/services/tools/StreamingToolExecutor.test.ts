@@ -12,11 +12,15 @@ import type {
   ToolContext,
   ToolDefinition,
 } from '../../core/types.js'
-import { WireEmitter } from '../../core/wire-emitter.js'
+import { noopWireEmitter, WireEmitter } from '../../core/wire-emitter.js'
+import { definition as bash } from '../../tools/BashTool/BashTool.js'
 import { StreamingToolExecutor } from './StreamingToolExecutor.js'
 import type { ExecutedToolResult } from './tool_execution.js'
 
-function setup(deferredTools: Record<string, AnyTool> = {}) {
+function setup(
+  deferredTools: Record<string, AnyTool> = {},
+  overrides: Partial<ToolUseContext> = {},
+) {
   const execute = vi.fn(async ({ command }: { command: string }) => {
     return `ran ${command}`
   })
@@ -36,17 +40,15 @@ function setup(deferredTools: Record<string, AnyTool> = {}) {
     },
     'test-session',
   )
-  const canUseTool = vi.fn(async () => ({ behavior: 'allow' as const }))
-  const executor = new StreamingToolExecutor(
-    canUseTool as unknown as CanUseToolFn,
-    {
-      tools,
-      wire,
-      getDeferredTool: (name: string) => deferredTools[name],
-      abortController: new AbortController(),
-      concurrencyPolicy: () => false,
-    } as unknown as ToolUseContext,
-  )
+  const canUseTool = vi.fn<CanUseToolFn>(() => ({ behavior: 'allow' }))
+  const executor = new StreamingToolExecutor(canUseTool, {
+    tools,
+    wire,
+    getDeferredTool: name => deferredTools[name],
+    abortController: new AbortController(),
+    concurrencyPolicy: () => false,
+    ...overrides,
+  })
   const settle = async (): Promise<ExecutedToolResult[]> => {
     const results: ExecutedToolResult[] = []
     for await (const result of executor.getRemainingResults()) {
@@ -56,8 +58,136 @@ function setup(deferredTools: Record<string, AnyTool> = {}) {
   }
   const toolResultEvents = () =>
     events.filter(event => event.type === 'tool_result')
-  return { executor, execute, canUseTool, settle, toolResultEvents }
+  return { executor, tools, execute, canUseTool, settle, toolResultEvents }
 }
+
+describe('StreamingToolExecutor Bash failure isolation', () => {
+  const shell = {
+    toolCallId: 'shell',
+    toolName: 'Bash',
+    input: { command: 'npm test' },
+  }
+  const read = { toolCallId: 'read', toolName: 'Read', input: {} }
+
+  it.each([
+    ['timeout', true, true],
+    ['spawnError', true, true],
+    ['timeout', undefined, false],
+    ['failure', undefined, true],
+  ] as const)(
+    'handles %s with isolation=%s (queued Read runs=%s)',
+    async (outcome, isolateToolFailures, runs) => {
+      const exec = vi.fn(async () => {
+        if (outcome === 'spawnError') throw new Error('spawn failed')
+        return {
+          code: 7,
+          stdout: '',
+          stderr: '',
+          timedOut: outcome === 'timeout',
+        }
+      })
+      const h = setup(
+        {},
+        {
+          isolateToolFailures,
+          getDefinition: name => (name === 'Bash' ? bash : undefined),
+        },
+      )
+      h.tools.Bash = instantiateTool(bash, '/repo', {
+        wire: noopWireEmitter,
+        execution: { exec },
+      } as unknown as ToolContext)
+      const execute = vi.fn(async () => 'file contents')
+      h.tools.Read = { execute } as unknown as AnyTool
+      h.executor.addTool(shell)
+      h.executor.addTool(read)
+
+      const results = await h.settle()
+      expect(exec).toHaveBeenCalledTimes(1)
+      expect(results[0]?.toolUseResult).toMatchObject({ outcome })
+      expect(!!results[0]?.isError).toBe(outcome !== 'failure')
+      expect(execute).toHaveBeenCalledTimes(runs ? 1 : 0)
+      expect(results[1]?.result).toContain(
+        runs ? 'file contents' : 'Cancelled: parallel tool call',
+      )
+      expect(h.toolResultEvents().map(e => e.tool_use_id)).toEqual([
+        'shell',
+        'read',
+      ])
+    },
+  )
+
+  it('keeps an in-flight Read alive after a concurrent Bash error', async () => {
+    const h = setup(
+      {},
+      { isolateToolFailures: true, concurrencyPolicy: () => true },
+    )
+    let finishRead!: (value: string) => void
+    const pending = new Promise<string>(resolve => {
+      finishRead = resolve
+    })
+    const execute = vi.fn(
+      (_input: unknown, _opts: { abortSignal: AbortSignal }) => pending,
+    )
+    h.tools.Read = { execute } as unknown as AnyTool
+    h.execute.mockRejectedValueOnce(new Error('spawn failed'))
+    h.executor.addTool(read)
+    h.executor.addTool(shell)
+    const stream = h.executor.getRemainingResults()
+    expect((await stream.next()).value).toMatchObject({
+      toolCallId: 'shell',
+      isError: true,
+    })
+    expect(execute.mock.calls[0]?.[1].abortSignal.aborted).toBe(false)
+    finishRead('file contents')
+    expect((await stream.next()).value).toMatchObject({
+      toolCallId: 'read',
+      result: 'file contents',
+    })
+    expect((await stream.next()).done).toBe(true)
+    expect(h.toolResultEvents()).toHaveLength(2)
+  })
+
+  it('checks later Edit and Bash calls independently after a Bash error', async () => {
+    const h = setup({}, { isolateToolFailures: true })
+    const edit = vi.fn(async () => 'edited')
+    h.tools.Edit = { execute: edit } as unknown as AnyTool
+    h.execute.mockRejectedValueOnce(new Error('spawn failed'))
+    h.executor.addTool(shell)
+    expect(await h.settle()).toMatchObject([
+      { toolCallId: 'shell', isError: true },
+    ])
+    h.canUseTool.mockReturnValueOnce({
+      behavior: 'deny',
+      message: 'Edit refused',
+    })
+    h.executor.addTool({ toolCallId: 'edit', toolName: 'Edit', input: {} })
+    h.executor.addTool({
+      ...shell,
+      toolCallId: 'later',
+      input: { command: 'pwd' },
+    })
+    expect(await h.settle()).toMatchObject([
+      { toolCallId: 'edit', isError: true, result: 'Edit refused' },
+      { toolCallId: 'later', result: 'ran pwd' },
+    ])
+    expect(edit).not.toHaveBeenCalled()
+  })
+
+  it('still stops a queued call when the user cancels the turn', async () => {
+    const abortController = new AbortController()
+    const h = setup({}, { isolateToolFailures: true, abortController })
+    h.execute.mockImplementationOnce(async () => {
+      abortController.abort()
+      return 'Error: interrupted'
+    })
+    h.executor.addTool(shell)
+    h.executor.addTool({ ...shell, toolCallId: 'later' })
+    const results = await h.settle()
+    expect(h.execute).toHaveBeenCalledTimes(1)
+    expect(results[1]?.result).toContain('user interrupted')
+  })
+})
 
 describe('StreamingToolExecutor with calls the SDK rejected', () => {
   it('reports invalid arguments without asking permission or running', async () => {

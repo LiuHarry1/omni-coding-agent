@@ -108,6 +108,7 @@ export interface RunStepArgs {
   stepStart: number
   currentTodos: TodoItem[]
   concurrencyPolicy: ConcurrencyPolicyFn
+  isolateToolFailures?: boolean
   getToolDefinition?: AgentOptions['getToolDefinition']
   getDeferredTool?: (name: string) => AnyTool | undefined
   canUseTool?: CanUseToolFn
@@ -265,6 +266,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
       getDeferredTool: args.getDeferredTool,
       abortController: toolAbortController,
       concurrencyPolicy,
+      isolateToolFailures: args.isolateToolFailures,
       hooks: args.hooks,
     }
     return new StreamingToolExecutor(

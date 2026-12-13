@@ -860,6 +860,7 @@ export async function runChatTurn(
           canUseTool: mainThreadCanUseTool,
           hooks,
           concurrencyPolicy: prepared.concurrencyPolicy,
+          isolateToolFailures: !isMeta,
           sessionId: session.id,
           turnProfiler: turnProfile,
           toolUseContext: prepared.toolUseContext,

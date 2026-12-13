@@ -439,7 +439,6 @@ export class StreamingToolExecutor {
         { once: true },
       )
 
-      let thisToolErrored = false
       const { afterPostToolUse, ...executed } = await executeOneTool(
         { ...tool.call, input },
         tool.deferred
@@ -492,21 +491,19 @@ export class StreamingToolExecutor {
       const abortReason = this.#getAbortReason(tool)
       // The tool already ran: keep its real (possibly partial) output so the
       // model knows what happened instead of believing it never executed.
-      if (
-        abortReason &&
-        abortReason !== 'user_interrupted' &&
-        !thisToolErrored
-      ) {
+      if (abortReason && abortReason !== 'user_interrupted') {
         tool.result = this.#syntheticResult(tool, abortReason)
       } else {
         tool.result = executed
-        if (executed.isError && !abortReason) {
-          thisToolErrored = true
-          if (tool.call.toolName === BASH_TOOL_NAME) {
-            this.#hasErrored = true
-            this.#erroredToolDescription = this.#describeTool(tool)
-            this.#siblingAbortController.abort('sibling_error')
-          }
+        if (
+          executed.isError &&
+          !abortReason &&
+          !this.#ctx.isolateToolFailures &&
+          tool.call.toolName === BASH_TOOL_NAME
+        ) {
+          this.#hasErrored = true
+          this.#erroredToolDescription = this.#describeTool(tool)
+          this.#siblingAbortController.abort('sibling_error')
         }
       }
 

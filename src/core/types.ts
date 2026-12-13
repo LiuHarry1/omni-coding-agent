@@ -652,6 +652,8 @@ export interface AgentOptions {
    * all tools run serially (safe default).
    */
   concurrencyPolicy?: ConcurrencyPolicyFn
+  /** Keep sibling calls eligible after a Bash error. Opt in on interactive turns only. */
+  isolateToolFailures?: boolean
   /** Persists large tool outputs; inherited by subagent runs. */
   sessionId?: string
   /** Request-scoped context for getAttachmentMessages. */

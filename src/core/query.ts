@@ -571,6 +571,7 @@ export async function* queryEvents(
         stepStart,
         currentTodos,
         concurrencyPolicy: toolPolicy,
+        isolateToolFailures: opts.isolateToolFailures,
         getToolDefinition,
         getDeferredTool: requestPool ? name => requestPool[name] : undefined,
         canUseTool,

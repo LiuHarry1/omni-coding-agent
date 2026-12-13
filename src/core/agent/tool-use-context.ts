@@ -18,6 +18,7 @@ export interface ToolUseContext {
   getDeferredTool?: (name: string) => AnyTool | undefined
   abortController: AbortController
   concurrencyPolicy: ConcurrencyPolicyFn
+  isolateToolFailures?: boolean
   /** User-configured PreToolUse / PostToolUse hooks. */
   hooks?: HookRunner
   setInProgressToolUseIDs?: (fn: (prev: Set<string>) => Set<string>) => void
