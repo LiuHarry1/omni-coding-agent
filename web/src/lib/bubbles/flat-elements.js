@@ -12,7 +12,6 @@ import { formatWorkedDuration } from '../timeline.js'
 
 const FOLDABLE_KINDS = new Set([
   'reasoning',
-  'thinking',
   'tool',
   'todo',
   'compaction_start',
@@ -60,7 +59,8 @@ function coalesceToolViewRuns(items) {
       const memberIds = items.slice(cursor, cursor + n).map(b => b.id)
       cursor += n
       out.push({
-        id: `vg-${run.type}-${memberIds[0]}-${memberIds[memberIds.length - 1]}`,
+        // Appending a tool (even a different kind) must preserve disclosure state.
+        id: `vg-${turnOf(run.items[0]) ?? ''}-${memberIds[0]}`,
         type: 'tool_group',
         groupKind: run.type === 'browser_run' ? 'browser' : 'explore',
         memberIds,
@@ -92,11 +92,7 @@ export function expandFoldableSegment(ids, byId) {
       toolBuf.push(b)
     } else {
       flushTools()
-      if (b.kind === 'thinking') {
-        out.push({ id: b.id, type: 'bubble', bubbleId: b.id })
-      } else {
-        out.push({ id: b.id, type: 'bubble', bubbleId: b.id })
-      }
+      out.push({ id: b.id, type: 'bubble', bubbleId: b.id })
     }
   }
   flushTools()
@@ -126,26 +122,13 @@ export function workGroupSummaries(ids, byId) {
 function hasRealWork(ids, byId) {
   return ids.some(id => {
     const b = byId[id]
-    if (!b || b.kind === 'thinking') return false
+    if (!b) return false
     if (b.kind === 'tool') return true
     if (b.kind === 'reasoning') {
       return !!b.content?.trim() || (b.duration != null && b.duration > 2)
     }
     return FOLDABLE_KINDS.has(b.kind)
   })
-}
-
-/**
- * A streaming turn's trailing tool group can still grow, so it stays "live"
- * (Exploring…) between steps; only the thinking placeholder may follow it.
- */
-function markLiveTailGroup(viewRows, byId) {
-  for (let k = viewRows.length - 1; k >= 0; k--) {
-    const el = viewRows[k]
-    if (el.type === 'bubble' && byId[el.bubbleId]?.kind === 'thinking') continue
-    if (el.type === 'tool_group') el.live = true
-    return
-  }
 }
 
 /**
@@ -217,12 +200,13 @@ export function buildFlatElements(
         // Different assistant turn — stop (rare in flat hydrate)
         break
       }
-      segmentIds.push(order[i])
+      // Only the main chat projects placeholders into a separate tail status.
+      if (cur.kind !== 'thinking') segmentIds.push(order[i])
       i++
     }
 
     // Default chat (not project): while the turn is generating,
-    // do not emit workGroup — tools/thinking stay flat. Worked wraps the
+    // do not emit workGroup — tools stay flat. Worked wraps the
     // prefix only after a completed turn has a final assistant reply.
     const liveTurn =
       isStreaming &&
@@ -243,22 +227,17 @@ export function buildFlatElements(
         const prefix = segmentIds.slice(0, lastText)
         if (
           prefix.every(pid => PREFIX_KINDS.has(byId[pid]?.kind)) &&
-          hasRealWork(
-            prefix.filter(pid => byId[pid]?.kind !== 'thinking'),
-            byId,
-          )
+          hasRealWork(prefix, byId)
         ) {
           split = lastText
         }
       }
     }
 
-    const prefixIds = segmentIds
-      .slice(0, split)
-      .filter(pid => byId[pid]?.kind !== 'thinking')
+    const prefixIds = segmentIds.slice(0, split)
     const suffixIds = segmentIds.slice(split)
 
-    if (prefixIds.length > 0 && hasRealWork(prefixIds, byId)) {
+    if (prefixIds.length > 0) {
       const prefixView = expandFoldableSegment(prefixIds, byId)
       if (keepWorkGroup(prefixView)) {
         const durationMs = turnDurationMs(userBubble)
@@ -274,12 +253,12 @@ export function buildFlatElements(
       } else {
         result.push(...prefixView)
       }
-    } else if (split > 0) {
-      // prefix was only thinking — emit nothing from thinking
     }
 
     const suffixView = expandFoldableSegment(suffixIds, byId)
-    if (liveTurn) markLiveTailGroup(suffixView, byId)
+    // A trailing tool group can keep growing between requests.
+    const tail = suffixView.at(-1)
+    if (liveTurn && tail?.type === 'tool_group') tail.live = true
     result.push(...suffixView)
   }
 

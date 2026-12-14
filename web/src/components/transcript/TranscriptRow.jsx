@@ -7,7 +7,7 @@ import WorkGroupRow from './WorkGroupRow.jsx'
  * One flatElements entry. Structure props are stable; content rows subscribe
  * to bubblesById themselves.
  */
-function TranscriptRow({ element, streamingTail = false }) {
+function TranscriptRow({ element, streamingTail = false, tailStatus }) {
   if (!element) return null
 
   if (element.type === 'work_group') {
@@ -27,6 +27,7 @@ function TranscriptRow({ element, streamingTail = false }) {
         memberIds={element.memberIds}
         groupKind={element.groupKind}
         live={element.live === true}
+        tailStatus={tailStatus}
       />
     )
   }
@@ -38,6 +39,7 @@ export default memo(TranscriptRow, (prev, next) => {
   const a = prev.element
   const b = next.element
   if (prev.streamingTail !== next.streamingTail) return false
+  if (prev.tailStatus !== next.tailStatus) return false
   if (a === b) return true
   if (!a || !b || a.type !== b.type || a.id !== b.id) return false
   if (a.type === 'work_group') {

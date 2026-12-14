@@ -1,13 +1,14 @@
-import { useRetryLabel } from './useRetryLabel.js'
-
-/** Transcript tail status while the model decides what follows a tool step. */
-export default function PlanningStatus() {
-  const retryLabel = useRetryLabel()
+/** Presentation only: the chat tail decides whether and where this appears. */
+export default function PlanningStatus({ text, state, detail }) {
   return (
-    <div className='planning-status' role='status'>
-      <span className='shimmer-text'>
-        {retryLabel ?? 'Planning next moves'}
-      </span>
+    <div
+      className='planning-status'
+      role='status'
+      aria-live='polite'
+      data-turn-state={state}
+      data-turn-detail={detail || undefined}
+    >
+      <span className='shimmer-text'>{text ?? 'Planning next moves'}</span>
     </div>
   )
 }

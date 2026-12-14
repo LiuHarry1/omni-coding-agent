@@ -3,6 +3,39 @@ import { buildFlatElements, workGroupSummaries } from './flat-elements.js'
 
 const tool = (id, batchSummary) => ({ id, kind: 'tool', batchSummary })
 
+it('does not restore a waiting placeholder as a row from saved history', () => {
+  const byId = {
+    a: { ...tool('a'), name: 'browser_click', turnId: 'turn' },
+    th: { id: 'th', kind: 'thinking', turnId: 'turn' },
+  }
+  expect(buildFlatElements(['a', 'th'], byId)).toEqual([
+    { id: 'a', type: 'bubble', bubbleId: 'a' },
+  ])
+})
+
+it('keeps a live group mounted as browser actions and searches join it', () => {
+  const byId = Object.fromEntries(
+    ['browser_type', 'browser_click', 'browser_type', 'Grep'].map((name, i) => [
+      `t${i}`,
+      { ...tool(`t${i}`), turnId: 'turn', name },
+    ]),
+  )
+  const rows = count =>
+    buildFlatElements(Object.keys(byId).slice(0, count), byId, {
+      isStreaming: true,
+      activeTurnId: 'turn',
+    })
+  expect(rows(1)[0].type).toBe('bubble')
+  const [group] = rows(2)
+  expect(group).toMatchObject({ groupKind: 'browser', live: true })
+  expect(rows(3)[0].id).toBe(group.id)
+  expect(rows(4)[0]).toMatchObject({
+    id: group.id,
+    groupKind: 'explore',
+    memberIds: Object.keys(byId),
+  })
+})
+
 describe('workGroupSummaries', () => {
   it('lists the labels of a work group in order', () => {
     const byId = {

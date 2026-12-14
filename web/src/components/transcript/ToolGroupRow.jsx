@@ -10,6 +10,7 @@ function ToolGroupRow({
   memberIds,
   groupKind = 'explore',
   live = false,
+  tailStatus,
   embedded = false,
 }) {
   const memberKey = useChatStore(s => {
@@ -42,7 +43,12 @@ function ToolGroupRow({
 
   const body = (
     <div className='tool-group'>
-      <ExploredGroup items={items} kind={groupKind} live={live} />
+      <ExploredGroup
+        items={items}
+        kind={groupKind}
+        live={live}
+        tailStatus={tailStatus}
+      />
     </div>
   )
 
@@ -60,6 +66,7 @@ export default memo(ToolGroupRow, (prev, next) => {
   return (
     prev.groupKind === next.groupKind &&
     prev.live === next.live &&
+    prev.tailStatus === next.tailStatus &&
     prev.embedded === next.embedded &&
     memberIdsEqual(prev.memberIds, next.memberIds)
   )

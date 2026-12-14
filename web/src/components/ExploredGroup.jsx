@@ -22,12 +22,13 @@ const NESTED_RENDER_CAP = 40
  * between steps, because the next step may still join it. Only a running
  * member makes the label shimmer (the tail status covers the gaps).
  *
- * @param {{ items: object[], kind?: 'explore' | 'browser', live?: boolean }} props
+ * @param {{ items: object[], kind?: 'explore' | 'browser', live?: boolean, tailStatus?: import('react').ReactNode }} props
  */
 export default function ExploredGroup({
   items,
   kind = 'explore',
   live = false,
+  tailStatus = null,
 }) {
   const n = items.length
   const anyRunning = items.some(p => p.status !== 'done')
@@ -54,7 +55,7 @@ export default function ExploredGroup({
   }, [items])
   const hiddenNested = items.length - nestedItems.length
 
-  return (
+  const group = (
     <div
       className={`tool-row explored-group ${kind === 'browser' ? 'explored-group--browser' : ''} ${anyError ? 'has-error' : ''} ${expanded ? 'is-open' : ''}`}
     >
@@ -88,8 +89,15 @@ export default function ExploredGroup({
               </div>
             )
           })}
+          {tailStatus}
         </div>
       )}
     </div>
+  )
+  return (
+    <>
+      {group}
+      {!expanded && tailStatus}
+    </>
   )
 }

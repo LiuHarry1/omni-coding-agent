@@ -70,14 +70,14 @@ const tool = (id: string, extra: Partial<Bubble> = {}): Bubble => ({
 }
 
 {
-  // Streaming: thinking stays visible; still no Worked header.
+  // Streaming: waiting is a tail status, not a separate transcript row.
   const out = flat([tool('a'), { id: 'th', kind: 'thinking', turnId: 't1' }], {
     isStreaming: true,
     activeTurnId: 't1',
   })
   assert.ok(out.every(r => r.type !== 'work_group'))
   assert.equal(out[0].bubbleId, 'a')
-  assert.equal(out[1].bubbleId, 'th')
+  assert.equal(out.length, 1)
 }
 
 {

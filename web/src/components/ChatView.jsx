@@ -10,7 +10,7 @@ import { useChatStore } from '../stores/chat-store.js'
 import { buildFlatElements } from '../lib/bubbles/flat-elements.js'
 import WelcomeScreen from './WelcomeScreen.jsx'
 import TranscriptRow from './transcript/TranscriptRow.jsx'
-import TurnStatus from './TurnStatus.jsx'
+import { useTurnStatus } from './TurnStatus.jsx'
 
 /** Distance from bottom that still counts as "following" the stream. */
 const PIN_THRESHOLD_PX = 80
@@ -91,6 +91,7 @@ export default function ChatView() {
   const sessionLoading = useChatStore(s => s.sessionLoading)
   const isStreaming = useChatStore(s => s.isStreaming)
   const activeTurnId = useChatStore(s => s.activeTurnId)
+  const tailStatus = useTurnStatus()
   // sawLiveWork: sticky for this session view after we watch a generate.
   const sawLiveSessionRef = useRef(null)
   const sawLiveWorkRef = useRef(false)
@@ -110,6 +111,8 @@ export default function ChatView() {
       }),
     [bubbleOrder, bubblesById, isStreaming, activeTurnId, unfoldLatestTurn],
   )
+  const tail = flatElements.at(-1)
+  const statusGroup = tail?.type === 'tool_group' && tail.live ? tail : null
 
   const scrollRef = useRef(null)
   const messagesRef = useRef(null)
@@ -126,7 +129,7 @@ export default function ChatView() {
   const [showScrollBtn, setShowScrollBtn] = useState(false)
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE)
   const [bottomInsetPx, setBottomInsetPx] = useState(160)
-  const hasMessages = flatElements.length > 0
+  const hasMessages = flatElements.length > 0 || tailStatus != null
   const liveTail = isStreaming ? LIVE_TAIL_STREAMING : LIVE_TAIL
 
   // Structural signature: new rows / groups.
@@ -475,11 +478,12 @@ export default function ChatView() {
                   <TranscriptRow
                     element={el}
                     streamingTail={isStreaming && fromEnd === 0}
+                    tailStatus={el === statusGroup ? tailStatus : null}
                   />
                 </div>
               )
             })}
-            {isStreaming && <TurnStatus />}
+            {!statusGroup && tailStatus}
             {/*
               Bottom inset air: stick-to-bottom lands on this spacer so the live
               edge sits mid-lower, not flush on the input.
