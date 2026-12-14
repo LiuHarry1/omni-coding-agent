@@ -34,6 +34,7 @@ import type { StreamResult } from './agent/streamConsumer.js'
 import type { ToolUseSummary } from '../services/toolUseSummary/toolUseSummaryGenerator.js'
 import { emitTurnEnd } from './query/post-turn.js'
 import { createDumpRecorder } from './query/run-step.js'
+import { stopHookBlockCap, stopHookBlockWarning } from './query/stop-hooks.js'
 import type { Continue, Terminal } from './query/transitions.js'
 import {
   BASH_TOOL_NAME,
@@ -53,6 +54,7 @@ import {
   tapEventBus,
   usageFromBusEvent,
   type QueryEvent,
+  type SystemNotice,
 } from './query/events.js'
 import {
   isUserQueuedMessage,
@@ -177,6 +179,12 @@ export async function* queryEvents(
   }
 
   const pendingQueryEvents: QueryEvent[] = []
+  function reportNotice(notice: SystemNotice): void {
+    // Shown right away: a retry notice is only useful while the retry waits.
+    wire.notice(notice)
+    pendingQueryEvents.push({ type: 'notice', notice })
+  }
+
   // Only what this loop's own phases report; the session bus is shared.
   const loopBus = tapEventBus(eventBus, (event, data) => {
     if (event === 'usage') {
@@ -184,10 +192,7 @@ export async function* queryEvents(
       return
     }
     const notice = noticeFromBusEvent(event, data)
-    if (!notice) return
-    // Shown right away: a retry notice is only useful while the retry waits.
-    wire.notice(notice)
-    pendingQueryEvents.push({ type: 'notice', notice })
+    if (notice) reportNotice(notice)
   })
   const onCompacted: QueryOptions['onFullCompaction'] = rows => {
     pendingQueryEvents.push({ type: 'compaction', messages: rows })
@@ -311,6 +316,7 @@ export async function* queryEvents(
   // Only a completed tool round replenishes these independent retry budgets.
   let malformedToolRetries = 0
   let retriedEmptyResponse = false
+  let consecutiveStopBlocks = 0
 
   let state: State = {
     turnCount: 1,
@@ -550,13 +556,11 @@ export async function* queryEvents(
       if (!limits.autoCompactEnabled) {
         const currentTokens = tokenCountWithEstimation(activeMessages).total
         if (currentTokens >= limits.blockingLimit) {
-          const notice = {
-            kind: 'context_blocked' as const,
+          reportNotice({
+            kind: 'context_blocked',
             current_tokens: currentTokens,
             blocking_limit: limits.blockingLimit,
-          }
-          wire.notice(notice)
-          pendingQueryEvents.push({ type: 'notice', notice })
+          })
           return yield* finish(
             {
               reason: 'blocking_limit',
@@ -861,6 +865,18 @@ export async function* queryEvents(
               )
             }
             if (stop.blockingErrors.length > 0) {
+              // Count blocked rounds, not errors. If both limits hit, the
+              // existing maxSteps path at the top of the loop takes priority.
+              consecutiveStopBlocks++
+              const cap = stopHookBlockCap()
+              if (
+                nextStep.turnCount <= stepLimit &&
+                cap > 0 &&
+                consecutiveStopBlocks > cap
+              ) {
+                reportNotice(stopHookBlockWarning(consecutiveStopBlocks))
+                return yield* finish({ reason: 'completed' }, answer)
+              }
               for (const { blockingError } of stop.blockingErrors) {
                 appendMetaMessage(`Stop hook feedback:\n${blockingError}`)
               }
@@ -900,6 +916,7 @@ Do not reply with a summary or status update only -- call TodoWrite, Write, Edit
       // One completed tool round, regardless of parallel calls or request retries.
       malformedToolRetries = 0
       retriedEmptyResponse = false
+      consecutiveStopBlocks = 0 // The hook's stop_hook_active flag stays set.
       if (autoCompactTracking.turnsSinceCompact !== undefined) {
         autoCompactTracking.turnsSinceCompact++
       }

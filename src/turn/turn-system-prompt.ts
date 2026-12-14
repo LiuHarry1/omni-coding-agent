@@ -60,7 +60,13 @@ export function createTurnPromptResolver(input: {
     const promptProfile = usingFallback ? input.fallback : input.primary
     const compact = resolvePromptProfile(modelId, promptProfile) === 'compact'
     const turns = usingFallback ? input.fallbackTurns : input.primaryTurns
-    const guidance = toolGuidance(tools, deferredToolPool, hasExplore, compact)
+    const guidance = toolGuidance(
+      tools,
+      deferredToolPool,
+      hasExplore,
+      compact,
+      modelId,
+    )
     // A new MCP catalog with the same capabilities must not change the prefix.
     const key = JSON.stringify([
       modelId,

@@ -21,11 +21,18 @@ import { fileHistoryTrackEdit } from '../../utils/fileHistory.js'
 import { isWorkerChannelLostError } from '../../execution/worker-channel-error.js'
 import { writesToAgentHost } from '../../execution/fs-route.js'
 import {
+  EDIT_READ_REQUIRED,
   editConflict,
+  hasEditBase,
   recordWriteInState,
   toolFileState,
 } from '../../utils/read/read-file-state.js'
-import { contentHash, writeChecked } from '../../utils/read/file-version.js'
+import {
+  contentHash,
+  FILE_CHANGED,
+  writeChecked,
+} from '../../utils/read/file-version.js'
+import { editReadAccess, EditSnapshot, type EditInput } from './directEdit.js'
 
 /** Mode B: model gets `message` ACK; UI gets before/after for the diff view. */
 export const EditFileOutputSchema = z.object({
@@ -48,12 +55,9 @@ function ok(
   return { data, afterPostToolUse }
 }
 
-type EditInput = {
-  file_path: string
-  old_string: string
-  new_string: string
-  replace_all?: boolean
-}
+const READ_DENIED = 'Error: Read permission denied. This file cannot be edited.'
+const STALE_NOTICE =
+  ' The file had changed since your last Read. Other changes were preserved; Read it before relying on the surrounding code.'
 
 /** Why these strings cannot describe an edit, whatever the file holds. */
 function editStringsError(
@@ -73,11 +77,12 @@ function editStringsError(
 function planEdit(
   content: string,
   { file_path, old_string, new_string, replace_all = false }: EditInput,
+  exact = false,
 ): { error: string } | { matchCount: number; newContent: string } {
   let search = old_string
   let matchCount = countOccurrences(content, search)
   if (matchCount === 0) {
-    const fuzzyResult = fuzzyFind(content, old_string)
+    const fuzzyResult = !exact && fuzzyFind(content, old_string)
     if (!fuzzyResult) {
       return {
         error: `Error: old_string not found in ${file_path}. Make sure it matches exactly (including whitespace and indentation).`,
@@ -94,8 +99,8 @@ function planEdit(
   return {
     matchCount,
     newContent: replace_all
-      ? content.replaceAll(search, new_string)
-      : content.replace(search, new_string),
+      ? content.replaceAll(search, () => new_string)
+      : content.replace(search, () => new_string),
   }
 }
 
@@ -109,11 +114,12 @@ function editsRemoteFile(file_path: string, context: ToolContext): boolean {
   )
 }
 
-function validateEdit(
+async function validateEdit(
   input: EditInput,
   cwd: string,
   context: ToolContext,
-): ValidationResult {
+  modelId?: string,
+): Promise<ValidationResult> {
   const fail = (message: string): ValidationResult => ({
     result: false,
     message,
@@ -121,11 +127,12 @@ function validateEdit(
   const stringsError = editStringsError(input.old_string, input.new_string)
   if (stringsError) return fail(stringsError)
 
-  // Reading a remote file costs a round trip that execute pays anyway; it
-  // reports the same errors.
-  if (editsRemoteFile(input.file_path, context)) return { result: true }
-
-  const resolved = resolvePath(cwd, input.file_path)
+  const worker = editsRemoteFile(input.file_path, context)
+    ? context.execution
+    : undefined
+  const resolved = worker
+    ? { abs: worker.resolve(cwd, input.file_path) }
+    : resolvePath(cwd, input.file_path)
   if ('error' in resolved) return fail(resolved.error || 'Invalid path')
   const { abs } = resolved
 
@@ -138,17 +145,53 @@ function validateEdit(
     (access.behavior === 'ask' && policy.mode !== 'dontAsk')
   if (!mayInspect) return { result: true }
 
-  if (!fs.existsSync(abs)) {
-    return fail(`Error: file not found: ${input.file_path}`)
+  const read = editReadAccess(cwd, context, abs, modelId, !!worker)
+  if (read === 'denied') return fail(READ_DENIED)
+  const state = toolFileState(context)
+  const hasBase = hasEditBase(state.get(abs), worker?.environmentId)
+  let content: string
+  if (worker) {
+    if (read !== 'direct' || !worker.readEditBase)
+      return hasBase ? { result: true } : fail(EDIT_READ_REQUIRED)
+    worker.assertInWorkspace(cwd, abs, 'read')
+    worker.assertInWorkspace(cwd, abs, 'write')
+    try {
+      content = await worker.readEditBase(abs)
+    } catch (error) {
+      // Older workers and symlink paths must still pass the ordinary Read guard.
+      if (isWorkerChannelLostError(error)) throw error
+      return hasBase ? { result: true } : fail(EDIT_READ_REQUIRED)
+    }
+  } else {
+    if (!fs.existsSync(abs))
+      return fail(`Error: file not found: ${input.file_path}`)
+    const stat = fs.statSync(abs)
+    if (stat.isDirectory())
+      return fail(`Error: ${input.file_path} is a directory`)
+    if (!stat.isFile()) return fail('Error: Not a regular file')
+    if (read !== 'direct' && !hasBase) return fail(EDIT_READ_REQUIRED)
+    content = fs.readFileSync(abs, 'utf-8')
   }
-  if (fs.statSync(abs).isDirectory()) {
-    return fail(`Error: ${input.file_path} is a directory`)
+  const conflict = editConflict(state, abs, content, worker?.environmentId)
+  if (conflict && (read !== 'direct' || !modelId)) return fail(conflict)
+  const plan = planEdit(content, input, !!conflict)
+  if ('error' in plan) return fail(plan.error)
+  if (conflict && modelId) {
+    if (content.includes('\0'))
+      return fail('Error: Cannot directly edit a binary file.')
+    return {
+      result: true,
+      executionContext: new EditSnapshot(
+        abs,
+        worker?.environmentId,
+        modelId,
+        input,
+        content,
+        hasBase,
+      ),
+    }
   }
-  const content = fs.readFileSync(abs, 'utf-8')
-  const conflict = editConflict(toolFileState(context), abs, content)
-  if (conflict) return fail(conflict)
-  const plan = planEdit(content, input)
-  return 'error' in plan ? fail(plan.error) : { result: true }
+  return { result: true }
 }
 
 export const definition: ToolDefinition = {
@@ -170,8 +213,8 @@ export const definition: ToolDefinition = {
   getPath(input) {
     return filePathFromInput(input, ['file_path'])
   },
-  validateInput(input, { cwd, context }) {
-    return validateEdit(input as EditInput, cwd, context)
+  validateInput(input, { cwd, context, modelId }) {
+    return validateEdit(input as EditInput, cwd, context, modelId)
   },
   mapToolResultToToolResultBlockParam(output, toolUseID) {
     const o = output as EditFileOutput
@@ -185,7 +228,7 @@ export const definition: ToolDefinition = {
     return tool({
       description:
         'Replace a specific string in an existing file. ' +
-        'ALWAYS read the file first so you know the exact text. ' +
+        'Read first unless your instructions allow a direct edit and you already know the exact text. ' +
         'old_string must match exactly (whitespace matters) and be unique in the file. ' +
         'Include 2-3 lines of surrounding context if needed for uniqueness.',
       inputSchema: z.object({
@@ -203,11 +246,31 @@ export const definition: ToolDefinition = {
           .optional()
           .describe('Replace all occurrences (default: false)'),
       }),
-      execute: async (input: EditInput) => {
+      execute: async (input: EditInput, options) => {
         const { file_path, old_string, new_string, replace_all = false } = input
         const stringsError = editStringsError(old_string, new_string)
         const execution = context.execution
         const state = toolFileState(context)
+        const snapshot =
+          options?.experimental_context instanceof EditSnapshot
+            ? options.experimental_context
+            : undefined
+        const checkAccess = (abs: string, environmentId?: string) => {
+          const read = editReadAccess(
+            cwd,
+            context,
+            abs,
+            snapshot?.modelId,
+            !!environmentId,
+          )
+          if (read === 'denied') return READ_DENIED
+          if (
+            snapshot &&
+            (read !== 'direct' || !snapshot.matches(abs, environmentId, input))
+          )
+            return `Error: ${FILE_CHANGED}`
+        }
+        const notice = snapshot?.staleRecovered ? STALE_NOTICE : ''
         // Local Worker: FS path + sandbox (extraWriteRoots for auto-memory).
         // Remote SSH: Worker RPC + assertInWorkspace.
         // Match FileReadTool: gate on environmentId only.
@@ -215,26 +278,43 @@ export const definition: ToolDefinition = {
           try {
             const abs = execution.resolve(cwd, file_path)
             execution.assertInWorkspace(cwd, abs, 'write')
-            if (!(await execution.exists(abs))) {
-              return `Error: file not found: ${file_path}`
-            }
-            if (await execution.isDirectory(abs)) {
-              return `Error: ${file_path} is a directory`
-            }
+            const accessError = checkAccess(abs, execution.environmentId)
+            if (accessError) return accessError
             if (stringsError) return stringsError
-            const content = await execution.readText(abs)
-            const conflict = editConflict(
-              state,
-              abs,
-              content,
-              execution.environmentId,
-            )
-            if (conflict) return conflict
-            const plan = planEdit(content, input)
+            let content: string
+            if (snapshot) {
+              execution.assertInWorkspace(cwd, abs, 'read')
+              if (snapshot.remoteBase === undefined)
+                return `Error: ${FILE_CHANGED}`
+              content = snapshot.remoteBase
+            } else {
+              if (!(await execution.exists(abs)))
+                return `Error: file not found: ${file_path}`
+              if (await execution.isDirectory(abs))
+                return `Error: ${file_path} is a directory`
+              content = await execution.readText(abs)
+              const conflict = editConflict(
+                state,
+                abs,
+                content,
+                execution.environmentId,
+              )
+              if (conflict) return conflict
+            }
+            const plan = planEdit(content, input, !!snapshot)
             if ('error' in plan) return plan.error
             const { matchCount, newContent } = plan
-            await execution.writeText(abs, newContent, contentHash(content))
-            recordWriteInState(state, abs, newContent, execution.environmentId)
+            if (snapshot)
+              await execution.writeText(abs, newContent, snapshot.hash, true)
+            else
+              await execution.writeText(abs, newContent, contentHash(content))
+            recordWriteInState(
+              state,
+              abs,
+              newContent,
+              execution.environmentId,
+              !!snapshot,
+            )
             await syncLspAfterWrite(cwd, context, abs, newContent, 'remote')
             const replacements = replace_all ? matchCount : 1
             return ok({
@@ -245,17 +325,19 @@ export const definition: ToolDefinition = {
               replacements,
               beforeContent: content,
               afterContent: newContent,
-              message: `Edited ${file_path} (${replacements} replacement${replacements === 1 ? '' : 's'}) [worker:${execution.environmentId}]`,
+              message: `Edited ${file_path} (${replacements} replacement${replacements === 1 ? '' : 's'}) [worker:${execution.environmentId}]${notice}`,
             })
           } catch (err) {
             if (isWorkerChannelLostError(err)) throw err
-            return err instanceof Error ? err.message : String(err)
+            return `Error: ${err instanceof Error ? err.message : String(err)}`
           }
         }
 
         const resolved = resolvePath(cwd, file_path)
         if ('error' in resolved) return resolved.error || 'Invalid path'
         const { abs } = resolved
+        const accessError = checkAccess(abs)
+        if (accessError) return accessError
 
         try {
           assertAccessibleResolved(
@@ -268,26 +350,38 @@ export const definition: ToolDefinition = {
         }
 
         if (!fs.existsSync(abs)) return `Error: file not found: ${file_path}`
-        if (fs.statSync(abs).isDirectory())
-          return `Error: ${file_path} is a directory`
+        const stat = fs.statSync(abs)
+        if (stat.isDirectory()) return `Error: ${file_path} is a directory`
+        if (!stat.isFile()) return 'Error: Not a regular file'
         if (stringsError) return stringsError
 
         // The file may have changed since validateInput looked at it.
         const content = fs.readFileSync(abs, 'utf-8')
-        const conflict = editConflict(state, abs, content)
-        if (conflict) return conflict
-        const plan = planEdit(content, input)
+        if (snapshot) {
+          if (snapshot.hash !== contentHash(content))
+            return `Error: ${FILE_CHANGED}`
+        } else {
+          const conflict = editConflict(state, abs, content)
+          if (conflict) return conflict
+        }
+        const plan = planEdit(content, input, !!snapshot)
         if ('error' in plan) return plan.error
         const { matchCount, newContent } = plan
 
         fileHistoryTrackEdit(context.sessionId, abs)
         try {
-          writeChecked(abs, newContent, contentHash(content))
+          writeChecked(abs, newContent, snapshot?.hash ?? contentHash(content))
         } catch (err) {
           state.delete(abs)
           return `Error: ${err instanceof Error ? err.message : String(err)}`
         }
-        const afterPostToolUse = recordWriteInState(state, abs, newContent)
+        const afterPostToolUse = recordWriteInState(
+          state,
+          abs,
+          newContent,
+          undefined,
+          !!snapshot,
+        )
         void syncLspAfterWrite(cwd, context, abs, newContent, 'local')
 
         const oldLines = content.split('\n').length
@@ -305,7 +399,7 @@ export const definition: ToolDefinition = {
             replacements,
             beforeContent: content,
             afterContent: newContent,
-            message: `Edited ${file_path}: ${replacements} replacement(s)${lineInfo}`,
+            message: `Edited ${file_path}: ${replacements} replacement(s)${lineInfo}${notice}`,
           },
           afterPostToolUse,
         )

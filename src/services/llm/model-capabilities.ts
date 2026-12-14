@@ -1,6 +1,19 @@
 import type { LlmProfile } from './types.js'
 import { isEnvTruthy } from '../../utils/env.js'
 
+function capabilityId(model: string) {
+  return model
+    .toLowerCase()
+    .replace(/\[1m\]$/, '')
+    .replace(/-\d{8}$/, '')
+    .replace(/(\d)\.(\d)$/, '$1-$2')
+}
+
+/** A prompt profile override must never grant a model permission to skip Read. */
+export function supportsDirectEdit(model = ''): boolean {
+  return /^claude-(?:opus|sonnet)-5-5$/.test(capabilityId(model))
+}
+
 /** Protocol support is independent of the selected prompt template. */
 export function systemTurnMode(profile: LlmProfile) {
   if (
@@ -9,11 +22,7 @@ export function systemTurnMode(profile: LlmProfile) {
     isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_MID_CONVERSATION_SYSTEM)
   )
     return undefined
-  const id = profile.model
-    .toLowerCase()
-    .replace(/\[1m\]$/, '')
-    .replace(/-\d{8}$/, '')
-    .replace(/(\d)\.(\d)$/, '$1-$2')
+  const id = capabilityId(profile.model)
   const describesTurns =
     /^claude-(?:(?:opus|sonnet|haiku)-5-5|fable-5-2)$/.test(id)
   const firstParty =

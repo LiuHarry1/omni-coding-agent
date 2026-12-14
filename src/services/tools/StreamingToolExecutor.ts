@@ -4,7 +4,12 @@
  */
 import type { CanUseToolFn } from '../../utils/permissions/can-use-tool.js'
 import { createChildAbortController } from '../../utils/abortController.js'
-import { BASH_TOOL_NAME } from '../../constants/tool_names.js'
+import {
+  ASK_USER_QUESTION_TOOL_NAME,
+  BASH_TOOL_NAME,
+  EXIT_PLAN_MODE_TOOL_NAME,
+  FILE_READ_TOOL_NAME,
+} from '../../constants/tool_names.js'
 import type { AnyTool, Message, ToolDefinition } from '../../core/types.js'
 import { validateToolCall } from '../../core/tool-definition.js'
 import {
@@ -47,6 +52,7 @@ type TrackedTool = {
   call: ToolCallRef
   status: ToolStatus
   isConcurrencySafe: boolean
+  dialogConflict?: string
   /** Called before ToolSearch loaded it, so the model never saw its schema. */
   deferred?: boolean
   promise?: Promise<void>
@@ -58,6 +64,7 @@ export class StreamingToolExecutor {
   #ctx: ToolUseContext
   #canUseTool: CanUseToolFn
   #hasErrored = false
+  #pausedForAnswer = false
   #erroredToolDescription = ''
   #siblingAbortController: AbortController
   #discarded = false
@@ -107,6 +114,7 @@ export class StreamingToolExecutor {
       call: normalizedCall,
       status: 'queued',
       isConcurrencySafe,
+      dialogConflict: this.#dialogConflict(resolvedName),
       deferred,
     })
     void this.#processQueue()
@@ -184,9 +192,33 @@ export class StreamingToolExecutor {
     )
   }
 
+  // Only earlier calls count, even if they failed or were already yielded.
+  // Capture this at enqueue time: a queued dialog must not see later blocks.
+  #dialogConflict(name: string): string | undefined {
+    if (
+      name === ASK_USER_QUESTION_TOOL_NAME &&
+      this.#tools.some(t => t.call.toolName === EXIT_PLAN_MODE_TOOL_NAME)
+    ) {
+      return `InputValidationError: This call came in the same message as ${EXIT_PLAN_MODE_TOOL_NAME}, so the user was not shown the question. If you still need the answer, ask again in a later message.`
+    }
+    if (
+      name === EXIT_PLAN_MODE_TOOL_NAME &&
+      this.#tools.some(t => t.call.toolName === ASK_USER_QUESTION_TOOL_NAME)
+    ) {
+      return `This call came in the same message as ${ASK_USER_QUESTION_TOOL_NAME}, so the user was not shown the plan. Once the question is settled, update the plan if needed and call this tool in a later message.`
+    }
+  }
+
   #processQueue(): void {
     for (const tool of this.#tools) {
       if (tool.status !== 'queued') continue
+      if (this.#pausedForAnswer && !this.#getAbortReason(tool)) {
+        this.#rejectTool(
+          tool,
+          '[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had no effects; re-run it if still needed.]',
+        )
+        continue
+      }
       if (this.#canExecuteTool(tool.isConcurrencySafe)) {
         void this.#executeTool(tool)
       } else if (!tool.isConcurrencySafe) {
@@ -316,15 +348,21 @@ export class StreamingToolExecutor {
         tool.call = { ...tool.call, input: checked.input }
       }
 
-      const validation = await validateToolCall(
+      let validation = await validateToolCall(
         this.#toolFor(tool),
         tool.call.input,
+        this.#ctx.modelId,
       )
       if (!validation.result) {
         this.#rejectTool(
           tool,
           validation.message + this.#schemaNotSentHint(tool),
         )
+        this.#updateInterruptibleState()
+        return
+      }
+      if (tool.dialogConflict) {
+        this.#rejectTool(tool, tool.dialogConflict)
         this.#updateInterruptibleState()
         return
       }
@@ -383,12 +421,13 @@ export class StreamingToolExecutor {
             return
           }
           tool.call = { ...tool.call, input: rechecked.input }
-          const revalidated = await validateToolCall(
+          validation = await validateToolCall(
             this.#toolFor(tool),
             tool.call.input,
+            this.#ctx.modelId,
           )
-          if (!revalidated.result) {
-            this.#rejectTool(tool, revalidated.message, {
+          if (!validation.result) {
+            this.#rejectTool(tool, validation.message, {
               followUpMessages: hookMessages,
             })
             this.#updateInterruptibleState()
@@ -439,17 +478,30 @@ export class StreamingToolExecutor {
         { once: true },
       )
 
+      const tools = tool.deferred
+        ? { [tool.call.toolName]: this.#toolFor(tool)! }
+        : this.#ctx.tools
       const { afterPostToolUse, ...executed } = await executeOneTool(
         { ...tool.call, input },
-        tool.deferred
-          ? { [tool.call.toolName]: this.#toolFor(tool)! }
-          : this.#ctx.tools,
+        tools,
         this.#ctx.wire,
         this.#ctx.sessionId,
         this.#ctx.getDefinition,
         toolAbort.signal,
-        this.#ctx.readBudget,
+        tool.call.toolName === FILE_READ_TOOL_NAME
+          ? this.#ctx.readBudget
+          : validation.executionContext,
       )
+
+      // Ask is exclusive. Answers, cancellation and timeout all return a
+      // successful result; validation and permission failures never get here.
+      if (
+        tool.call.toolName === ASK_USER_QUESTION_TOOL_NAME &&
+        tools[ASK_USER_QUESTION_TOOL_NAME]?.execute &&
+        !executed.isError
+      ) {
+        this.#pausedForAnswer = true
+      }
 
       // PostToolUse hooks run for a tool that finished; their feedback and
       // context follow its result in the transcript.

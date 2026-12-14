@@ -9,6 +9,8 @@ import type { ReadBudget } from '../../utils/read/read-budget.js'
  */
 export interface ToolUseContext {
   tools: Record<string, AnyTool>
+  /** The model that emitted this response, including after fallback. */
+  modelId?: string
   readBudget?: ReadBudget
   wire: WireEmitter
   sessionId?: string

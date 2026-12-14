@@ -42,7 +42,10 @@ export function isToolReadOnly(
 
 const VALIDATE_INPUT = Symbol('tool.validateInput')
 
-type BoundValidateInput = (input: unknown) => Promise<ValidationResult>
+type BoundValidateInput = (
+  input: unknown,
+  modelId?: string,
+) => Promise<ValidationResult>
 
 /**
  * Create a tool for one request. The definition's `validateInput` needs the
@@ -57,8 +60,8 @@ export function instantiateTool(
   const instance = def.create(cwd, context)
   const validateInput = def.validateInput
   if (!validateInput) return instance
-  const bound: BoundValidateInput = async input =>
-    validateInput(input, { cwd, context })
+  const bound: BoundValidateInput = async (input, modelId) =>
+    validateInput(input, { cwd, context, modelId })
   return Object.assign(instance, { [VALIDATE_INPUT]: bound })
 }
 
@@ -69,13 +72,14 @@ export function instantiateTool(
 export async function validateToolCall(
   tool: AnyTool | undefined,
   input: unknown,
+  modelId?: string,
 ): Promise<ValidationResult> {
   const bound = (
     tool as { [VALIDATE_INPUT]?: BoundValidateInput } | undefined
   )?.[VALIDATE_INPUT]
   if (!bound) return { result: true }
   try {
-    return await bound(input)
+    return await bound(input, modelId)
   } catch (err) {
     return {
       result: false,

@@ -1,8 +1,15 @@
 import { useChatStore } from '../stores/chat-store.js'
 
-/** How full the conversation is, once the server warns about it. */
+/** Server warnings shown above the composer. */
 export default function ContextNotice() {
   const notice = useChatStore(s => s.notice)
+  if (notice?.kind === 'stop_hook_block_cap') {
+    return (
+      <div className='context-notice' role='alert'>
+        {notice.message}
+      </div>
+    )
+  }
   if (notice?.kind === 'context_warning') {
     return (
       <div className='context-notice' role='status'>

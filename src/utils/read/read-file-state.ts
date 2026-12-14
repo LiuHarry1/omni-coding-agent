@@ -57,6 +57,7 @@ export function isFullFileRead(entry: ReadFileStateEntry): boolean {
   const offset = entry.offset ?? 1
   return (
     !entry.isPartialView &&
+    !entry.contentNotInModelContext &&
     (offset === 0 || offset === 1) &&
     entry.limit === undefined
   )
@@ -67,6 +68,21 @@ export function sameFileText(a: string, b: string): boolean {
   return a === b || a.replaceAll('\r\n', '\n') === b.replaceAll('\r\n', '\n')
 }
 
+export function hasEditBase(
+  entry: ReadFileStateEntry | undefined,
+  environmentId?: string,
+): entry is ReadFileStateEntry {
+  return (
+    !!entry?.contentHash &&
+    entry.environmentId === environmentId &&
+    !entry.contentNotInModelContext &&
+    !entry.isPartialView
+  )
+}
+
+export const EDIT_READ_REQUIRED =
+  'Error: Read the file before modifying it. A change notification, truncated attachment or automatic excerpt is not a Read. Read the target range with offset and limit or read the entire file.'
+
 /** Only a full Read can establish that a newer mtime was just a touch. */
 export function editConflict(
   state: ReadFileState,
@@ -75,13 +91,7 @@ export function editConflict(
   environmentId?: string,
 ): string | undefined {
   const entry = state.get(file)
-  if (
-    !entry?.contentHash ||
-    entry.environmentId !== environmentId ||
-    entry.isPartialView
-  ) {
-    return 'Error: Read the file before modifying it. A change notification, truncated attachment or automatic excerpt is not a Read. Read the target range with offset and limit or read the entire file.'
-  }
+  if (!hasEditBase(entry, environmentId)) return EDIT_READ_REQUIRED
   // Stat after reading the text. A worker provides the full text but no mtime.
   if (environmentId === undefined) {
     if (Math.floor(fs.statSync(file).mtimeMs) <= entry.timestamp) return
@@ -122,6 +132,7 @@ export function shouldDedupRead(
   if (
     !existing ||
     existing.isPartialView ||
+    existing.contentNotInModelContext ||
     existing.environmentId ||
     existing.offset === undefined
   )
@@ -189,6 +200,7 @@ export function recordWriteInState(
   absPath: string,
   content = '',
   environmentId?: string,
+  contentNotInModelContext = false,
 ): (() => string | undefined) | undefined {
   if (!readFileState) return
   try {
@@ -197,11 +209,13 @@ export function recordWriteInState(
       content,
       contentHash: contentHash(content),
       environmentId,
+      ...(contentNotInModelContext && { contentNotInModelContext: true }),
       timestamp: mtimeMs,
       // offset/limit intentionally omitted — not eligible for Read dedup
     }
     // An intervening targeted Edit is not a full Read either.
-    if (readFileState.get(absPath)?.needsReadForWrite)
+    const previous = readFileState.get(absPath)
+    if (previous && (previous.needsReadForWrite || !isFullFileRead(previous)))
       written.needsReadForWrite = true
     readFileState.set(absPath, written)
     if (!environmentId)
@@ -236,6 +250,9 @@ function refreshAfterHook(
       content: bytes.toString('utf8'),
       contentHash: hash,
       timestamp,
+      ...(written.contentNotInModelContext && {
+        contentNotInModelContext: true,
+      }),
       needsReadForWrite: true,
     })
     return `${file} changed during PostToolUse (possibly a formatter). The Edit snapshot was refreshed. Read the file before editing a reformatted region or overwriting it with Write.`

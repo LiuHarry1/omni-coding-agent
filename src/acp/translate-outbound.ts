@@ -262,6 +262,8 @@ export function noticeText(notice: SystemNotice): string {
       return `The conversation (~${notice.current_tokens} tokens) no longer fits the context (limit ${notice.blocking_limit})`
     case 'compaction_error':
       return `Summarizing the conversation failed: ${notice.error}`
+    case 'stop_hook_block_cap':
+      return notice.message
   }
 }
 

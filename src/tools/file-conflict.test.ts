@@ -7,6 +7,9 @@ import { EventBus } from '../core/event-bus.js'
 import { instantiateTool, validateToolCall } from '../core/tool-definition.js'
 import type { AnyTool, ToolContext, ToolUseContext } from '../core/types.js'
 import { noopWireEmitter } from '../core/wire-emitter.js'
+import { StreamingToolExecutor } from '../services/tools/StreamingToolExecutor.js'
+import type { CanUseToolFn } from '../utils/permissions/can-use-tool.js'
+import { createFilesystemPermissionContext } from '../utils/permissions/filesystem.js'
 import {
   bindStdioRuntime,
   StdioRuntimePort,
@@ -31,6 +34,7 @@ function agent(execution?: ToolContext['execution']) {
     eventBus: new EventBus(),
     wire: noopWireEmitter,
     execution,
+    permissionContext: createFilesystemPermissionContext(dir),
   }
   const reader = instantiateTool(read, dir, context)
   const editor = instantiateTool(edit, dir, context)
@@ -39,6 +43,25 @@ function agent(execution?: ToolContext['execution']) {
     tool.execute!(input as never, { toolCallId: 'test', messages: [] })
   return {
     state: toolFileState(context),
+    policy: context.permissionContext!,
+    async modelEdit(
+      modelId = 'claude-opus-5.5',
+      input: Record<string, unknown> = replacement,
+      permission: CanUseToolFn = () => ({ behavior: 'allow' }),
+    ) {
+      const queue = new StreamingToolExecutor(permission, {
+        wire: noopWireEmitter,
+        tools: { Edit: editor, Read: reader },
+        modelId,
+        abortController: new AbortController(),
+        getDefinition: () => edit,
+        concurrencyPolicy: () => false,
+      })
+      queue.addTool({ toolName: 'Edit', toolCallId: 'edit', input })
+      const result = await queue.getRemainingResults().next()
+      if (result.done) throw new Error('missing Edit result')
+      return result.value
+    },
     read: (range = {}) => run(reader, { file_path: 'a.txt', ...range }),
     edit: (args = {}) => run(editor, { ...replacement, ...args }),
     write: (content = overwrite.content) =>
@@ -57,6 +80,147 @@ beforeEach(() => {
 })
 
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+describe('direct Edit', () => {
+  it.each([
+    'claude-opus-5.5',
+    'claude-sonnet-5-5',
+    'Claude-Sonnet-5.5-20261213[1m]',
+  ])('lets %s edit known text without granting a full Read', async model => {
+    const a = agent()
+    expect((await a.modelEdit(model)).isError).toBeFalsy()
+    expect(a.state.get(file)?.contentNotInModelContext).toBe(true)
+    expect(await a.write()).toMatch(/^Error: Read/)
+    expect(
+      (await a.modelEdit('qwen3.8', { ...replacement, old_string: 'one' }))
+        .isError,
+    ).toBe(true)
+    expect(
+      (
+        await a.modelEdit(model, {
+          ...replacement,
+          old_string: 'one',
+          new_string: '1',
+        })
+      ).isError,
+    ).toBeFalsy()
+    expect(await a.read()).toMatchObject({
+      data: { file: { content: '1\n2\nthree\n' } },
+    })
+    expect(a.state.get(file)?.contentNotInModelContext).toBeUndefined()
+    expect(await a.write()).toHaveProperty('data')
+  })
+
+  it('keeps stale unrelated changes but will not act on changed or fuzzy anchors', async () => {
+    const a = agent()
+    await a.read()
+    fs.writeFileSync(file, 'ONE\ntwo\nthree\n')
+    const time = new Date(Date.now() + 5000)
+    fs.utimesSync(file, time, time)
+    const edited = await a.modelEdit()
+    expect(edited.result).toContain('Other changes were preserved')
+    expect(fs.readFileSync(file, 'utf8')).toBe('ONE\n2\nthree\n')
+    expect(await a.write()).toMatch(/^Error: Read/)
+    fs.writeFileSync(file, 'ONE\n  two\nthree\n')
+    expect(
+      (await a.modelEdit(undefined, { ...replacement, old_string: ' two ' }))
+        .isError,
+    ).toBe(true)
+    fs.writeFileSync(file, 'ONE\nchanged\nthree\n')
+    expect((await a.modelEdit()).isError).toBe(true)
+    expect(fs.readFileSync(file, 'utf8')).toBe('ONE\nchanged\nthree\n')
+  })
+
+  it('requires a unique match or explicit replace_all and writes literal text', async () => {
+    const a = agent()
+    fs.writeFileSync(file, 'two two')
+    expect((await a.modelEdit()).result).toContain('2 matches')
+    expect(
+      (
+        await a.modelEdit(undefined, {
+          ...replacement,
+          replace_all: true,
+          new_string: '$&',
+        })
+      ).isError,
+    ).toBeFalsy()
+    expect(fs.readFileSync(file, 'utf8')).toBe('$& $&')
+  })
+
+  it('refuses changes between validation and approval even with the same mtime', async () => {
+    const time = fs.statSync(file).mtime
+    const result = await agent().modelEdit(undefined, replacement, () => {
+      fs.writeFileSync(file, original + 'concurrent')
+      fs.utimesSync(file, time, time)
+      return { behavior: 'allow' }
+    })
+    expect(result.isError).toBe(true)
+    expect(result.result).toContain('changed')
+    expect(fs.readFileSync(file, 'utf8')).toBe(original + 'concurrent')
+  })
+
+  it('rechecks read rules and target after approval, and never bypasses Edit permission', async () => {
+    for (const update of [
+      { old_string: 'one' },
+      { replace_all: true },
+      { file_path: 'b.txt' },
+    ]) {
+      fs.writeFileSync(path.join(dir, 'b.txt'), original)
+      const result = await agent().modelEdit(undefined, replacement, () => ({
+        behavior: 'allow',
+        updatedInput: { ...replacement, ...update },
+      }))
+      expect(result.isError).toBe(true)
+      expect(fs.readFileSync(path.join(dir, 'b.txt'), 'utf8')).toBe(original)
+    }
+    const a = agent()
+    expect(
+      (
+        await a.modelEdit(undefined, replacement, () => ({
+          behavior: 'deny',
+          message: 'denied',
+        }))
+      ).isError,
+    ).toBe(true)
+    expect(
+      (
+        await a.modelEdit(undefined, replacement, () => {
+          a.policy.deny.push('Read(/a.txt)')
+          return { behavior: 'allow' }
+        })
+      ).isError,
+    ).toBe(true)
+    expect(fs.readFileSync(file, 'utf8')).toBe(original)
+  })
+
+  it('requires Read for other models and restricted files', async () => {
+    const a = agent()
+    expect((await a.modelEdit('qwen3.8')).isError).toBe(true)
+    expect((await a.modelEdit('unknown')).isError).toBe(true)
+    a.policy.ask.push('Read(/a.txt)')
+    expect((await a.modelEdit()).isError).toBe(true)
+    a.policy.deny.push('Read')
+    expect((await a.modelEdit()).result).toMatch(/denied/)
+    expect(fs.readFileSync(file, 'utf8')).toBe(original)
+  })
+
+  it('will not directly edit a symlink outside the workspace', async () => {
+    const other = path.join(dir, 'other')
+    fs.mkdirSync(other)
+    const a = agent()
+    a.policy.root = other
+    fs.symlinkSync(file, path.join(other, 'link.txt'))
+    expect(
+      (
+        await a.modelEdit(undefined, {
+          ...replacement,
+          file_path: 'other/link.txt',
+        })
+      ).isError,
+    ).toBe(true)
+    expect(fs.readFileSync(file, 'utf8')).toBe(original)
+  })
+})
 
 describe('file version protection', () => {
   it('requires a read for an existing file, including when execute is called directly', async () => {
@@ -260,6 +424,35 @@ describe('file version protection', () => {
         /changed/,
       )
       expect(['first', 'second']).toContain(fs.readFileSync(file, 'utf8'))
+
+      fs.writeFileSync(file, original)
+      const remote = agent(execution)
+      expect((await remote.modelEdit()).isError).toBeFalsy()
+      expect(fs.readFileSync(file, 'utf8')).toBe('one\n2\nthree\n')
+      expect(await remote.write()).toMatch(/^Error: Read/)
+      const race = await remote.modelEdit(
+        undefined,
+        { ...replacement, old_string: 'one' },
+        () => {
+          fs.writeFileSync(file, original)
+          return { behavior: 'allow' }
+        },
+      )
+      expect(race.isError).toBe(true)
+      expect(race.result).toContain('changed')
+      expect(fs.readFileSync(file, 'utf8')).toBe(original)
+
+      // Same bytes, different target: a digest alone would allow the write.
+      const other = path.join(dir, 'other.txt')
+      const swap = await remote.modelEdit(undefined, replacement, () => {
+        fs.renameSync(file, other)
+        fs.symlinkSync(other, file)
+        return { behavior: 'allow' }
+      })
+      expect(swap.isError).toBe(true)
+      expect(swap.result).toContain('regular workspace file')
+      expect((await remote.modelEdit()).result).toContain('Read the file')
+      expect(fs.readFileSync(other, 'utf8')).toBe(original)
     } finally {
       execution.dispose()
       await port.close()

@@ -193,6 +193,8 @@ export interface ReadFileStateEntry {
   environmentId?: string
   /** The model has not seen the full text changed during a post-tool hook. */
   needsReadForWrite?: boolean
+  /** A targeted edit used the disk contents, not a full model-visible Read. */
+  contentNotInModelContext?: boolean
   timestamp: number
   /**
    * Present when this entry came from the Read tool (enables file_unchanged dedup).

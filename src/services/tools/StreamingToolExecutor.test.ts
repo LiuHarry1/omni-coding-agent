@@ -2,6 +2,10 @@ import { tool } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { ToolUseContext } from '../../core/agent/tool-use-context.js'
+import {
+  answerQuestion,
+  rejectQuestion,
+} from '../../core/brokers/question-broker.js'
 import type { CanUseToolFn } from '../../utils/permissions/can-use-tool.js'
 import { instantiateTool } from '../../core/tool-definition.js'
 import type { HookRunner } from '../../core/hooks/hooks.js'
@@ -13,7 +17,9 @@ import type {
   ToolDefinition,
 } from '../../core/types.js'
 import { noopWireEmitter, WireEmitter } from '../../core/wire-emitter.js'
+import { definition as ask } from '../../tools/AskUserQuestionTool/AskUserQuestionTool.js'
 import { definition as bash } from '../../tools/BashTool/BashTool.js'
+import { definition as exitPlan } from '../../tools/ExitPlanModeTool/ExitPlanModeTool.js'
 import { StreamingToolExecutor } from './StreamingToolExecutor.js'
 import type { ExecutedToolResult } from './tool_execution.js'
 
@@ -41,14 +47,15 @@ function setup(
     'test-session',
   )
   const canUseTool = vi.fn<CanUseToolFn>(() => ({ behavior: 'allow' }))
-  const executor = new StreamingToolExecutor(canUseTool, {
+  const ctx: ToolUseContext = {
     tools,
     wire,
     getDeferredTool: name => deferredTools[name],
     abortController: new AbortController(),
     concurrencyPolicy: () => false,
     ...overrides,
-  })
+  }
+  const executor = new StreamingToolExecutor(canUseTool, ctx)
   const settle = async (): Promise<ExecutedToolResult[]> => {
     const results: ExecutedToolResult[] = []
     for await (const result of executor.getRemainingResults()) {
@@ -58,8 +65,195 @@ function setup(
   }
   const toolResultEvents = () =>
     events.filter(event => event.type === 'tool_result')
-  return { executor, tools, execute, canUseTool, settle, toolResultEvents }
+  return { executor, ctx, tools, execute, canUseTool, settle, toolResultEvents }
 }
+
+const emptyHookResult = (hookName: string): AggregatedHookResult => ({
+  hookName,
+  blockingErrors: [],
+  additionalContexts: [],
+  outputs: [],
+  preventContinuation: false,
+  systemMessages: [],
+})
+
+describe('StreamingToolExecutor same-response dialogs', () => {
+  const question = {
+    toolCallId: 'ask',
+    toolName: ask.name,
+    input: {
+      questions: [
+        {
+          question: 'Which?',
+          header: 'Choice',
+          options: [
+            { label: 'A', description: 'First' },
+            { label: 'B', description: 'Second' },
+          ],
+        },
+      ],
+    },
+  }
+  const plan = { toolCallId: 'exit', toolName: exitPlan.name, input: {} }
+  const shell = {
+    toolCallId: 'shell',
+    toolName: 'Bash',
+    input: { command: 'npm test' },
+  }
+
+  function dialogs(mode: 'agent' | 'plan' = 'plan') {
+    let show!: (id: string) => void
+    const shown = new Promise<string>(resolve => {
+      show = resolve
+    })
+    const askUserQuestion = vi.fn(show)
+    const showPlan = vi.fn(async () => 'Plan shown')
+    const context = {
+      wire: { askUserQuestion },
+      session: { permissionMode: { mode } },
+      cwd: '/repo',
+    } as unknown as ToolContext
+    const hooks: HookRunner = {
+      has: () => true,
+      preToolUse: vi.fn(async () => emptyHookResult('PreToolUse')),
+      postToolUse: vi.fn(async () => emptyHookResult('PostToolUse')),
+      userPromptSubmit: async () => emptyHookResult('UserPromptSubmit'),
+      stop: async () => emptyHookResult('Stop'),
+    }
+    const h = setup(
+      { [ask.name]: instantiateTool(ask, '/repo', context) },
+      {
+        hooks,
+        getDefinition: name => [ask, exitPlan].find(def => def.name === name),
+        concurrencyPolicy: name => name === 'Read',
+      },
+    )
+    // Keep the real plan validation but avoid reading a plan from disk.
+    h.tools[exitPlan.name] = Object.assign(
+      instantiateTool(exitPlan, '/repo', context),
+      { execute: showPlan },
+    )
+    h.tools.Read = h.tools.Bash
+    return { ...h, hooks, shown, askUserQuestion, showPlan }
+  }
+
+  it.each(['answered', 'cancelled', 'timeout'])(
+    'skips queued and late calls exactly once when the question is %s',
+    async outcome => {
+      vi.useFakeTimers()
+      try {
+        const h = dialogs()
+        h.executor.addTool(question)
+        h.executor.addTool(shell)
+        h.executor.addTool(plan)
+        const id = await h.shown
+        if (outcome === 'answered') {
+          expect(answerQuestion(id, { answers: { 'Which?': 'B' } })).toBe(true)
+        } else if (outcome === 'cancelled') {
+          expect(rejectQuestion(id, new Error('cancelled'))).toBe(true)
+        } else {
+          await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+        }
+        const results = await h.settle()
+        h.executor.addTool({ toolCallId: 'late', toolName: 'Read', input: {} })
+        results.push(...(await h.settle()))
+        expect(results[0]).toMatchObject({
+          toolCallId: 'ask',
+          toolUseResult: { answered: outcome === 'answered' },
+        })
+        const skipped = ['shell', 'exit', 'late']
+        expect(results.slice(1)).toEqual(
+          skipped.map(toolCallId =>
+            expect.objectContaining({
+              toolCallId,
+              result: expect.stringContaining('Tool call skipped'),
+              isError: true,
+            }),
+          ),
+        )
+        expect(h.toolResultEvents().map(e => e.tool_use_id)).toEqual([
+          'ask',
+          ...skipped,
+        ])
+        expect(h.execute).not.toHaveBeenCalled()
+        expect(h.showPlan).not.toHaveBeenCalled()
+        expect(h.hooks.preToolUse).toHaveBeenCalledTimes(1)
+        expect(h.hooks.postToolUse).toHaveBeenCalledTimes(1)
+        expect(h.canUseTool).toHaveBeenCalledTimes(1)
+
+        const next = new StreamingToolExecutor(h.canUseTool, h.ctx)
+        next.addTool(plan)
+        expect((await next.getRemainingResults().next()).value).toMatchObject({
+          toolCallId: 'exit',
+          result: 'Plan shown',
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('honors a queued plan before a question, without pausing other calls', async () => {
+    const h = dialogs()
+    h.executor.addTool(shell)
+    h.executor.addTool(plan)
+    h.executor.addTool(question)
+    h.executor.addTool({ ...shell, toolCallId: 'later' })
+    expect(await h.settle()).toMatchObject([
+      { toolCallId: 'shell' },
+      { toolCallId: 'exit', result: 'Plan shown' },
+      {
+        toolCallId: 'ask',
+        isError: true,
+        result: expect.stringContaining('same message as ExitPlanMode'),
+      },
+      { toolCallId: 'later', result: 'ran npm test' },
+    ])
+    expect(h.askUserQuestion).not.toHaveBeenCalled()
+    expect(h.hooks.preToolUse).toHaveBeenCalledTimes(3)
+    expect(h.canUseTool).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not pause for a registered but unavailable question tool', async () => {
+    const h = setup(
+      {},
+      { getDefinition: name => (name === ask.name ? ask : undefined) },
+    )
+    h.executor.addTool(question)
+    h.executor.addTool(shell)
+    expect(await h.settle()).toMatchObject([
+      { toolCallId: 'ask', result: expect.stringContaining('Unknown tool') },
+      { toolCallId: 'shell', result: 'ran npm test' },
+    ])
+  })
+
+  it.each([
+    ['plan', 'same message as AskUserQuestion'],
+    ['agent', 'only available in plan mode'],
+  ] as const)(
+    'retains validation precedence after an invalid question in %s mode',
+    async (mode, error) => {
+      const h = dialogs(mode)
+      h.executor.addTool({ ...question, input: {}, unvalidated: true })
+      expect(await h.settle()).toMatchObject([
+        {
+          isError: true,
+          result: expect.stringContaining('`questions` is missing'),
+        },
+      ])
+      h.executor.addTool(plan)
+      h.executor.addTool(shell)
+      expect(await h.settle()).toMatchObject([
+        { isError: true, result: expect.stringContaining(error) },
+        { toolCallId: 'shell', result: 'ran npm test' },
+      ])
+      expect(h.askUserQuestion).not.toHaveBeenCalled()
+      expect(h.showPlan).not.toHaveBeenCalled()
+      expect(h.hooks.preToolUse).toHaveBeenCalledTimes(1)
+      expect(h.canUseTool).toHaveBeenCalledTimes(1)
+    },
+  )
+})
 
 describe('StreamingToolExecutor Bash failure isolation', () => {
   const shell = {
@@ -400,15 +594,6 @@ describe('StreamingToolExecutor and a tool that checks its own input', () => {
 })
 
 describe('StreamingToolExecutor with hooks', () => {
-  const emptyHookResult = (hookName: string): AggregatedHookResult => ({
-    hookName,
-    blockingErrors: [],
-    additionalContexts: [],
-    outputs: [],
-    preventContinuation: false,
-    systemMessages: [],
-  })
-
   /** A Bash tool behind hooks whose answers the test supplies. */
   function setupWithHooks(answers: {
     pre?: Partial<AggregatedHookResult>

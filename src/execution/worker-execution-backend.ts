@@ -310,6 +310,10 @@ export class WorkerExecutionBackend implements ExecutionBackend {
     return this.requestFs<string>({ op: 'readText', path: absPath })
   }
 
+  readEditBase(absPath: string): Promise<string> {
+    return this.requestFs<string>({ op: 'readEditBase', path: absPath })
+  }
+
   private async requestRead<T>(
     op: Extract<WorkerFsOp, { op: 'readTextRange' | 'grep' }>,
     signal?: AbortSignal,
@@ -367,12 +371,19 @@ export class WorkerExecutionBackend implements ExecutionBackend {
     absPath: string,
     content: string,
     expectedHash?: string | null,
+    directEdit?: boolean,
   ): Promise<void> {
     // Use a distinct op: an older worker must never silently ignore a guard.
     await this.requestFs<null>(
       expectedHash === undefined
         ? { op: 'writeText', path: absPath, content }
-        : { op: 'writeTextChecked', path: absPath, content, expectedHash },
+        : {
+            op: 'writeTextChecked',
+            path: absPath,
+            content,
+            expectedHash,
+            ...(directEdit && { directEdit }),
+          },
     )
   }
 

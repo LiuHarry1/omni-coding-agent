@@ -14,7 +14,9 @@ import {
   WRITE_FILE_TOOL_NAME,
 } from '../constants/tool_names.js'
 import type { AnyTool, ToolContext, ToolDefinition } from '../core/types.js'
+import { instantiateTool } from '../core/tool-definition.js'
 import { noopWireEmitter } from '../core/wire-emitter.js'
+import { StreamingToolExecutor } from '../services/tools/StreamingToolExecutor.js'
 import {
   executeOneTool,
   type ExecutedToolResult,
@@ -68,7 +70,7 @@ async function main(): Promise<void> {
   const tools = Object.fromEntries(
     [...definitions.values()].map(definition => [
       definition.name,
-      definition.create(workspace, context),
+      instantiateTool(definition, workspace, context),
     ]),
   ) as Record<string, AnyTool>
 
@@ -355,6 +357,45 @@ async function main(): Promise<void> {
       ],
     )
     assert.match(grepCount.result, /Found 4 total occurrences across 2 files/)
+
+    const target = 'src/nested/beta.ts'
+    const grep = await run(GREP_TOOL_NAME, {
+      pattern: 'const beta',
+      path: 'src',
+      output_mode: 'content',
+    })
+    const anchor = 'const beta = "TOKEN"'
+    assert.ok(grep.result.includes(anchor))
+    assert.equal(readFileState.has(path.join(workspace, target)), false)
+    const executor = new StreamingToolExecutor(() => ({ behavior: 'allow' }), {
+      tools,
+      modelId: 'claude-opus-5.5',
+      wire: noopWireEmitter,
+      getDefinition: name => definitions.get(name),
+      abortController: new AbortController(),
+      concurrencyPolicy: () => false,
+    })
+    executor.addTool({
+      toolName: EDIT_FILE_TOOL_NAME,
+      toolCallId: `direct-${++callNumber}`,
+      input: {
+        file_path: target,
+        old_string: anchor,
+        new_string: 'const beta = "updated"',
+      },
+    })
+    const direct = await executor.getRemainingResults().next()
+    assert.ok(!direct.done)
+    assert.match(direct.value.result, /^Edited/)
+    assert.equal(
+      fs.readFileSync(path.join(workspace, target), 'utf8'),
+      'const beta = "updated"\nconst lower = "token"\n',
+    )
+    const unseenWrite = await run(WRITE_FILE_TOOL_NAME, {
+      file_path: target,
+      content: 'overwrite',
+    })
+    assert.match(unseenWrite.result, /Read the entire file/)
 
     const noMatches = await run(GREP_TOOL_NAME, {
       pattern: 'DOES_NOT_EXIST',

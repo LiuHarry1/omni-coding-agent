@@ -104,10 +104,29 @@ function logErr(msg: string): void {
   process.stderr.write(`[${APP_SLUG}-worker] ${msg}\n`)
 }
 
+function assertDirectEditPath(file: string): void {
+  const real = fs.realpathSync(file)
+  const relative = boundCwd && path.relative(boundCwd, real)
+  if (
+    !relative ||
+    path.isAbsolute(relative) ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    real !== path.resolve(file) ||
+    !fs.statSync(real).isFile()
+  )
+    throw new Error(
+      'Direct Edit requires a regular workspace file. Use Read first.',
+    )
+}
+
 async function runFsOp(op: WorkerFsOp, requestId: string): Promise<unknown> {
   switch (op.op) {
     case 'readText':
       return fs.promises.readFile(op.path, 'utf-8')
+    case 'readEditBase':
+      assertDirectEditPath(op.path)
+      return fs.readFileSync(op.path, 'utf8')
     case 'readTextRange':
     case 'grep': {
       const { signal } = readsByRequest.get(requestId)!
@@ -138,6 +157,7 @@ async function runFsOp(op: WorkerFsOp, requestId: string): Promise<unknown> {
       return { base64: buf.toString('base64') }
     }
     case 'writeTextChecked': {
+      if (op.directEdit) assertDirectEditPath(op.path)
       if (op.expectedHash === null) {
         await fs.promises.mkdir(path.dirname(op.path), { recursive: true })
       }

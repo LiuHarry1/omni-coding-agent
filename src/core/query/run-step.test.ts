@@ -15,6 +15,7 @@ import { createQueryHarness } from '../query-test-harness.js'
 import type { IProvider } from '../../services/llm/types.js'
 import { registerSessionLocation } from '../../session/paths.js'
 import { sessionToUIMessages } from '../../server/session-ui.js'
+import { definition as editFile } from '../../tools/FileEditTool/FileEditTool.js'
 import { definition as writeFile } from '../../tools/FileWriteTool/FileWriteTool.js'
 import { definition as readFile } from '../../tools/FileReadTool/FileReadTool.js'
 import { instantiateTool } from '../tool-definition.js'
@@ -702,6 +703,67 @@ describe('runStep request retries', () => {
       { toolCallId: 'id-Grep', output: { value: 'search match' } },
     ])
   })
+
+  it.each([
+    ['claude-opus-5.5', 'qwen3.8', false],
+    ['qwen3.8', 'claude-sonnet-5.5', true],
+  ] as const)(
+    'uses the actual model for Edit after %s falls back to %s',
+    async (primary, model, allowed) => {
+      const dir = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), 'edit-fallback-')),
+      )
+      try {
+        const file = path.join(dir, 'a.txt')
+        fs.writeFileSync(file, 'old')
+        const fallback = stepArgs(() => ({
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'stream-start', warnings: [] },
+              {
+                type: 'tool-call',
+                toolCallId: 'edit',
+                toolName: 'Edit',
+                input: JSON.stringify({
+                  file_path: 'a.txt',
+                  old_string: 'old',
+                  new_string: 'new',
+                }),
+              },
+              {
+                type: 'finish',
+                finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+                usage,
+              },
+            ] as never,
+          }),
+        }))
+        const ctx = { wire: noopWireEmitter, eventBus: new EventBus() }
+        const { args } = stepArgs(
+          () => {
+            throw overloaded()
+          },
+          {
+            resolvedModel: primary,
+            fallback: { model, provider: fallback.args.provider },
+            tools: {
+              Edit: instantiateTool(editFile, dir, ctx),
+              Read: instantiateTool(readFile, dir, ctx),
+            },
+            getToolDefinition: name => (name === 'Edit' ? editFile : readFile),
+          },
+        )
+        const result = await settled(runStep(args))
+        expect(result.modelFallback).toBe(true)
+        expect(result.toolResults[0]?.result).toMatch(
+          allowed ? /^Edited/ : /Read the file/,
+        )
+        expect(fs.readFileSync(file, 'utf8')).toBe(allowed ? 'new' : 'old')
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('uses the Qwen prompt on the first fallback request, subsequent steps and memory snapshots', async () => {
     const main = stepArgs(() => {

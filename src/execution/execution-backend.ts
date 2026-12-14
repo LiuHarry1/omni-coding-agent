@@ -29,6 +29,8 @@ export interface ExecutionBackend {
     access: 'read' | 'write',
   ): void
   readText(absPath: string): Promise<string>
+  /** Only regular, non-symlink workspace paths qualify for a remote direct edit. */
+  readEditBase?(absPath: string): Promise<string>
   readTextRange(
     absPath: string,
     range: TextRange,
@@ -41,6 +43,7 @@ export interface ExecutionBackend {
     absPath: string,
     content: string,
     expectedHash?: string | null,
+    directEdit?: boolean,
   ): Promise<void>
   mkdirp(dirPath: string): Promise<void>
   exists(absPath: string): Promise<boolean>

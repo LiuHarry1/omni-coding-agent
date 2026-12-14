@@ -12,6 +12,7 @@ import {
   WRITE_FILE_TOOL_NAME,
 } from '../constants/tool_names.js'
 import { EXPLORE_AGENT_TYPE } from '../tools/AgentTool/built-in/exploreAgent.js'
+import { supportsDirectEdit } from '../services/llm/model-capabilities.js'
 import {
   ACTIONS,
   DOING_TASKS,
@@ -113,6 +114,7 @@ export function toolGuidance(
   deferred: Readonly<Record<string, unknown>> | undefined,
   hasExplore: boolean,
   compact: boolean,
+  modelId: string,
 ): ToolGuidance {
   const search = Object.hasOwn(tools, TOOL_SEARCH_TOOL_NAME)
   const available = (name: string) =>
@@ -142,9 +144,18 @@ export function toolGuidance(
     available(FILE_READ_TOOL_NAME) &&
     (available(EDIT_FILE_TOOL_NAME) || available(WRITE_FILE_TOOL_NAME))
   ) {
-    session.push(
-      `Use ${FILE_READ_TOOL_NAME} before editing existing files. If a file has changed since you read it, read it again before retrying.`,
-    )
+    if (available(EDIT_FILE_TOOL_NAME) && supportsDirectEdit(modelId)) {
+      session.push(
+        `For a targeted workspace ${EDIT_FILE_TOOL_NAME}, you may proceed without a prior ${FILE_READ_TOOL_NAME} when you already know the exact, unique old_string. Read first if context matters or an edit fails.` +
+          (available(WRITE_FILE_TOOL_NAME)
+            ? ` Overwriting an existing file with ${WRITE_FILE_TOOL_NAME} still requires a full ${FILE_READ_TOOL_NAME}.`
+            : ''),
+      )
+    } else {
+      session.push(
+        `Use ${FILE_READ_TOOL_NAME} before editing existing files. If a file has changed since you read it, read it again before retrying.`,
+      )
+    }
   }
   if (!compact && available(AGENT_TOOL_NAME)) {
     session.push(

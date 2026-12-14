@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { query } from './query.js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { query, queryEvents } from './query.js'
+import { stopHookBlockCap } from './query/stop-hooks.js'
 import {
   enqueue,
   enqueuePendingNotification,
@@ -535,6 +536,131 @@ describe('query loop: hooks', () => {
 
   const blocking = (text: string): Partial<AggregatedHookResult> => ({
     blockingErrors: [{ blockingError: text, command: 'check' }],
+  })
+
+  describe('consecutive Stop blocks', () => {
+    const env = 'CLAUDE_CODE_STOP_HOOK_BLOCK_CAP'
+    const block = blocking('try again')
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it('accepts finite numeric prefixes and truncates toward zero', () => {
+      const values = [
+        '',
+        'abc',
+        'Infinity',
+        '1e1',
+        '2abc',
+        '2.9',
+        '0.5',
+        '-1.9',
+      ]
+      expect(values.map(value => stopHookBlockCap(value))).toEqual([
+        8, 8, 8, 10, 2, 2, 0, -1,
+      ])
+    })
+
+    it('warns on the ninth block by default and keeps the last answer', async () => {
+      vi.stubEnv(env, undefined)
+      const { hooks, seenActive } = stopHooks(Array(9).fill(block))
+      const h = createQueryHarness({ hooks })
+      h.scriptSteps(
+        Array.from({ length: 9 }, (_, i) => ({ text: `A${i + 1}` })),
+      )
+
+      const result = await query(h.options)
+
+      expect(result.terminal).toEqual({ reason: 'completed' })
+      expect(result.finalText).toBe('A9')
+      expect(result.messages.at(-1)).toMatchObject({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'A9' }],
+      })
+      expect(result.transitions).toEqual(
+        Array(8).fill({ reason: 'stop_hook_blocking' }),
+      )
+      expect(seenActive).toEqual([false, ...Array(8).fill(true)])
+      expect(h.deps.runStep).toHaveBeenCalledTimes(9)
+      expect(h.deps.forceFinalAnswerOnMaxSteps).not.toHaveBeenCalled()
+      expect(h.events.filter(e => e.subtype === 'notice')).toMatchObject([
+        {
+          notice: {
+            kind: 'stop_hook_block_cap',
+            count: 9,
+            message: expect.stringMatching(
+              /9 consecutive times.*stop_hook_active.*CLAUDE_CODE_STOP_HOOK_BLOCK_CAP/,
+            ),
+          },
+        },
+      ])
+      expect(subtypes(h.resultEvents())).toEqual(['success'])
+    })
+
+    it('counts rounds per query, not individual errors or recovery requests', async () => {
+      vi.stubEnv(env, '1')
+      for (let i = 0; i < 2; i++) {
+        const { hooks } = stopHooks([
+          {
+            blockingErrors: ['a', 'b'].map(blockingError => ({
+              blockingError,
+              command: 'check',
+            })),
+          },
+          block,
+        ])
+        const h = createQueryHarness({ hooks })
+        h.scriptSteps([
+          { text: 'First' },
+          { missingToolCall: true },
+          { text: 'Last' },
+        ])
+        const notices = []
+        for await (const event of queryEvents(h.options)) {
+          if (event.type === 'notice') notices.push(event.notice)
+        }
+        expect(h.deps.runStep).toHaveBeenCalledTimes(3)
+        expect(notices).toMatchObject([
+          { kind: 'stop_hook_block_cap', count: 2 },
+        ])
+      }
+    })
+
+    it('resets after a tool round without clearing stop_hook_active', async () => {
+      vi.stubEnv(env, '1')
+      const { hooks, seenActive } = stopHooks([block, block, block])
+      const h = createQueryHarness({ hooks })
+      h.scriptSteps([
+        { text: 'First' },
+        toolStep('Read'),
+        { text: 'Second' },
+        { text: 'Last' },
+      ])
+      const result = await query(h.options)
+      expect(result.finalText).toBe('Last')
+      expect(seenActive).toEqual([false, true, true])
+      expect(h.events.filter(e => e.subtype === 'notice')).toMatchObject([
+        { notice: { kind: 'stop_hook_block_cap', count: 2 } },
+      ])
+    })
+
+    it.each(['0', '-1', '1'])(
+      'keeps maxSteps in force with cap %s',
+      async cap => {
+        vi.stubEnv(env, cap)
+        const maxSteps = cap === '1' ? 2 : 10
+        const { hooks } = stopHooks(Array(maxSteps).fill(block))
+        const h = createQueryHarness({ hooks, maxSteps })
+        h.scriptSteps(Array(maxSteps).fill({ text: 'Answer' }))
+        h.deps.forceFinalAnswerOnMaxSteps.mockResolvedValue('Summary')
+        const result = await query(h.options)
+        expect(result.reason).toBe('max_steps')
+        expect(result.finalText).toBe('Summary')
+        expect(h.deps.runStep).toHaveBeenCalledTimes(maxSteps)
+        expect(h.deps.forceFinalAnswerOnMaxSteps).toHaveBeenCalledOnce()
+        expect(h.events.some(e => e.subtype === 'notice')).toBe(false)
+      },
+    )
   })
 
   it('stops after two empty replies without returning an earlier turn or running Stop twice', async () => {

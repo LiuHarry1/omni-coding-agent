@@ -17,6 +17,7 @@ export type PermissionDecision =
 /** Filesystem / shell ops executed inside the Worker. */
 export type WorkerFsOp =
   | { op: 'readText'; path: string }
+  | { op: 'readEditBase'; path: string }
   | { op: 'readTextRange'; path: string; range: TextRange }
   /** Parse and paginate on the Worker; raw rg records stay off the wire. */
   | { op: 'grep'; request: GrepRequest }
@@ -30,6 +31,7 @@ export type WorkerFsOp =
       path: string
       content: string
       expectedHash: string | null
+      directEdit?: boolean
     }
   | { op: 'mkdirp'; path: string }
   | { op: 'exists'; path: string }

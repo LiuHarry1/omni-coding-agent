@@ -155,8 +155,10 @@ export interface ToolResultBlockParam {
   is_error?: boolean
 }
 
+/** Per-call execution context stays out of model inputs, hooks and transcripts. */
 export type ValidationResult =
-  { result: true } | { result: false; message: string }
+  | { result: true; executionContext?: unknown }
+  | { result: false; message: string }
 
 export interface ToolDefinition {
   name: string
@@ -203,7 +205,7 @@ export interface ToolDefinition {
    */
   validateInput?: (
     input: unknown,
-    ctx: { cwd: string; context: ToolContext },
+    ctx: { cwd: string; context: ToolContext; modelId?: string },
   ) => ValidationResult | Promise<ValidationResult>
   /**
    * Whether ESC/interrupt cancels an in-flight tool ('cancel') or blocks

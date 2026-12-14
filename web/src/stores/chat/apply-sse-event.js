@@ -100,6 +100,9 @@ export function applySseEvent(data, { set, get, mutators: m }) {
           m._finalizeReasoning()
           break
         case 'step_start':
+          if (store.notice?.kind === 'stop_hook_block_cap') {
+            set({ notice: null })
+          }
           set({ currentStep: data.step ?? get().currentStep })
           m._setThinking()
           break

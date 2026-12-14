@@ -260,6 +260,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
     const used = tokenCountWithEstimation(activeModelMessages).total
     const toolUseContext: ToolUseContext = {
       tools: executors,
+      modelId: resolvedModel,
       readBudget: new ReadBudget(threshold - used),
       wire,
       sessionId,

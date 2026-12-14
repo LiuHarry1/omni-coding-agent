@@ -4,7 +4,11 @@
 import { tool } from 'ai'
 import { z } from 'zod'
 import { randomUUID } from 'crypto'
-import type { DualChannelToolResult, ToolDefinition } from '../../core/types.js'
+import type {
+  DualChannelToolResult,
+  ToolContext,
+  ToolDefinition,
+} from '../../core/types.js'
 import { emitModeChanged, emitPlanReady } from '../../core/wire-internal.js'
 import { EXIT_PLAN_MODE_TOOL_NAME } from '../../constants/tool_names.js'
 import {
@@ -37,6 +41,16 @@ const DESCRIPTION =
 
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000
 
+function planContext({ session, cwd }: ToolContext) {
+  if (!session || !cwd) {
+    return 'Error: missing session context for ExitPlanMode.'
+  }
+  if (session.permissionMode.mode !== 'plan') {
+    return 'Error: ExitPlanMode is only available in plan mode.'
+  }
+  return { session, cwd }
+}
+
 function approvedToolResult(plan: string, filePath: string): string {
   return [
     'User has approved your plan. You can now start coding.',
@@ -54,6 +68,13 @@ export const definition: ToolDefinition = {
   name: EXIT_PLAN_MODE_TOOL_NAME,
   description: DESCRIPTION,
   isConcurrencySafe: () => false,
+  // Report the mode error before a same-response dialog conflict.
+  validateInput(_input, { context }) {
+    const current = planContext(context)
+    return typeof current === 'string'
+      ? { result: false, message: current }
+      : { result: true }
+  },
   outputSchema: ExitPlanModeOutputSchema,
   mapToolResultToToolResultBlockParam(output, toolUseID) {
     const o = output as ExitPlanModeOutput
@@ -73,15 +94,9 @@ Read the plan from the plan file — do not pass the plan as a parameter.`,
       execute: async (): Promise<
         DualChannelToolResult<ExitPlanModeOutput> | string
       > => {
-        const session = context.session
-        const cwd = context.cwd
-        if (!session || !cwd) {
-          return 'Error: missing session context for ExitPlanMode.'
-        }
-
-        if (session.permissionMode.mode !== 'plan') {
-          return 'Error: ExitPlanMode is only available in plan mode.'
-        }
+        const current = planContext(context)
+        if (typeof current === 'string') return current
+        const { session, cwd } = current
 
         let plan = getPlan(session, cwd)
         const filePath = getPlanFilePath(session, cwd)

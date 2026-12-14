@@ -116,8 +116,32 @@ describe('main system prompt', () => {
         /Do build original games|# Finishing work|The reasoning effort setting changes/,
       )
     }
-    expect(prompt).toContain('Use Read before editing existing files.')
-    expect(prompt).not.toContain('without a prior Read')
+    if (/^claude-(opus|sonnet)-5[.-]5/i.test(modelId)) {
+      expect(prompt).toContain('without a prior Read')
+      expect(prompt).not.toContain('Use Read before editing existing files.')
+    } else {
+      expect(prompt).toContain('Use Read before editing existing files.')
+      expect(prompt).not.toContain('without a prior Read')
+    }
+  })
+
+  it('switches Edit guidance by actual model, not the configured template', async () => {
+    const resolve = createTurnPromptResolver({
+      ...fixture(),
+      primary: 'engineering',
+      fallback: 'compact',
+    })
+    const tools = { Read: tool, Edit: tool, Write: tool }
+    const primary = await resolve({ ...request, tools })
+    expect(primary).toContain('without a prior Read')
+    expect(primary).toContain('Write still requires a full Read')
+    const fallback = await resolve({
+      modelId: 'qwen3.8',
+      usingFallback: true,
+      tools,
+    })
+    expect(fallback).not.toContain('without a prior Read')
+    expect(fallback).toContain('Use Read before editing existing files.')
   })
 
   it('refreshes only when a relevant tool capability changes', async () => {

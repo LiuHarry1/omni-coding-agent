@@ -278,6 +278,12 @@ export const SystemNoticeSchema = z.discriminatedUnion('kind', [
     blocking_limit: z.number(),
   }),
   z.object({ kind: z.literal('compaction_error'), error: z.string() }),
+  /** The turn completed despite repeated Stop hook blocks. */
+  z.object({
+    kind: z.literal('stop_hook_block_cap'),
+    count: z.number(),
+    message: z.string(),
+  }),
 ])
 export type SystemNotice = z.infer<typeof SystemNoticeSchema>
 

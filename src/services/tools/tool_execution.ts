@@ -12,8 +12,6 @@ import type {
   ToolResultContentBlockParam,
 } from '../../core/types.js'
 import type { WireEmitter } from '../../core/wire-emitter.js'
-import { FILE_READ_TOOL_NAME } from '../../constants/tool_names.js'
-import type { ReadBudget } from '../../utils/read/read-budget.js'
 import { createToolMessage } from '../../core/message-factory.js'
 import { formatToolError } from '../../core/agent/toolErrors.js'
 import { defaultRegistry } from '../../core/tool-registry.js'
@@ -122,7 +120,7 @@ export async function executeOneTool(
   sessionId?: string,
   getDefinition?: (name: string) => ToolDefinition | undefined,
   parentAbort?: AbortSignal,
-  readBudget?: ReadBudget,
+  executionContext?: unknown,
 ): Promise<ExecutedToolResult> {
   const tool = tools[tc.toolName] as AnyTool & {
     execute?: (input: unknown, options?: unknown) => Promise<unknown>
@@ -157,8 +155,8 @@ export async function executeOneTool(
       toolCallId: tc.toolCallId,
       messages: [],
       abortSignal: toolSignal,
-      ...(tc.toolName === FILE_READ_TOOL_NAME && {
-        experimental_context: readBudget,
+      ...(executionContext !== undefined && {
+        experimental_context: executionContext,
       }),
     })
 

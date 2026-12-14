@@ -126,6 +126,20 @@ describe('queued command SSE reduction', () => {
 })
 
 describe('notice SSE reduction', () => {
+  it('keeps the Stop cap warning through completion until the next step', () => {
+    const target = context()
+    target.ctx.mutators._setThinking = vi.fn()
+    const notice = { kind: 'stop_hook_block_cap', count: 9, message: 'Warning' }
+    applySseEvent({ type: 'system', subtype: 'notice', notice }, target.ctx)
+    applySseEvent({ type: 'result', subtype: 'success' }, target.ctx)
+    expect(target.state.notice).toMatchObject(notice)
+    applySseEvent(
+      { type: 'system', subtype: 'step_start', step: 0 },
+      target.ctx,
+    )
+    expect(target.state.notice).toBeNull()
+  })
+
   it('keeps the latest notice with the time it arrived', () => {
     const target = context()
     applySseEvent(
