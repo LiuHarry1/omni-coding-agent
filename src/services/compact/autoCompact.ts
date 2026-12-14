@@ -3,8 +3,7 @@
  * and the main compactIfNeeded entry point.
  *
  * Order after micro: wait session-memory extraction → try SM compact →
- * else full LLM compact. Both append boundary + summary + attachments;
- * session-memory additionally references a preserved tail through metadata.
+ * else full LLM compact. Both reference preserved rounds through metadata.
  */
 import { clearPromptSections } from '../../prompts/section-cache.js'
 import type {
@@ -35,6 +34,10 @@ import {
 } from './compact.js'
 import { buildPostCompactAttachmentMessages } from './post-compact-attachments.js'
 import { extractRecentlyReadFiles, restoreRecentFiles } from './fileRestore.js'
+import {
+  autoCompactKeepStart,
+  latestApiRoundStart,
+} from '../session-memory/keepIndex.js'
 import {
   clearLastSummarizedMessageId,
   ensureMessageUuids,
@@ -300,7 +303,8 @@ async function compactMessages(
   }
 
   const { threshold, blockingLimit } = compactionLimits(compaction, provider)
-  const microThreshold = getMicroCompactThreshold(threshold)
+  const triggerAt = Math.min(threshold, blockingLimit)
+  const microThreshold = getMicroCompactThreshold(triggerAt)
   let tokens = tokenCountWithEstimation(messages).total
 
   if (
@@ -339,10 +343,15 @@ async function compactMessages(
     )
   const shouldMicro =
     aggressive || force || tokens >= microThreshold || timeBased
+  const automatic =
+    opts.trigger !== 'manual' &&
+    (!force || aggressive || opts.trigger === 'auto')
+  const latest =
+    automatic && shouldMicro ? latestApiRoundStart(messages) : undefined
   // Micro-compaction may evict a Read before we build the summary. Keep only
   // the local paths, never reuse their old contents or a remote worker's path.
   let localPaths: Set<string> | undefined
-  if (opts.readFileState && !aggressive && (force || tokens >= threshold)) {
+  if (opts.readFileState && !aggressive && (force || tokens >= triggerAt)) {
     localPaths = new Set()
     for (const [file, entry] of opts.readFileState) {
       if (!entry.environmentId && entry.contentHash) localPaths.add(file)
@@ -362,6 +371,7 @@ async function compactMessages(
     const r = microCompact(working, microKeep, sessionId, {
       cwd,
       readFileState: opts.readFileState,
+      preserveFrom: latest,
     })
     tokens = Math.max(0, tokensBeforeMicro - r.tokensFreed)
     if (r.cleared > 0) {
@@ -378,9 +388,21 @@ async function compactMessages(
   }
 
   // STEP 2 -- SM or full summarization
-  if (!force && !aggressive && tokens < threshold) {
+  if (!force && !aggressive && tokens < triggerAt) {
     return afterMicro(messages, working)
   }
+
+  // Micro only replaces payloads, so the same indices apply. A lone reply
+  // below the hard limit isn't a failed summary or a rapid refill.
+  const keepStart =
+    latest === undefined
+      ? undefined
+      : autoCompactKeepStart(
+          working,
+          latest,
+          aggressive || tokens >= blockingLimit,
+        )
+  if (keepStart === null) return afterMicro(messages, working)
 
   // Only a request that still needs a summary after micro-compaction counts.
   // Commit the new streak only on success, never on a failed or empty summary.
@@ -417,7 +439,7 @@ async function compactMessages(
 
   eventBus.emit('compaction_start', {
     totalMessages: working.length,
-    keeping: 1,
+    keeping: keepStart === undefined ? 0 : working.length - keepStart,
     estimatedTokens: tokens,
     aggressive,
   })
@@ -464,7 +486,8 @@ async function compactMessages(
         messages: working,
         sessionId,
         config: smConfig,
-        autoCompactThreshold: force || aggressive ? undefined : threshold,
+        autoCompactThreshold: force || aggressive ? undefined : triggerAt,
+        latestKeepStart: keepStart,
         attachmentMessages,
         todos: currentTodos,
         fileSection: buildFileSection,
@@ -529,17 +552,10 @@ async function compactMessages(
           forkContextMessages: working.slice(),
         }
       : undefined,
-    preserveRecentTail: aggressive
-      ? {
-          minTokens: 10_000,
-          maxTokens: 40_000,
-          minTextMessages: 5,
-        }
-      : undefined,
   }
 
   try {
-    const result = await compactConversation(working, mainModel, ctx)
+    const result = await compactConversation(working, mainModel, ctx, keepStart)
     if (!result) {
       console.log(
         `[compact] full-compact DONE -- no change (summarizer returned empty), ` +

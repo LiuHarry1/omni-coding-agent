@@ -18,10 +18,17 @@ const tools = {
 }
 const refill = { ...tools, text: large }
 
+// Model a small retained round so each refill has an older reply to summarize.
+const reply = (): Message => ({
+  role: 'assistant',
+  content: [{ type: 'text', text: 'ok' }],
+})
+
 function summary() {
   const messages: Message[] = [
     createCompactBoundaryMessage('auto', 2_000),
     { role: 'user', content: 'summary', isCompactSummary: true },
+    reply(),
   ]
   return { messages, appendMessages: messages, messagesToKeep: [] }
 }
@@ -29,7 +36,7 @@ function summary() {
 // Exercise the real pre-turn checks and transcript projection, not a mocked breaker.
 function harness(steps: StepScript[], sessionId?: string) {
   const h = createQueryHarness({
-    messages: [{ role: 'user', content: large }],
+    messages: [{ role: 'user', content: large }, reply(), reply()],
     provider: { describe: () => 'test' },
     sessionId,
   })
@@ -106,20 +113,23 @@ describe('query-local auto-compaction', () => {
 
   it('allows a turn when micro-compaction alone makes enough room', async () => {
     const h = harness([])
-    h.scriptSteps([refill, refill, tools, { text: 'done' }], (index, args) => {
-      if (index !== 2) return
-      args.messages.push({
-        role: 'tool',
-        content: [
-          {
-            type: 'tool-result',
-            toolCallId: 'a',
-            toolName: 'Read',
-            output: { type: 'text', value: large },
-          },
-        ],
-      })
-    })
+    h.scriptSteps(
+      [refill, refill, { ...tools, text: 'next round' }, { text: 'done' }],
+      (index, args) => {
+        if (index !== 2) return
+        args.messages.push({
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'a',
+              toolName: 'Read',
+              output: { type: 'text', value: large },
+            },
+          ],
+        })
+      },
+    )
     const result = await query({
       ...h.options,
       compaction: { ...DEFAULTS.compaction, microCompactKeepRecent: 0 },
@@ -127,7 +137,7 @@ describe('query-local auto-compaction', () => {
     expect(result.reason).toBe('completed')
     expect(full.compactConversation).toHaveBeenCalledTimes(3)
     expect(
-      h.deps.runStep.mock.calls[3]?.[0].modelMessages?.at(-1),
+      h.deps.runStep.mock.calls[3]?.[0].modelMessages?.at(-2),
     ).toMatchObject({
       role: 'tool',
       content: [{ output: { value: expect.not.stringContaining(large) } }],

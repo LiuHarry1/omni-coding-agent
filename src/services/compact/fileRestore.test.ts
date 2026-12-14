@@ -205,11 +205,30 @@ describe('read snapshots after compaction', () => {
     expect(next.result).toContain('Restored File Contents')
   })
 
+  it('keeps the entire latest Read even when it exceeds the session-memory tail budget', async () => {
+    vi.stubEnv('COMPACT_THRESHOLD_OVERRIDE', '100000')
+    messages[0] = { role: 'user', content: 'old '.repeat(100_000) }
+    read('old.ts', 'earlier')
+    const text = 'latest '.repeat(26_000)
+    read('latest.ts', text)
+    fs.mkdirSync(getSessionMemoryDir(id), { recursive: true })
+    fs.writeFileSync(getSessionMemoryPath(id), 'Earlier findings')
+    const result = await compact(undefined, false)
+    expect(result.source).toBe('session_memory')
+    expect(result.messages.slice(-2)).toEqual(messages.slice(-2))
+    expect(JSON.stringify(result.appendMessages)).not.toContain('latest.ts')
+  })
+
   it('does not reuse a rejected memory summary when the full fallback cannot restore the file', async () => {
     vi.stubEnv('COMPACT_THRESHOLD_OVERRIDE', '500')
     vi.stubEnv('DISABLE_COMPACT', '0')
     vi.stubEnv('DISABLE_AUTO_COMPACT', '0')
     const file = read('app.ts', 'old')
+    // The Read must be in the summarizable prefix, not the preserved round.
+    messages.push({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Done' }],
+    })
     messages.push({ role: 'user', content: 'x'.repeat(8000) })
     fs.mkdirSync(getSessionMemoryDir(id), { recursive: true })
     fs.writeFileSync(getSessionMemoryPath(id), 'Current task')

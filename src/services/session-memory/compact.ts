@@ -36,6 +36,8 @@ export async function trySessionMemoryCompaction(input: {
   sessionId: string
   config: SessionMemoryConfig
   autoCompactThreshold?: number
+  /** A token budget may keep more history, but never trim the protected round. */
+  latestKeepStart?: number
   attachmentMessages?: Message[]
   todos?: TodoItem[]
   /**
@@ -84,7 +86,7 @@ export async function trySessionMemoryCompaction(input: {
     return null
   }
   const lastSummarizedMessageId = state.lastSummarizedMessageId
-  const startIndex = calculateMessagesToKeepIndex(
+  const budgetStart = calculateMessagesToKeepIndex(
     messages,
     lastSummarizedMessageId,
     {
@@ -94,7 +96,11 @@ export async function trySessionMemoryCompaction(input: {
     },
   )
   // Cursor set but message gone → cannot trust boundary; fall back to full.
-  if (startIndex < 0) return null
+  if (budgetStart < 0) return null
+  const startIndex = Math.min(
+    budgetStart,
+    input.latestKeepStart ?? messages.length,
+  )
 
   const messagesToKeep = sliceMessagesToKeep(messages, startIndex)
   const { truncatedContent, wasTruncated } =

@@ -9,13 +9,15 @@ import * as path from 'node:path'
 import type { LanguageModel } from 'ai'
 import type { AnyTool, IProvider, Message, RunAgentFn } from '../core/types.js'
 import { isRoleMessage } from '../core/types.js'
+import { EventBus } from '../core/event-bus.js'
+import { noopWireEmitter } from '../core/wire-emitter.js'
 import {
   createCompactBoundaryMessage,
   getMessagesAfterCompactBoundary,
 } from '../core/messages/compact-boundary.js'
 import {
   applyMicroCompactProjection,
-  compactConversation,
+  compactIfNeeded,
   getActiveModelMessages,
   microCompact,
   rebaseMicroCompactState,
@@ -160,31 +162,33 @@ async function testReactiveTailPreservesToolPair(): Promise<void> {
   }
   const tools = { Bash: {} as AnyTool }
   const testProvider = provider()
-  const result = await compactConversation(messages, 'test-model', {
-    cwd: process.cwd(),
-    todos: [],
-    fileRestore: { maxFiles: 0, maxTokensPerFile: 0, totalBudget: 0 },
-    provider: testProvider,
-    runAgent,
-    cacheSafeParams: {
-      systemPrompt: 'test',
-      tools,
-      provider: testProvider,
-      model: 'test-model',
-      forkContextMessages: messages,
+  const result = await compactIfNeeded(
+    messages,
+    new EventBus(),
+    noopWireEmitter,
+    'test-model',
+    process.cwd(),
+    [],
+    {
+      force: true,
+      aggressive: true,
+      runAgent,
+      cacheSafeParams: {
+        systemPrompt: 'test',
+        tools,
+        provider: testProvider,
+        model: 'test-model',
+        forkContextMessages: messages,
+      },
     },
-    preserveRecentTail: {
-      minTokens: 10_000,
-      maxTokens: 40_000,
-      minTextMessages: 5,
-    },
-  })
+    undefined,
+    testProvider,
+  )
 
-  assert.ok(result)
+  assert.equal(result.source, 'full')
+  assert.ok(result.appendMessages)
   assert.deepEqual(summarizedUuids, ['old-u', 'old-a'])
-  assert.equal(result.messagesToKeep[0]?.uuid, 'tail-call-message')
-  assert.equal(result.messagesToKeep[1]?.uuid, 'tail-result-message')
-  assert.ok(result.messagesToKeep.some(message => message.uuid === 'recent-4'))
+  assert.deepEqual(result.messages.slice(2), messages.slice(2))
   assert.equal(
     result.appendMessages.some(message => message.uuid === 'tail-call-message'),
     false,

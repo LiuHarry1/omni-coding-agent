@@ -428,7 +428,7 @@ export function microCompact(
   messages: Message[],
   keepRecent: number,
   sessionId?: string,
-  opts?: { cwd?: string; readFileState?: ReadFileState },
+  opts?: { cwd?: string; readFileState?: ReadFileState; preserveFrom?: number },
 ): MicroCompactResult {
   const compactableIds = collectCompactableToolIds(messages)
   const keep = Math.max(0, keepRecent)
@@ -446,7 +446,9 @@ export function microCompact(
   let tokensFreed = 0
   let cleared = 0
 
-  const out = messages.map(m => {
+  const out = messages.map((m, index) => {
+    // The latest parallel batch can contain more calls than keepRecent.
+    if (opts?.preserveFrom !== undefined && index >= opts.preserveFrom) return m
     if (!isRoleMessage(m)) return m
     if (m.role === 'tool')
       return clearToolResults(

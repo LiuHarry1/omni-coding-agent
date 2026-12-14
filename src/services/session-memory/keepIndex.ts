@@ -1,6 +1,7 @@
 import type { Message } from '../../core/types.js'
 import { isAttachmentMessage, isRoleMessage } from '../../core/types.js'
 import { findLastCompactBoundaryIndex } from '../../core/messages/compact-boundary.js'
+import { isUserQueuedMessage } from '../../utils/attachments/queued-commands.js'
 import { estimateMessageTokens } from '../compact/tokens.js'
 import { findMessageIndexByUuid } from './messageUuid.js'
 
@@ -8,6 +9,50 @@ export type KeepIndexConfig = {
   minTokens: number
   maxTokens: number
   minTextMessages: number
+}
+
+/** A response can span several assistant rows interleaved with tool results.
+ * Older transcripts without response IDs store one assistant row per step. */
+export function latestApiRoundStart(messages: Message[]): number {
+  const floor = findLastCompactBoundaryIndex(messages) + 1
+  let start = messages.length
+  let id: string | undefined
+  for (let i = messages.length - 1; i >= floor; i--) {
+    const row = messages[i]!
+    if (!isRoleMessage(row) || row.role !== 'assistant') continue
+    if (start < messages.length && (!id || row.id !== id)) break
+    start = i
+    id = row.id
+  }
+  return adjustIndexToPreserveToolPairs(messages, start)
+}
+
+/** The prefix must include a reply worth summarizing. Only at the hard
+ * limit may we summarize the sole reply, never a still-pending user input. */
+export function autoCompactKeepStart(
+  messages: Message[],
+  latest: number,
+  blocked: boolean,
+): number | null {
+  if (latest === messages.length) return null
+  const floor = findLastCompactBoundaryIndex(messages) + 1
+  for (let i = floor; i < latest; i++) {
+    const row = messages[i]!
+    if (isRoleMessage(row) && row.role === 'assistant') return latest
+  }
+  if (!blocked) return null
+
+  let pending = messages.length
+  for (let i = messages.length - 1; i >= latest; i--) {
+    const row = messages[i]!
+    if (isRoleMessage(row)) {
+      if (row.role === 'assistant' || row.role === 'tool') break
+      if (!row.isMeta && !row.isCompactSummary) pending = i
+    } else if (isUserQueuedMessage(row)) {
+      pending = i
+    }
+  }
+  return pending
 }
 
 export function hasTextBlocks(message: Message): boolean {

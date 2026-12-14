@@ -1,7 +1,7 @@
 /**
  * LLM summarization engine for full compaction.
- * Summarizes the complete active projection, then emits append-only
- * boundary + summary + attachment events. Full compact keeps no verbatim tail.
+ * Summarizes an active prefix, then emits append-only boundary + summary +
+ * attachment events. A preserved suffix is referenced by UUID, never copied.
  */
 import { generateText } from 'ai'
 import type {
@@ -31,13 +31,15 @@ import {
   restoreRecentFiles,
   type FileRestoreConfig,
 } from './fileRestore.js'
-import { ensureMessageUuid } from '../session-memory/messageUuid.js'
+import {
+  ensureMessageUuid,
+  ensureMessageUuids,
+} from '../session-memory/messageUuid.js'
 import { formatCompactSummaryMessage } from '../session-memory/prompts.js'
 import { createCompactBoundaryMessage } from '../../core/messages/compact-boundary.js'
 import {
-  calculateMessagesToKeepIndex,
+  latestApiRoundStart,
   sliceMessagesToKeep,
-  type KeepIndexConfig,
 } from '../session-memory/keepIndex.js'
 
 export type { CompactEnrichment } from './post-compact-attachments.js'
@@ -203,15 +205,10 @@ export interface CompactContext {
   runAgent?: RunAgentFn
   /** Main-loop cache prefix and cache-critical request parameters. */
   cacheSafeParams?: CacheSafeParams
-  /**
-   * Reactive-only fallback: summarize the head and reference a recent
-   * verbatim tail from the append-only transcript.
-   */
-  preserveRecentTail?: KeepIndexConfig
 }
 
 // MAX_PTL_RETRIES = 3. If the summarizer call itself overflows,
-// drop the oldest API round and retry, up to this many times.
+// shrink the input and retry, up to this many times.
 const MAX_SUMMARIZE_RETRIES = 3
 
 /**
@@ -286,38 +283,18 @@ function firstAssistantRoundId(messages: Message[]): string | undefined {
 }
 
 /**
- * Summarize the active projection (or only its head for reactive fallback),
- * then build append-only compact events. Ordinary full compact has no tail.
- *
- * `keepStartIndex` is accepted temporarily for source compatibility but is
- * intentionally ignored.
- * Returns null if summarization fails.
+ * Automatic compaction passes the first protected row. Manual full
+ * compaction still summarizes the entire projection.
  */
 export async function compactConversation(
   messages: Message[],
   model: string,
   ctx: CompactContext,
-  _keepStartIndex?: number,
+  keepStartIndex?: number,
 ): Promise<CompactResult | null> {
-  if (messages.length < 2) return null
-
-  let messagesToKeep: Message[] = []
-  let messagesToSummarize = messages
-  if (ctx.preserveRecentTail) {
-    const keepStart = calculateMessagesToKeepIndex(
-      messages,
-      undefined,
-      ctx.preserveRecentTail,
-    )
-    // Reactive fallback must never silently degrade to ordinary full wipe.
-    // If there is no useful head/tail split, leave the transcript untouched.
-    if (keepStart <= 0 || keepStart >= messages.length) return null
-    messagesToKeep = sliceMessagesToKeep(messages, keepStart)
-    messagesToSummarize = messages.slice(0, keepStart)
-  }
-  if (messagesToSummarize.length < 2) return null
-
-  let pending = messagesToSummarize.slice()
+  let end = keepStartIndex ?? messages.length
+  if (end < 2 || end > messages.length) return null
+  let pending = messages.slice(0, end)
 
   let summary: string | undefined
 
@@ -390,12 +367,20 @@ export async function compactConversation(
     } catch (error) {
       if (attempt < MAX_SUMMARIZE_RETRIES && isLikelyTooLong(error)) {
         const before = pending.length
-        pending = dropOldestApiRound(pending)
-        if (pending.length === before || pending.length < 1) {
-          throw error
+        if (keepStartIndex !== undefined) {
+          // Move complete rounds into the verbatim suffix. Never drop the
+          // oldest context, or summarize a prefix containing only a prompt.
+          end = latestApiRoundStart(pending)
+          if (end < 2 || end >= before) throw error
+          pending = messages.slice(0, end)
+          if (!pending.some(m => isRoleMessage(m) && m.role === 'assistant'))
+            throw error
+        } else {
+          pending = dropOldestApiRound(pending)
+          if (pending.length === before || pending.length < 1) throw error
         }
         console.warn(
-          `[compact] PTL recovery: dropped oldest API round (${before} -> ${pending.length} msgs), retrying`,
+          `[compact] PTL recovery: reduced summary input (${before} -> ${pending.length} msgs), retrying`,
         )
         continue
       }
@@ -405,6 +390,8 @@ export async function compactConversation(
 
   if (!summary) return null
 
+  const messagesToKeep = sliceMessagesToKeep(messages, end)
+  ensureMessageUuids(messagesToKeep)
   const recentFiles = ctx.skipFileRestore
     ? []
     : extractRecentlyReadFiles(messages)
@@ -431,7 +418,7 @@ export async function compactConversation(
     ctx.preTokens ?? estimateConversationTokens(messages),
     lastUuid,
     ctx.instructions,
-    messagesToSummarize.length,
+    end,
   )
   const summaryAnchor = summaryMessages[0]?.uuid
   const firstKeptUuid = messagesToKeep[0]?.uuid
