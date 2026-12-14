@@ -85,6 +85,62 @@ npm run desktop:pack:mac:x64
 npm run desktop:pack:mac:arm64
 ```
 
+### Microsoft SSO（可选，与 Computer Use 独立）
+
+上面的所有命令默认生成无 SSO 版，不需要 KnowBot 服务或密钥。只有构建时
+`BAIZE_DESKTOP_SSO=1` 才会包含登录页和桌面认证模块，产物带 `-sso`。
+认证模式和服务地址写入安装包，不由安装后的环境变量或用户设置决定。
+`BAIZE_COMPUTER_USE=1` 仍可独立使用，也可以和 SSO 同时启用。
+
+先重新部署支持在线验证的 KnowBot auth-service，确保 `/sso/desktop/*` 已代理、
+桌面会话表已创建（`04_desktop_sso.sql` 或服务启动时自动建表）。服务端复用已有的
+Entra 配置和 `JWT_SECRET`（HS256），无需新增密钥。打包机和客户端不需要
+`JWT_SECRET`，也不应收到它。桌面 JWT 只用于桌面会话，不能代替 Cloud API Token。
+默认服务为 `https://baix.advantest.com`，测试构建可设置
+`BAIZE_DESKTOP_SSO_ORIGIN` 为 HTTPS 源（无路径、无末尾 `/`）。
+
+```powershell
+# Windows PowerShell，仅在本次打包期间启用
+$env:BAIZE_DESKTOP_SSO = '1'
+try { npm run desktop:pack:win } finally {
+  Remove-Item Env:BAIZE_DESKTOP_SSO
+}
+```
+
+```bash
+# macOS，仅对本次命令生效；Intel 改用 desktop:pack:mac:x64
+BAIZE_DESKTOP_SSO=1 npm run desktop:pack:mac:arm64
+```
+
+SSO 版首次联网登录并确认后绑定本机数据。每次启动、休眠唤醒及运行中每 5 分钟
+向 auth-service 在线验证并轮换桌面 JWT。验证失败时停止 Agent 和 Computer Use，
+返回登录页；网络暂时不可用时保留加密凭证供下次联网启动重试，不提供离线访问。
+会话最长 30 天，无法安全保存凭证时仅在当前进程有效。旧版离线凭证会被清除，
+原账号绑定保留。退出只清除桌面登录状态，不退出 Cloud 或解绑；换号必须先确认
+恢复初始状态。账号绑定只约束 SSO 版，不加密已有工作区，也不阻止同一 OS 用户
+通过文件系统或普通版访问数据。需要强制执行时应配合企业软件分发及系统权限。
+
+#### SSO 验收
+
+```bash
+node --test desktop/packaging.test.mjs desktop/auth/client.test.mjs
+npm test -- src/desktop-sso.test.ts src/desktop-pack.test.ts src/desktop-reset.test.ts src/server/routes/capabilities.test.ts
+npm run build:web
+node src/tests/test-factory-reset-desktop-ui.mjs
+node src/tests/test-factory-reset-desktop-ui.mjs --sso
+```
+
+后两条仅在独立临时目录中测试 Electron；`--sso` 使用测试入口、模拟的
+Microsoft 身份和在线认证响应，不会打开真实登录站点。正式分发前：
+
+1. 测试环境先确认 MySQL 表、`/sso/` 代理、同源 Entra 回调以及 Cloud 登录/退出。
+2. 在 Windows 和 macOS 各打一次 SSO 版、再打一次普通版。打包后会检查产物中的
+   配置和登录文件。普通版断网仍应直接进入；SSO 版首登应打开系统浏览器。
+3. 在专用 OS 测试账户确认首登绑定、重新打开、断网拒绝启动、休眠唤醒、登出后原账号
+   可重登而另一账号被拒绝。用可丢弃的数据验收重置，勿使用真实工作目录。
+4. 验证流式聊天、重连、预览、目录选择、浏览器自动化，以及开启 Computer Use 时
+   的系统授权与退出。确认登出后后台任务停止，Cloud 仍在线。
+
 ### 内置 Ripgrep
 
 打包脚本会先运行 `scripts/stage-ripgrep.cjs`，下载清单固定的

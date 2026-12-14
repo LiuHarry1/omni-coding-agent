@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in to BaiX</title>
+    <link rel="stylesheet" href="./login.css" />
+    <script defer src="./login.js"></script>
+  </head>
+  <body>
+    <main>
+      <div class="logo" aria-hidden="true">B</div>
+      <h1>Sign in to BaiX</h1>
+      <p id="message" role="status">
+        Use your Microsoft work account to open your local workspace.
+      </p>
+      <button id="login" type="button">
+        <svg width="20" height="20" viewBox="0 0 21 21" aria-hidden="true">
+          <path fill="#f25022" d="M0 0h10v10H0z" />
+          <path fill="#7fba00" d="M11 0h10v10H11z" />
+          <path fill="#00a4ef" d="M0 11h10v10H0z" />
+          <path fill="#ffb900" d="M11 11h10v10H11z" />
+        </svg>
+        <span id="login-label">Sign in with Microsoft</span>
+      </button>
+      <button id="cancel" type="button" hidden>Cancel</button>
+      <p id="error" role="alert"></p>
+    </main>
+    <footer>
+      <button id="restore" type="button" aria-haspopup="dialog">
+        Restore initial state
+      </button>
+    </footer>
+
+    <dialog aria-labelledby="reset-title" aria-describedby="reset-scope">
+      <h2 id="reset-title">Restore initial state</h2>
+      <p id="reset-scope">
+        This permanently deletes your default workspace, chats, saved API keys,
+        memories, scheduled tasks, custom agents and skills, and BaiX browser
+        data and settings.
+      </p>
+      <p>
+        Project folders outside the application data directory stay unchanged.
+        After a successful reset, BaiX unlinks the account and restarts. You can
+        then sign in with a different account.
+      </p>
+      <form>
+        <label for="confirmation"
+          >Type <strong>RESET</strong> to continue</label
+        >
+        <input
+          id="confirmation"
+          autocomplete="off"
+          spellcheck="false"
+          autofocus
+        />
+        <p id="reset-error" role="alert"></p>
+        <div class="actions">
+          <button id="dismiss" type="button">Cancel</button>
+          <button id="confirm" type="submit" disabled>
+            Delete data and restore
+          </button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

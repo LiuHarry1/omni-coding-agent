@@ -9,13 +9,16 @@ import {
   dialog,
   ipcMain,
   session as electronSession,
+  shell,
 } from 'electron'
 import { spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as http from 'node:http'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import brand from '../brand.json' with { type: 'json' }
+import manifest from '../package.json' with { type: 'json' }
 import {
   buildAgentSpawnEnv,
   resolveAgentLaunch,
@@ -25,6 +28,11 @@ import {
   selectDesktopAgentPort,
   assertSafeDesktopDataRoot,
 } from './agent-launch.mjs'
+import {
+  resetDesktopData,
+  spawnDesktopChild,
+  stopDesktopChild,
+} from './reset.mjs'
 import {
   CUA_HOST_BUNDLE_ID,
   embeddedCuaSocketPath,
@@ -39,10 +47,34 @@ const SLUG = brand.slug || 'baize'
 const DEFAULT_PORT = 4567
 let agentProc = null
 let cuaProc = null
+let cuaConfig = null
 let mainWindow = null
 let agentPort = DEFAULT_PORT
 let agentStopDone = false
 let factoryResetInProgress = false
+let auth = null
+let windowKind = null
+let desktopSession = null
+let transition = false
+
+function busy() {
+  return transition || factoryResetInProgress || app.isQuitting
+}
+
+function trusted(event, kind) {
+  return (
+    windowKind === kind &&
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    event.sender === mainWindow.webContents &&
+    event.senderFrame === event.sender.mainFrame
+  )
+}
+
+function requireApp(event) {
+  if (auth && (!trusted(event, 'app') || !auth.user() || busy()))
+    throw new Error('Sign in to BaiX first')
+}
 
 function getAppRoot() {
   return app.isPackaged ? app.getAppPath() : REPO_ROOT
@@ -90,15 +122,10 @@ function desktopDataDir() {
   return resolveDesktopDataRoot(app.getPath('home'), process.env)
 }
 
-function stopEmbeddedCua() {
-  const proc = cuaProc
+async function stopEmbeddedCua() {
+  await stopDesktopChild(cuaProc)
   cuaProc = null
-  if (!proc || proc.killed) return
-  try {
-    proc.kill('SIGTERM')
-  } catch {
-    // Process already gone.
-  }
+  cuaConfig = null
 }
 
 function cuaChildEnv() {
@@ -167,6 +194,7 @@ function hostPermissionGranted(bin, socket) {
  * binary is available.
  */
 async function startEmbeddedCua(appDataDir) {
+  if (cuaProc && cuaConfig) return cuaConfig
   if (app.isPackaged) {
     if (
       !resolveBundledCuaDriverPath({
@@ -192,7 +220,7 @@ async function startEmbeddedCua(appDataDir) {
     return null
   }
   if (process.platform !== 'win32') fs.rmSync(socket, { force: true })
-  const child = spawn(
+  const child = spawnDesktopChild(
     bin,
     [
       'serve',
@@ -219,14 +247,15 @@ async function startEmbeddedCua(appDataDir) {
     await waitForCuaSocket(socket, child)
   } catch (error) {
     process.stderr.write(`[desktop] ${error.message}\n`)
-    stopEmbeddedCua()
+    await stopEmbeddedCua()
     return null
   }
-  return {
+  cuaConfig = {
     bin,
     socket,
     needsPermission: !hostPermissionGranted(bin, socket),
   }
+  return cuaConfig
 }
 
 function promptForCuaPermissions() {
@@ -250,6 +279,8 @@ function promptForCuaPermissions() {
 }
 
 function startAgent(embed) {
+  if (auth && !auth.user()) throw new Error('Desktop session expired')
+  desktopSession = auth ? randomBytes(32).toString('base64url') : null
   const appRoot = getAppRoot()
   const appDataDir = desktopDataDir()
   const workspace = resolveDefaultDesktopWorkspace({
@@ -265,6 +296,7 @@ function startAgent(embed) {
     resourcesPath: process.resourcesPath,
     workspace,
     appDataDir,
+    desktopSession,
     cuaDriver: embed
       ? { bin: embed.bin, socket: embed.socket, bundleId: CUA_HOST_BUNDLE_ID }
       : undefined,
@@ -297,26 +329,30 @@ function startAgent(embed) {
   process.stderr.write(`${launchHeader}\n`)
 
   if (launch.kind === 'native') {
-    agentProc = spawn(launch.entry, [], {
+    agentProc = spawnDesktopChild(launch.entry, [], {
       cwd: appRoot,
       env,
       stdio: 'pipe',
       windowsHide: true,
     })
   } else if (launch.kind === 'bundle') {
-    agentProc = spawn(nodeExec, [launch.entry], {
+    agentProc = spawnDesktopChild(nodeExec, [launch.entry], {
       cwd: appRoot,
       env: nodeEnv,
       stdio: 'pipe',
       windowsHide: true,
     })
   } else {
-    agentProc = spawn(nodeExec, [launch.tsxCli, launch.startScript], {
-      cwd: appRoot,
-      env: nodeEnv,
-      stdio: 'pipe',
-      windowsHide: true,
-    })
+    agentProc = spawnDesktopChild(
+      nodeExec,
+      [launch.tsxCli, launch.startScript],
+      {
+        cwd: appRoot,
+        env: nodeEnv,
+        stdio: 'pipe',
+        windowsHide: true,
+      },
+    )
   }
 
   pipeAgentLogs(agentProc, launchHeader)
@@ -325,6 +361,7 @@ function startAgent(embed) {
     if (
       !app.isQuitting &&
       !factoryResetInProgress &&
+      !(auth && !desktopSession) &&
       code !== 0 &&
       code !== null
     ) {
@@ -339,50 +376,23 @@ function startAgent(embed) {
   })
 }
 
-function stopAgent() {
-  if (!agentProc || agentProc.killed) return Promise.resolve()
-  const proc = agentProc
+async function stopAgent() {
+  desktopSession = null
+  await stopDesktopChild(agentProc)
   agentProc = null
-  const pid = proc.pid
-
-  return new Promise(resolve => {
-    const forceTimer = setTimeout(() => {
-      try {
-        if (process.platform === 'win32' && pid) {
-          spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
-            windowsHide: true,
-            stdio: 'ignore',
-          })
-        } else {
-          proc.kill('SIGKILL')
-        }
-      } catch {
-        // Process already gone.
-      }
-      resolve()
-    }, 5_000)
-
-    proc.once('exit', () => {
-      clearTimeout(forceTimer)
-      resolve()
-    })
-
-    try {
-      proc.kill('SIGTERM')
-    } catch {
-      clearTimeout(forceTimer)
-      resolve()
-    }
-  })
 }
 
 function waitForDesktopAgent(timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs
   const url = `${getAgentUrl()}/capabilities`
+  const session = desktopSession
+  const headers = session ? { 'X-BaiX-Desktop': session } : {}
 
   return new Promise((resolve, reject) => {
     const attempt = () => {
-      const req = http.get(url, res => {
+      if (auth && (session !== desktopSession || !auth.user()))
+        return reject(new Error('Desktop session ended'))
+      const req = http.get(url, { headers }, res => {
         if (res.statusCode !== 200) {
           res.resume()
           schedule()
@@ -448,25 +458,28 @@ const TITLE_BAR_OVERLAY = {
   light: { color: '#ffffff', symbolColor: '#1f2328' },
 }
 
-function createWindow() {
+function createWindow(kind = 'app', reason = '') {
+  const login = kind === 'login'
   const mac = process.platform === 'darwin'
   const win = process.platform === 'win32'
+  const previous = mainWindow
+  windowKind = kind
   mainWindow = new BrowserWindow({
-    width: 1080,
-    height: 800,
+    width: login ? 540 : 1080,
+    height: login ? 660 : 800,
     minWidth: 500,
     minHeight: 560,
     title: APP_NAME,
     // Match the dark header so the first frame is not a light system bar.
     backgroundColor: '#0d1117',
-    ...(mac
+    ...(mac && !login
       ? {
           titleBarStyle: 'hidden',
           // Center the traffic lights in the 48px app header.
           trafficLightPosition: { x: 16, y: 17 },
         }
       : {}),
-    ...(win
+    ...(win && !login
       ? {
           titleBarStyle: 'hidden',
           // 47px keeps the header's 1px bottom border visible.
@@ -475,29 +488,47 @@ function createWindow() {
       : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: auth ? ['--baix-sso-window'] : [],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   })
+  const winRef = mainWindow
+  previous?.destroy()
 
   // The header is the title bar; the default File/Edit/View/Window menu
   // would sit on top of it (and bind Ctrl+W to closing the app).
   if (!mac) mainWindow.removeMenu()
 
-  if (mac) {
+  if (mac && !login) {
     mainWindow.on('enter-full-screen', syncDesktopFullscreenClass)
     mainWindow.on('leave-full-screen', syncDesktopFullscreenClass)
     mainWindow.webContents.on('did-finish-load', syncDesktopFullscreenClass)
   }
 
-  mainWindow.loadURL(getAgentUrl())
+  if (auth) {
+    // The privileged preload belongs to the local shell, never a navigated site.
+    const contents = mainWindow.webContents
+    contents.on('will-navigate', event => event.preventDefault())
+    contents.on('will-redirect', event => event.preventDefault())
+    if (login) contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  }
+  if (login) {
+    void mainWindow.loadFile(path.join(__dirname, 'login', 'index.html'), {
+      query: { reason },
+    })
+  } else {
+    void mainWindow.loadURL(getAgentUrl())
+  }
 
   if (!app.isPackaged && process.env.DESKTOP_DEVTOOLS === '1') {
     mainWindow.webContents.openDevTools({ mode: 'detach' })
   }
 
   mainWindow.on('closed', () => {
+    if (mainWindow !== winRef) return
+    if (login) auth.cancel()
     mainWindow = null
   })
 }
@@ -522,6 +553,108 @@ async function ensureWebBuild() {
   }
 }
 
+async function unlock() {
+  if (busy()) return
+  transition = true
+  try {
+    if (auth && !auth.user()) return
+    const embed = await startEmbeddedCua(desktopDataDir())
+    if (app.isQuitting || (auth && !auth.user())) {
+      await stopEmbeddedCua()
+      return
+    }
+    startAgent(embed)
+    await waitForDesktopAgent()
+    if (app.isQuitting || (auth && !auth.user())) return
+    createWindow()
+    if (embed?.needsPermission) void promptForCuaPermissions()
+  } catch (err) {
+    if (app.isQuitting || (auth && !auth.user())) return
+    dialog.showErrorBox(
+      'Failed to start',
+      `${err.message}\n\nSee log:\n${getAgentLogPath()}`,
+    )
+    app.quit()
+  } finally {
+    transition = false
+  }
+}
+
+async function lock(reason = '') {
+  if (app.isQuitting || factoryResetInProgress) return
+  transition = true
+  try {
+    mainWindow?.hide()
+    await Promise.all([stopAgent(), stopEmbeddedCua()])
+    if (!app.isQuitting) createWindow('login', reason)
+  } catch {
+    dialog.showErrorBox(
+      'BaiX',
+      'Could not stop local services. BaiX will close.',
+    )
+    app.quit()
+  } finally {
+    transition = false
+  }
+}
+
+async function initializeSso(config) {
+  const { createController } = await import('./auth/controller.mjs')
+  auth = createController({
+    config,
+    root: assertSafeDesktopDataRoot(desktopDataDir(), app.getPath('home')),
+    trusted,
+    unlock,
+    lock,
+    busy,
+  })
+  ipcMain.on('desktop-open-link', (event, href) => {
+    if (!trusted(event, 'app') || !auth.user() || busy()) return
+    const url = typeof href === 'string' && URL.parse(href)
+    if (
+      !url ||
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.origin === getAgentUrl() ||
+      url.username ||
+      url.password
+    )
+      return
+    void shell.openExternal(url.href).catch(() => {
+      console.error('[desktop] Could not open link in the default browser')
+    })
+  })
+  electronSession.defaultSession.webRequest.onBeforeSendHeaders(
+    (details, callback) => {
+      const { requestHeaders } = details
+      // Do not forward the local header to another origin on a redirect.
+      for (const name of Object.keys(requestHeaders)) {
+        if (name.toLowerCase() === 'x-baix-desktop') delete requestHeaders[name]
+      }
+      if (
+        windowKind === 'app' &&
+        mainWindow &&
+        desktopSession &&
+        auth.user() &&
+        details.webContentsId === mainWindow.webContents.id &&
+        !details.frame?.parent &&
+        new URL(details.url).origin === getAgentUrl()
+      ) {
+        requestHeaders['X-BaiX-Desktop'] = desktopSession
+      }
+      callback({ requestHeaders })
+    },
+  )
+  let restored = false
+  try {
+    restored = await auth.restore()
+  } catch {
+    createWindow('login', 'unavailable')
+    return
+  }
+  if (restored) await unlock()
+  else createWindow('login')
+}
+
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
@@ -533,53 +666,53 @@ if (!gotLock) {
     }
   })
 
-  app.whenReady().then(async () => {
-    const configuredPort = Number.parseInt(
-      process.env.BAIZE_DESKTOP_PORT ||
-        process.env.PORT ||
-        String(DEFAULT_PORT),
-      10,
-    )
-    const preferredPort =
-      Number.isInteger(configuredPort) &&
-      configuredPort > 0 &&
-      configuredPort <= 65_535
-        ? configuredPort
-        : DEFAULT_PORT
-    agentPort = await selectDesktopAgentPort(preferredPort)
-    if (agentPort !== preferredPort) {
-      process.stderr.write(
-        `[desktop] port ${preferredPort} is unavailable; using ${agentPort}\n`,
+  app
+    .whenReady()
+    .then(async () => {
+      const configuredPort = Number.parseInt(
+        process.env.BAIZE_DESKTOP_PORT ||
+          process.env.PORT ||
+          String(DEFAULT_PORT),
+        10,
       )
-    }
+      const preferredPort =
+        Number.isInteger(configuredPort) &&
+        configuredPort > 0 &&
+        configuredPort <= 65_535
+          ? configuredPort
+          : DEFAULT_PORT
+      agentPort = await selectDesktopAgentPort(preferredPort)
+      if (agentPort !== preferredPort) {
+        process.stderr.write(
+          `[desktop] port ${preferredPort} is unavailable; using ${agentPort}\n`,
+        )
+      }
 
-    await ensureWebBuild()
-    const embed = await startEmbeddedCua(desktopDataDir())
-    startAgent(embed)
-
-    try {
-      await waitForDesktopAgent()
-    } catch (err) {
-      await stopAgent()
-      stopEmbeddedCua()
-      dialog.showErrorBox(
-        'Failed to start',
-        `${err.message}\n\nSee log:\n${getAgentLogPath()}`,
-      )
+      await ensureWebBuild()
+      if (manifest.desktopSso) {
+        await initializeSso(manifest.desktopSso)
+      } else {
+        await unlock()
+      }
+    })
+    .catch(error => {
+      dialog.showErrorBox('Failed to start BaiX', error.message)
       app.quit()
-      return
-    }
-
-    createWindow()
-    if (embed?.needsPermission) void promptForCuaPermissions()
-  })
+    })
 
   app.on('before-quit', event => {
     if (agentStopDone) return
     event.preventDefault()
+    if (factoryResetInProgress || app.isQuitting) return
     app.isQuitting = true
-    void stopAgent().finally(() => {
-      stopEmbeddedCua()
+    auth?.cancel()
+    void Promise.allSettled([stopAgent(), stopEmbeddedCua()]).then(results => {
+      for (const result of results) {
+        if (result.status === 'rejected') console.error(result.reason)
+      }
+      // Best effort when the OS denied tree termination during normal quit.
+      agentProc?.kill()
+      cuaProc?.kill()
       agentStopDone = true
       app.quit()
     })
@@ -590,13 +723,15 @@ if (!gotLock) {
   })
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0 && agentProc) {
-      createWindow()
+    if (BrowserWindow.getAllWindows().length === 0 && !busy()) {
+      if (auth && !auth.user()) createWindow('login')
+      else if (agentProc) createWindow()
     }
   })
 }
 
-ipcMain.handle('pick-workspace', async () => {
+ipcMain.handle('pick-workspace', async event => {
+  requireApp(event)
   const win = BrowserWindow.getFocusedWindow() ?? mainWindow
   const { canceled, filePaths } = await dialog.showOpenDialog(win, {
     properties: ['openDirectory', 'createDirectory'],
@@ -605,7 +740,10 @@ ipcMain.handle('pick-workspace', async () => {
   return filePaths[0] ?? null
 })
 
-ipcMain.handle('get-agent-url', () => getAgentUrl())
+ipcMain.handle('get-agent-url', event => {
+  requireApp(event)
+  return getAgentUrl()
+})
 
 ipcMain.handle('set-title-bar-theme', (_event, theme) => {
   if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed())
@@ -615,60 +753,63 @@ ipcMain.handle('set-title-bar-theme', (_event, theme) => {
   )
 })
 
-ipcMain.handle('factory-reset', async (_event, confirmation) => {
+ipcMain.handle('factory-reset', async (event, confirmation) => {
+  if (auth && !(trusted(event, 'login') || trusted(event, 'app')))
+    throw new Error('Reset unavailable')
   if (confirmation !== 'RESET') {
     throw new Error('Type RESET to confirm')
   }
-  if (factoryResetInProgress) {
+  if (busy()) {
     throw new Error('Factory reset already in progress')
   }
 
-  factoryResetInProgress = true
   const homeDir = app.getPath('home')
   const dataRoot = assertSafeDesktopDataRoot(
     resolveDesktopDataRoot(homeDir, process.env),
     homeDir,
   )
-  const tombstone = path.join(
-    homeDir,
-    `.${path.basename(dataRoot)}.reset-${Date.now()}-${process.pid}`,
-  )
 
+  const reset = auth?.beginReset()
+  let cleared = false
+  factoryResetInProgress = true
   try {
     mainWindow?.setEnabled?.(false)
     await stopAgent()
-    await electronSession.defaultSession.clearStorageData()
-    await electronSession.defaultSession.clearCache()
+    await stopEmbeddedCua()
+    await resetDesktopData(dataRoot, homeDir, async () => {
+      await electronSession.defaultSession.clearStorageData()
+      await electronSession.defaultSession.clearCache()
+    })
 
-    if (fs.existsSync(dataRoot)) {
-      fs.renameSync(dataRoot, tombstone)
-      try {
-        fs.rmSync(tombstone, {
-          recursive: true,
-          force: true,
-          maxRetries: 5,
-          retryDelay: 200,
-        })
-      } catch (err) {
-        if (!fs.existsSync(dataRoot) && fs.existsSync(tombstone)) {
-          fs.renameSync(tombstone, dataRoot)
-        }
-        throw err
-      }
-    }
-
+    cleared = true
+    await reset?.committed()
     app.relaunch()
     agentStopDone = true
     app.isQuitting = true
     app.exit(0)
     return { ok: true }
   } catch (err) {
+    console.error('[desktop] factory reset failed:', err)
+    let message = err.message
+    if (reset) {
+      if (!cleared) reset.failed()
+      if (windowKind === 'app') {
+        dialog.showErrorBox('Restore initial state failed', message)
+        createWindow('login')
+      }
+    } else if (!agentProc) {
+      try {
+        const embed = await startEmbeddedCua(dataRoot)
+        startAgent(embed)
+        await waitForDesktopAgent()
+      } catch (restartError) {
+        console.error('[desktop] restart failed:', restartError)
+        message += ' The agent could not restart. Quit and reopen the app.'
+      }
+    }
+    return { ok: false, error: message }
+  } finally {
     factoryResetInProgress = false
     mainWindow?.setEnabled?.(true)
-    if (!agentProc) {
-      startAgent()
-      await waitForDesktopAgent().catch(() => {})
-    }
-    throw err
   }
 })

@@ -10,6 +10,7 @@ import {
 } from '../lib/home.js'
 import { useCapabilitiesStore } from '../stores/capabilities-store.js'
 import { getUser } from '../lib/auth.js'
+import { useDesktopSso } from '../lib/desktop.js'
 
 function SessionIcon() {
   return (
@@ -66,7 +67,8 @@ export function HomeStart() {
   const fill = useComposerStore(s => s.fill)
   const starters = useCapabilitiesStore(s => homeStarters(s.profile))
   const recent = recentSessions(sessions, { currentSessionId })
-  const me = getUser()
+  const { sso, user } = useDesktopSso()
+  const me = sso ? user : getUser()
 
   return (
     <div className='home-start'>

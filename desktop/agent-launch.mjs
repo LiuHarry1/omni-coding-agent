@@ -2,6 +2,7 @@
  * Desktop agent spawn helpers (mirrors src/execution/worker-paths.ts for Electron).
  */
 import * as fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import * as net from 'node:net'
 import * as path from 'node:path'
 
@@ -215,9 +216,11 @@ export function assertSafeDesktopDataRoot(target, homeDir) {
  *   resourcesPath?: string,
  *   workspace?: string,
  *   appDataDir?: string,
+ *   desktopSession?: string,
  *   platform?: NodeJS.Platform,
  *   cuaDriver?: { bin?: string, socket?: string, bundleId?: string },
  * }} [options]
+ * @returns {NodeJS.ProcessEnv}
  */
 export function buildAgentSpawnEnv(
   appRoot,
@@ -228,6 +231,7 @@ export function buildAgentSpawnEnv(
     resourcesPath,
     workspace,
     appDataDir,
+    desktopSession,
     platform = process.platform,
     cuaDriver,
   } = {},
@@ -241,6 +245,13 @@ export function buildAgentSpawnEnv(
     CLOUD_WORKSPACES: '',
     HOST: '127.0.0.1',
     SERVE_STATIC: '1',
+  }
+  // Only Electron has the per-launch value. Workers do not need it.
+  delete env.BAIZE_DESKTOP_SESSION_SHA256
+  if (desktopSession) {
+    env.BAIZE_DESKTOP_SESSION_SHA256 = createHash('sha256')
+      .update(desktopSession)
+      .digest('hex')
   }
   const embedded = Boolean(cuaDriver?.bin && cuaDriver?.socket)
   // A packaged app without its bundled daemon was packed without computer

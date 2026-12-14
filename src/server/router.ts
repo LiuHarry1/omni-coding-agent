@@ -132,6 +132,7 @@ import type {
   AppConfig,
 } from '../core/types.js'
 import { isAuthEnabled } from '../utils/env.js'
+import { desktopRequestGate } from './auth/desktop.js'
 
 registerBuiltinSubagents(defaultRegistry)
 initCodePlugins(defaultRegistry).catch(err => {
@@ -148,6 +149,7 @@ async function getMCPStatusForCwd(
 }
 
 export function createRouter({ staticDir }: RouterOptions) {
+  const allowDesktopRequest = desktopRequestGate(process.env)
   const workspaceRouter = createWorkspaceRouter({
     root: getDefaultWorkspace(),
     resolveRoot: req => {
@@ -196,6 +198,11 @@ export function createRouter({ staticDir }: RouterOptions) {
 
     // The OAuth provider sends the user's browser here without our token.
     if (await handleMcpOAuthCallback(req, res)) return
+
+    if (allowDesktopRequest && !allowDesktopRequest(req.headers)) {
+      sendJSON(res, 401, { error: 'Desktop session required' })
+      return
+    }
 
     // ── Auth gate (only when AUTH_ENABLED=true) ──────────────────────────
     // Verifies the bearer token and pins `req.userWorkspace`. Everything

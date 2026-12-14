@@ -336,7 +336,7 @@ describe('desktop agent environment', () => {
     ).toBe(bundled)
     expect(
       resolveInstalledCuaDriverPath({ homeDir: home, platform: 'darwin' }),
-    ).toBe(path.join(home, '.local', 'bin', 'cua-driver'))
+    ).toBe(path.posix.join(home, '.local', 'bin', 'cua-driver'))
     expect(
       resolveCuaDriverBinary({
         packaged: true,

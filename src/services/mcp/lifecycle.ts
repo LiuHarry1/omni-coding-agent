@@ -112,10 +112,13 @@ export async function reconnectMCPServersWithCredentials(
   )
 }
 
+export async function shutdownMcpLifecycle(): Promise<void> {
+  const entries = [...managers.values()]
+  managers.clear()
+  await Promise.allSettled(entries.map(({ manager }) => manager.closeAll()))
+}
+
 export function initMcpLifecycle(): void {
-  process.on('exit', () => {
-    for (const entry of managers.values()) {
-      entry.manager.closeAll().catch(() => {})
-    }
-  })
+  // Best effort for abrupt exits; the normal signal path awaits shutdown.
+  process.on('exit', () => void shutdownMcpLifecycle())
 }

@@ -5,6 +5,7 @@ import { createRouter } from './router.js'
 import { getRepoRoot } from '../execution/worker-paths.js'
 import type { ServerOptions } from '../core/types.js'
 import { shutdownAllLspManagers } from '../services/lsp/manager.js'
+import { shutdownMcpLifecycle } from '../services/mcp/lifecycle.js'
 import {
   bootstrapExecutionPlane,
   getExecutionPlane,
@@ -88,13 +89,21 @@ export function startServer(_opts: ServerOptions = {}): void {
     stopQueueProcessor?.()
     stopCloudSweeper()
     server.close(() => {
-      void (async () => {
-        await shutdownExecutionPlane().catch(() => {})
-        await shutdownBrowserLifecycle().catch(() => {})
-        await shutdownAllLspManagers().catch(() => {})
+      void Promise.allSettled([
+        shutdownExecutionPlane(),
+        shutdownBrowserLifecycle(),
+        shutdownAllLspManagers(),
+        shutdownMcpLifecycle(),
+      ]).then(() => {
+        console.log('[server] shutdown complete')
         process.exit(0)
-      })()
+      })
     })
+    // Electron keeps the renderer alive until the agent exits. Its live SSE
+    // subscriptions would otherwise block close() until Electron force-kills us.
+    if (process.env.BAIZE_RUNTIME_PROFILE === 'desktop') {
+      server.closeAllConnections()
+    }
   }
   process.once('SIGINT', () => shutdown('SIGINT'))
   process.once('SIGTERM', () => shutdown('SIGTERM'))

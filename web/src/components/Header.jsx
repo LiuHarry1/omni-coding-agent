@@ -4,7 +4,11 @@ import { useWorkspaceIdeStore } from '../stores/workspace-ide-store.js'
 import { useWorkspaceContextStore } from '../stores/workspace-context-store.js'
 import { useCapabilitiesStore } from '../stores/capabilities-store.js'
 import { workspaceApi } from '../lib/api/workspace.js'
-import { factoryResetDesktop, isDesktop } from '../lib/desktop.js'
+import {
+  factoryResetDesktop,
+  isDesktop,
+  useDesktopSso,
+} from '../lib/desktop.js'
 import { authEnabled, getUser, logout } from '../lib/auth.js'
 import SessionSwitcher from './SessionSwitcher.jsx'
 import BaizeLogo from './BaizeLogo.jsx'
@@ -16,7 +20,8 @@ import { APP_NAME } from '../lib/brand.js'
 import { shortDisplayPath } from '../lib/utils.js'
 
 export default function Header() {
-  const user = authEnabled() ? getUser() : null
+  const { sso, user: desktopUser } = useDesktopSso()
+  const user = sso ? desktopUser : authEnabled() ? getUser() : null
   const desktopApp = isDesktop()
 
   const workspace = useWorkspaceContextStore(s => s.cwd)
@@ -48,6 +53,8 @@ export default function Header() {
   const [workspaceManagerOpen, setWorkspaceManagerOpen] = useState(false)
   const [extensionsHubOpen, setExtensionsHubOpen] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutError, setSignOutError] = useState(null)
   const [resetOpen, setResetOpen] = useState(false)
   const [resetConfirmation, setResetConfirmation] = useState('')
   const [resetBusy, setResetBusy] = useState(false)
@@ -105,6 +112,17 @@ export default function Header() {
     document.addEventListener('keydown', closeOnEscape)
     return () => document.removeEventListener('keydown', closeOnEscape)
   }, [workspaceSwitcherOpen])
+
+  const handleDesktopSignOut = async () => {
+    setSigningOut(true)
+    setSignOutError(null)
+    try {
+      await sso.logout()
+    } catch {
+      setSignOutError('Could not sign out. Please try again.')
+      setSigningOut(false)
+    }
+  }
 
   const handleFactoryReset = async () => {
     if (resetConfirmation !== 'RESET' || resetBusy) return
@@ -365,10 +383,21 @@ export default function Header() {
                         {user.email}
                       </span>
                     )}
+                    {sso && user === null && (
+                      <span className='account-dropdown-email'>
+                        Account details unavailable
+                      </span>
+                    )}
+                    {signOutError && (
+                      <div className='factory-reset-error' role='alert'>
+                        {signOutError}
+                      </div>
+                    )}
                   </div>
                   <button
                     type='button'
                     className='account-reset'
+                    disabled={signingOut}
                     onClick={() => {
                       setAccountOpen(false)
                       setResetConfirmation('')
@@ -379,11 +408,17 @@ export default function Header() {
                   >
                     Restore initial state
                   </button>
-                  {user && (
+                  {(sso || user) && (
                     <button
                       type='button'
                       className='account-signout'
-                      onClick={logout}
+                      onClick={sso ? handleDesktopSignOut : logout}
+                      disabled={signingOut}
+                      title={
+                        sso
+                          ? 'Keep your local data linked to this account'
+                          : undefined
+                      }
                       role='menuitem'
                     >
                       <svg
@@ -401,7 +436,7 @@ export default function Header() {
                         <path d='M15 12H3' />
                         <path d='M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4' />
                       </svg>
-                      Sign out
+                      {signingOut ? 'Signing out…' : 'Sign out'}
                     </button>
                   )}
                 </div>
@@ -437,12 +472,23 @@ export default function Header() {
             aria-labelledby='factory-reset-title'
           >
             <h2 id='factory-reset-title'>Restore initial state</h2>
-            <p>
-              This permanently deletes files, chats, memories, scheduled tasks,
-              browser data, custom agents and skills
-              {cloudProfile ? ', and every workspace with its repository' : ''}
-              {desktopApp ? ', and all saved API keys' : ''}.
-            </p>
+            {sso ? (
+              <p>
+                This permanently deletes your default workspace, chats, saved
+                API keys, memories, scheduled tasks, custom agents and skills,
+                and BaiX browser data and settings. A successful reset unlinks
+                this account. To keep your data, sign out instead.
+              </p>
+            ) : (
+              <p>
+                This permanently deletes files, chats, memories, scheduled
+                tasks, browser data, custom agents and skills
+                {cloudProfile
+                  ? ', and every workspace with its repository'
+                  : ''}
+                {desktopApp ? ', and all saved API keys' : ''}.
+              </p>
+            )}
             {desktopApp && (
               <p className='factory-reset-note'>
                 Project folders outside the application data directory will

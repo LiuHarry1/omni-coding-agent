@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   getMCPManagerForServers,
   invalidateMCPManagersForCwd,
+  shutdownMcpLifecycle,
 } from './lifecycle.js'
 import { MCPManager } from './manager.js'
 
@@ -15,6 +16,25 @@ afterEach(() => {
 })
 
 describe('MCP transport policy', () => {
+  it('waits for pending manager cleanup and releases the pool on shutdown', async () => {
+    const cwd = '/tmp/mcp-shutdown'
+    const manager = await getMCPManagerForServers(cwd, {})
+    let finish!: () => void
+    const closed = new Promise<void>(resolve => {
+      finish = resolve
+    })
+    const close = vi.spyOn(manager, 'closeAll').mockReturnValue(closed)
+    const done = vi.fn()
+    const shutdown = shutdownMcpLifecycle().then(done)
+    expect(close).toHaveBeenCalledOnce()
+    expect(await getMCPManagerForServers(cwd, {})).not.toBe(manager)
+    expect(done).not.toHaveBeenCalled()
+    finish()
+    await shutdown
+    expect(done).toHaveBeenCalledOnce()
+    invalidateMCPManagersForCwd(cwd)
+  })
+
   it('never hands stdio servers to the manager in cloud mode', async () => {
     process.env.CLOUD_WORKSPACES = 'docker'
     const add = vi
