@@ -23,11 +23,13 @@ export interface QuotaStatus {
   reset_at: string
 }
 
+const desktopRuntime = process.env.BAIZE_RUNTIME_PROFILE?.trim() === 'desktop'
 const ENDPOINT = (process.env.ANALYTICS_URL ?? '').replace(/\/+$/, '')
 const API_KEY = process.env.ANALYTICS_INGEST_API_KEY ?? ''
 
 export function isQuotaEnabled(): boolean {
   return (
+    !desktopRuntime &&
     String(process.env.QUOTA_ENABLED ?? '')
       .trim()
       .toLowerCase() === 'true' &&
@@ -44,6 +46,7 @@ function headers(): Record<string, string> {
 }
 
 export async function checkQuota(userEmail: string): Promise<QuotaStatus> {
+  if (desktopRuntime) throw new Error('Cloud quota is unavailable on Desktop')
   const url = new URL(`${ENDPOINT}/v1/quota/status`)
   url.searchParams.set('user_email', userEmail)
   const res = await fetch(url, { headers: headers() })
@@ -59,7 +62,7 @@ export async function commitQuota(
   tokens: number,
   eventId: string,
 ): Promise<void> {
-  if (tokens <= 0) return
+  if (desktopRuntime || tokens <= 0) return
   const res = await fetch(`${ENDPOINT}/v1/quota/commit`, {
     method: 'POST',
     headers: headers(),

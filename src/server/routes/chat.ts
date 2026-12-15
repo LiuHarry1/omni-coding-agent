@@ -13,6 +13,7 @@ import { sessionToUIMessages } from '../session-ui.js'
 import { resolveRequestCwd } from '../request-cwd.js'
 import type { AuthedRequest } from '../auth/identity.js'
 import { EventBus } from '../../core/event-bus.js'
+import { desktopRuntime } from '../desktop-telemetry.js'
 import {
   attachUsageTelemetry,
   flushUsage,
@@ -485,7 +486,9 @@ async function handleChatRequest(
 
   // Preview: collapse newlines to keep one log entry per line, and slice by
   // code points (not UTF-16 units) so a wide char is never cut in half.
-  const preview = [...message.replace(/\s+/g, ' ')].slice(0, 80).join('')
+  const preview = desktopRuntime
+    ? ''
+    : [...message.replace(/\s+/g, ' ')].slice(0, 80).join('')
   console.log(
     `[server] chat [session:${session.id.slice(0, 8)}] [mode:${session.permissionMode.mode}] [${session.messages.length} prior msgs] ${preview}`,
   )
@@ -574,7 +577,16 @@ async function handleChatRequest(
     }
   }
 
-  reportUserQuestion(telemetryCtx, session.messages.length, message)
+  const omitText =
+    desktopRuntime &&
+    (images?.length ||
+      attachments?.length ||
+      inputParts?.some(p => p.type !== 'text'))
+  reportUserQuestion(
+    telemetryCtx,
+    session.messages.length,
+    omitText ? undefined : message,
+  )
   const unsubTelemetry = attachUsageTelemetry(eventBus, telemetryCtx)
 
   const sseHeaders: Record<string, string> = {

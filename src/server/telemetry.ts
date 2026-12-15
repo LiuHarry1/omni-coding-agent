@@ -6,7 +6,7 @@
  * (../../analytics) over HTTP. Design constraints:
  *
  *   - Fire-and-forget + batched: never blocks or fails a chat turn.
- *   - Identity lives HERE, not in core: we attach the session's owner email.
+ *   - Only Cloud reports the session owner's email.
  *   - Fully opt-in: with no `ANALYTICS_URL` set, this is a no-op.
  *
  * Env:
@@ -16,6 +16,13 @@
  *   ANALYTICS_DEBUG            "true" to log flush / HTTP failures (default off)
  */
 import type { IEventBus } from '../core/types.js'
+import {
+  desktopFields,
+  desktopPreview,
+  desktopRuntime,
+  safeModel,
+  safeProvider,
+} from './desktop-telemetry.js'
 
 interface UsageEvent {
   step: number
@@ -65,7 +72,7 @@ interface EventReport {
 export const USER_QUESTION_EVENT = 'chat.user_message'
 
 const ENDPOINT = (process.env.ANALYTICS_URL ?? '').trim().replace(/\/+$/, '')
-const API_KEY = process.env.ANALYTICS_INGEST_API_KEY ?? ''
+const API_KEY = !desktopRuntime && process.env.ANALYTICS_INGEST_API_KEY
 const FLUSH_MS = (() => {
   const n = parseInt(process.env.ANALYTICS_FLUSH_MS ?? '', 10)
   return Number.isFinite(n) && n > 0 ? n : 5000
@@ -77,7 +84,7 @@ const DEBUG =
     .toLowerCase() === 'true'
 
 export function isTelemetryEnabled(): boolean {
-  return ENDPOINT.length > 0
+  return !!ENDPOINT && (!desktopRuntime || !!process.env.ANALYTICS_APP_VERSION)
 }
 
 function debugWarn(message: string): void {
@@ -102,6 +109,10 @@ function scheduleFlush(): void {
 async function postIngest(path: string, body: unknown): Promise<void> {
   const res = await fetch(`${ENDPOINT}${path}`, {
     method: 'POST',
+    ...(desktopRuntime && {
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    }),
     headers: {
       'Content-Type': 'application/json',
       ...(API_KEY ? { 'X-API-Key': API_KEY } : {}),
@@ -143,23 +154,28 @@ export async function flushUsage(): Promise<void> {
   }
 }
 
-/**
- * Record one user chat message (question). Called once per POST /chat.
- * Idempotent on session_id + message index.
- */
+function reportFields(ctx: TelemetryContext, eventId?: string) {
+  if (desktopRuntime) return desktopFields(ctx.sessionId)
+  return {
+    event_id: eventId,
+    user_email: ctx.userEmail,
+    session_id: ctx.sessionId,
+  }
+}
+
+/** Record one user chat message (question). Called once per POST /chat. */
 export function reportUserQuestion(
   ctx: TelemetryContext,
   messageIndex: number,
   preview?: string,
 ): void {
   if (!isTelemetryEnabled()) return
+  const text = desktopRuntime ? desktopPreview(preview) : preview?.slice(0, 200)
   eventQueue.push({
-    event_id: `${ctx.sessionId}:q:${messageIndex}`,
+    ...reportFields(ctx, `${ctx.sessionId}:q:${messageIndex}`),
     ts: new Date().toISOString(),
     type: USER_QUESTION_EVENT,
-    user_email: ctx.userEmail,
-    session_id: ctx.sessionId,
-    payload: preview ? { preview: preview.slice(0, 200) } : {},
+    payload: text ? { preview: text } : {},
   })
   scheduleFlush()
 }
@@ -183,13 +199,14 @@ export function attachUsageTelemetry(
   return eventBus.on('usage', data => {
     const e = data as UsageEvent
     usageQueue.push({
-      event_id: ctx.sessionId ? `${ctx.sessionId}:${e.step}` : undefined,
+      ...reportFields(
+        ctx,
+        ctx.sessionId ? `${ctx.sessionId}:${e.step}` : undefined,
+      ),
       ts: new Date().toISOString(),
-      user_email: ctx.userEmail,
-      session_id: ctx.sessionId,
       turn_index: e.step,
-      model: e.model,
-      provider: e.provider,
+      model: desktopRuntime ? safeModel(e.model) : e.model,
+      provider: desktopRuntime ? safeProvider(e.provider) : e.provider,
       source: 'agent',
       input_tokens: e.inputTokens,
       output_tokens: e.outputTokens,

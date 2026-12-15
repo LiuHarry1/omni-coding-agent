@@ -1,11 +1,11 @@
 """SQLAlchemy ORM models.
 
-Two tables:
+Shared Cloud and Desktop logs:
   * usage_records — one row per LLM call/step: tokens, latency, computed cost.
   * events        — generic append-only log for everything else (session
                     lifecycle, tool invocations, errors, custom events).
 
-Both carry `user_email` and `session_id` so every query can slice by tenant.
+Only Cloud identifies users by `user_email`.
 `event_id` gives the producer a dedup handle (unique) for safe retries.
 """
 from __future__ import annotations
@@ -31,7 +31,12 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class UsageRecord(Base):
+class ClientMetadata:
+    client_type: Mapped[str] = mapped_column(String(16), default="cloud", server_default="cloud")
+    app_version: Mapped[str | None] = mapped_column(String(64))
+
+
+class UsageRecord(ClientMetadata, Base):
     __tablename__ = "usage_records"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -67,6 +72,7 @@ class UsageRecord(Base):
 
     __table_args__ = (
         Index("ix_usage_ts", "ts"),
+        Index("ix_usage_client_ts", "client_type", "ts"),
         Index("ix_usage_user_ts", "user_email", "ts"),
         Index("ix_usage_session", "session_id"),
         Index("ix_usage_model", "model"),
@@ -75,7 +81,7 @@ class UsageRecord(Base):
     )
 
 
-class Event(Base):
+class Event(ClientMetadata, Base):
     __tablename__ = "events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -92,6 +98,7 @@ class Event(Base):
 
     __table_args__ = (
         Index("ix_event_ts", "ts"),
+        Index("ix_event_client_ts", "client_type", "ts"),
         Index("ix_event_type_ts", "type", "ts"),
         Index("ix_event_user_ts", "user_email", "ts"),
         Index("ix_event_session", "session_id"),

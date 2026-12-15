@@ -13,8 +13,7 @@ nothing changes.
 
 - **Isolation** — analytics load/outages never affect the agent.
 - **Language fit** — Python for data work; reuse pandas/notebooks/BI later.
-- **Multi-tenant aware** — every record carries `user_email` + `session_id`, so
-  the SSO deployment's per-user model maps straight onto per-user reporting.
+- **Multi-tenant aware** — Cloud uses `user_email` + `session_id` for per-user reporting.
 
 ## Architecture
 
@@ -77,7 +76,16 @@ bypasses quota.
 | GET | `/v1/stats/sessions?user=` | per-session rollups |
 | GET | `/healthz` | liveness |
 
-All reporting endpoints accept `start`, `end` (ISO datetime) and `user` filters.
+Reports default to Cloud, including rows written before the migration.
+
+### Desktop
+
+Apply [the MySQL migration](scripts/migrate_desktop_events.sql) before updating Analytics.
+Set `ANALYTICS_DESKTOP_ENABLED=true` in `deploy/.env` and redeploy Analytics **before**
+distributing [Desktop builds](../deploy/desktop/README.md). Both editions use the existing
+events and usage endpoints. `client_type` identifies the client; `source` still means agent/subagent.
+Use `/dashboard?client_type=desktop` or add `client_type=desktop&version=1.2.3` to
+`/v1/stats/summary` and `/v1/stats/usage`. The dashboard shows aggregates, not question text.
 
 ## Run locally
 

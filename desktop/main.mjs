@@ -293,6 +293,7 @@ function startAgent(embed) {
 
   const env = buildAgentSpawnEnv(appRoot, agentPort, process.env, {
     packaged: app.isPackaged,
+    appVersion: app.getVersion(),
     resourcesPath: process.resourcesPath,
     workspace,
     appDataDir,

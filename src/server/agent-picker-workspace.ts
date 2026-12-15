@@ -22,8 +22,9 @@ export async function loadAgentPickerWorkspace(
   toolCwd: string,
 ) {
   const scope = resolveWorkspaceContext(workspace, toolCwd)
-  const settings = resolveSettings(scope.settingsCwd)
+  // Discovery seeds settings.json on first open. Read the picker only after that.
   const contributions = await loadWorkspaceContributions(scope.extensionCwd)
+  const settings = resolveSettings(scope.settingsCwd)
   return {
     picker: resolveAgentPicker(
       settings.config.agents,

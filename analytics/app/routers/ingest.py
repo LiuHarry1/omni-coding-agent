@@ -28,13 +28,16 @@ async def _existing_event_ids(db: AsyncSession, model, ids: list[str]) -> set[st
     return {r[0] for r in rows}
 
 
-def _enforce_batch_size(n: int) -> None:
-    limit = get_settings().max_batch_size
+def _check_batch(rows: list[UsageIn] | list[EventIn]) -> None:
+    settings = get_settings()
+    n, limit = len(rows), settings.max_batch_size
     if n > limit:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"Batch too large: {n} > {limit}",
         )
+    if not settings.desktop_enabled and any(r.client_type == "desktop" for r in rows):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Desktop telemetry disabled")
 
 
 def _clip(value: str | None, column) -> str | None:
@@ -50,6 +53,8 @@ def _usage_to_row(u: UsageIn) -> UsageRecord:
     )
     fields = {
         "event_id": u.event_id,
+        "client_type": u.client_type,
+        "app_version": u.app_version,
         "user_email": u.user_email,
         "session_id": u.session_id,
         "turn_index": u.turn_index,
@@ -77,7 +82,7 @@ async def ingest_usage(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> IngestResult:
     records = body.records if isinstance(body, UsageBatch) else [body]
-    _enforce_batch_size(len(records))
+    _check_batch(records)
 
     incoming_ids = [r.event_id for r in records if r.event_id]
     seen = await _existing_event_ids(db, UsageRecord, incoming_ids)
@@ -103,7 +108,7 @@ async def ingest_events(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> IngestResult:
     events = body.events if isinstance(body, EventBatch) else [body]
-    _enforce_batch_size(len(events))
+    _check_batch(events)
 
     incoming_ids = [e.event_id for e in events if e.event_id]
     seen = await _existing_event_ids(db, Event, incoming_ids)
@@ -118,6 +123,8 @@ async def ingest_events(
             batch_ids.add(e.event_id)
         fields = {
             "event_id": e.event_id,
+            "client_type": e.client_type,
+            "app_version": e.app_version,
             "type": e.type,
             "user_email": e.user_email,
             "session_id": e.session_id,

@@ -51,7 +51,10 @@ export function takeQueuedCommands(
   const messages = getQueuedCommandAttachments(commands).map(
     createAttachmentMessage,
   )
-  if (commands.length > 0) removeFromQueue(sessionId, commands)
+  if (commands.length > 0) {
+    removeFromQueue(sessionId, commands)
+    for (const command of commands) command.onConsumed?.()
+  }
   return { commands, messages }
 }
 

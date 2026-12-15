@@ -16,44 +16,61 @@ import json
 
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
+from sqlalchemy import func, select
 
 from ..config import get_settings
 from ..database import AsyncSessionLocal
+from ..models import Event
+from ..schemas import ClientType
 from . import stats
 
 router = APIRouter(tags=["dashboard"])
 
 
-async def _collect_data() -> dict:
+async def _collect_data(client_type: ClientType, version: str | None) -> dict:
     async with AsyncSessionLocal() as db:
-        summary = await stats.summary(db=db)
-        daily = await stats.grouped_usage(db=db, group_by="day", limit=365)
-        by_model = await stats.grouped_usage(db=db, group_by="model", limit=50)
-        users = await stats.per_user(db=db, limit=50)
-        questions = await stats.questions_per_user(db=db, limit=50)
-        q_by_user = {q.user_email: q.questions for q in questions}
-        users_with_questions = [
-            {**u.model_dump(), "questions": q_by_user.get(u.key, 0)} for u in users
-        ]
+        filters = dict(client_type=client_type, version=version)
+        summary = await stats.summary(db=db, **filters)
+        daily = await stats.grouped_usage(db=db, group_by="day", limit=365, **filters)
+        by_model = await stats.grouped_usage(db=db, group_by="model", limit=50, **filters)
+        if client_type == "desktop":
+            # Use the existing leaderboard for versions. Count questions separately
+            # so a multi-step turn still counts once, even with no usage record.
+            versions = await stats.grouped_usage(db=db, group_by="version", limit=1000, client_type="desktop")
+            counts = select(Event.app_version, func.count()).where(
+                Event.client_type == "desktop", Event.type == stats.USER_QUESTION_EVENT
+            ).group_by(Event.app_version)
+            rows = {v.key: v.model_dump() for v in versions}
+            for key, n in await db.execute(counts):
+                rows.setdefault(key, {"key": key})["questions"] = n
+            leaderboard = list(rows.values())
+        else:
+            users = await stats.per_user(db=db, limit=50)
+            questions = await stats.questions_per_user(db=db, limit=50)
+            q_by_user = {q.user_email: q.questions for q in questions}
+            leaderboard = [
+                {**u.model_dump(), "questions": q_by_user.get(u.key, 0)} for u in users
+            ]
         return {
+            **filters,
             "summary": summary.model_dump(),
             "daily": [r.model_dump() for r in daily],
             "by_model": [r.model_dump() for r in by_model],
-            "users": users_with_questions,
-            "questions": [q.model_dump() for q in questions],
+            "leaderboard": leaderboard,
         }
 
 
 @router.get("/dashboard", response_class=HTMLResponse)
-async def dashboard(key: str | None = Query(default=None)) -> HTMLResponse:
+async def dashboard(key: str | None = Query(default=None), client_type: ClientType = "cloud",
+                    version: str | None = None) -> HTMLResponse:
     expected = get_settings().query_api_key
     if expected and key != expected:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Append ?key=<ANALYTICS_QUERY_API_KEY> to view the dashboard",
         )
-    data = await _collect_data()
-    html = _PAGE.replace("__DATA__", json.dumps(data))
+    data = await _collect_data(client_type, version if client_type == "desktop" else None)
+    html = _PAGE.replace("__DATA__", json.dumps(data).replace("<", "\\u003c"))
     return HTMLResponse(content=html)
 
 
@@ -71,6 +88,8 @@ _PAGE = r"""<!doctype html>
   header { padding:20px 28px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:16px; }
   header h1 { font-size:18px; margin:0; font-weight:650; }
   header .sub { color:var(--mut); font-size:13px; }
+  header { flex-wrap:wrap; }
+  select { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px; }
   main { padding:24px 28px; max-width:1200px; margin:0 auto; }
   .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:14px; margin-bottom:24px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
@@ -92,6 +111,8 @@ _PAGE = r"""<!doctype html>
 <body>
 <header>
   <h1>Coding Agent Analytics</h1>
+  <select id="client" aria-label="Client"><option value="cloud">Cloud</option><option value="desktop">Desktop</option></select>
+  <select id="version" aria-label="Version" hidden><option value="">All versions</option></select>
   <span class="sub" id="sub"></span>
 </header>
 <main>
@@ -101,7 +122,7 @@ _PAGE = r"""<!doctype html>
     <div class="panel"><h2>Cost by model</h2><canvas id="modelChart" height="120"></canvas><div id="modelEmpty"></div></div>
   </section>
   <section class="panel">
-    <h2>Top users by cost</h2>
+    <h2 id="ranking">Top users by cost</h2>
     <table id="usersTable"><thead><tr>
       <th>User</th><th class="num">Questions</th><th class="num">LLM calls</th><th class="num">Input</th><th class="num">Output</th><th class="num">Total tokens</th><th class="num">Cost (USD)</th>
     </tr></thead><tbody></tbody></table>
@@ -112,6 +133,26 @@ _PAGE = r"""<!doctype html>
 
 <script>
 const DATA = __DATA__;
+const desktop = DATA.client_type === "desktop";
+const client = document.getElementById("client");
+const version = document.getElementById("version");
+client.value = DATA.client_type;
+if (desktop) {
+  document.getElementById("ranking").textContent = "Usage by version";
+  document.querySelector("#usersTable th").textContent = "Version";
+  version.hidden = false;
+  const versions = new Set(DATA.leaderboard.map(row => row.key));
+  if (DATA.version) versions.add(DATA.version);
+  for (const key of versions) version.add(new Option(key, key));
+  version.value = DATA.version || "";
+}
+client.onchange = version.onchange = event => {
+  const url = new URL(location.href);
+  url.searchParams.set("client_type", client.value);
+  if (event.target === version && version.value) url.searchParams.set("version", version.value);
+  else url.searchParams.delete("version");
+  location.assign(url);
+};
 const nf = new Intl.NumberFormat();
 const cf = (n) => "$" + Number(n).toFixed(4);
 
@@ -122,7 +163,7 @@ function renderCards() {
     ["User questions", nf.format(s.questions ?? 0)],
     ["LLM calls", nf.format(s.calls)],
     ["Sessions", nf.format(s.sessions)],
-    ["Users", nf.format(s.users)],
+    ...(desktop ? [] : [["Users", nf.format(s.users)]]),
     ["Input tokens", nf.format(s.input_tokens)],
     ["Output tokens", nf.format(s.output_tokens)],
     ["Total tokens", nf.format(s.total_tokens)],
@@ -135,16 +176,17 @@ function renderCards() {
 
 function renderUsers() {
   const tb = document.querySelector("#usersTable tbody");
-  if (!DATA.users.length) { document.getElementById("usersEmpty").innerHTML = '<div class="empty">No data yet.</div>'; return; }
-  tb.innerHTML = DATA.users.map(u => `<tr>
-    <td>${u.key}</td>
-    <td class="num">${nf.format(u.questions ?? 0)}</td>
-    <td class="num">${nf.format(u.calls)}</td>
-    <td class="num">${nf.format(u.input_tokens)}</td>
-    <td class="num">${nf.format(u.output_tokens)}</td>
-    <td class="num">${nf.format(u.total_tokens)}</td>
-    <td class="num">${cf(u.cost_usd)}</td>
-  </tr>`).join("");
+  const rows = DATA.leaderboard.filter(row => !DATA.version || row.key === DATA.version);
+  if (!rows.length) { document.getElementById("usersEmpty").textContent = "No data yet."; return; }
+  for (const u of rows) {
+    const row = tb.insertRow();
+    row.insertCell().textContent = u.key;
+    for (const n of [u.questions, u.calls, u.input_tokens, u.output_tokens, u.total_tokens, u.cost_usd]) {
+      const cell = row.insertCell();
+      cell.className = "num";
+      cell.textContent = cell.cellIndex === 6 ? cf(n ?? 0) : nf.format(n ?? 0);
+    }
+  }
 }
 
 function drawCharts() {

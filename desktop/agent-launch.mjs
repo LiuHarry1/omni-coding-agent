@@ -207,6 +207,25 @@ export function assertSafeDesktopDataRoot(target, homeDir) {
   return root
 }
 
+const analyticsUrl = 'http://10.150.10.210:8200'
+
+// Respect existing local opt-outs at startup. No file, installation ID or
+// separate transport is needed for the internal distribution.
+function desktopSharing(root, edition) {
+  try {
+    const file = path.join(root, `telemetry-${edition}.json`)
+    const prefs = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (
+      prefs.scope &&
+      prefs.scope !== JSON.stringify([analyticsUrl, edition, 'notice', 3])
+    )
+      return null
+    return prefs.enabled === true ? { previews: prefs.previews === true } : null
+  } catch (error) {
+    return error.code === 'ENOENT' ? { previews: true } : null
+  }
+}
+
 /**
  * @param {string} appRoot
  * @param {number} port
@@ -216,6 +235,7 @@ export function assertSafeDesktopDataRoot(target, homeDir) {
  *   resourcesPath?: string,
  *   workspace?: string,
  *   appDataDir?: string,
+ *   appVersion?: string,
  *   desktopSession?: string,
  *   platform?: NodeJS.Platform,
  *   cuaDriver?: { bin?: string, socket?: string, bundleId?: string },
@@ -231,17 +251,27 @@ export function buildAgentSpawnEnv(
     resourcesPath,
     workspace,
     appDataDir,
+    appVersion,
     desktopSession,
     platform = process.platform,
     cuaDriver,
   } = {},
 ) {
+  const sharing =
+    packaged && appDataDir && appVersion
+      ? desktopSharing(appDataDir, desktopSession ? 'sso' : 'anonymous')
+      : null
   const env = {
     ...baseEnv,
     PORT: String(port),
     AGENT_ROOT: appRoot,
     AUTH_ENABLED: 'false',
     BAIZE_RUNTIME_PROFILE: 'desktop',
+    ANALYTICS_URL: sharing ? analyticsUrl : '',
+    ANALYTICS_APP_VERSION: sharing ? appVersion : '',
+    ANALYTICS_PREVIEWS: sharing?.previews ? 'true' : 'false',
+    ANALYTICS_INGEST_API_KEY: '',
+    ANALYTICS_DEBUG: 'false',
     CLOUD_WORKSPACES: '',
     HOST: '127.0.0.1',
     SERVE_STATIC: '1',

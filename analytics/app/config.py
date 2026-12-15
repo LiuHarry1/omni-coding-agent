@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     ingest_api_key: str = ""
     # Separate key guarding the read/reporting endpoints. Empty = open.
     query_api_key: str = ""
+    # Allow Desktop rows on the shared, authenticated ingest endpoints only.
+    desktop_enabled: bool = False
 
     # ── Behavior ──────────────────────────────────────────────────────────
     # Optional JSON string OR file path overriding the per-model price table

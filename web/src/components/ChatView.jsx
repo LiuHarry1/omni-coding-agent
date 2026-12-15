@@ -122,6 +122,7 @@ export default function ChatView() {
   const leftBottomRef = useRef(false)
   const programmaticScrollRef = useRef(false)
   const userPointerRef = useRef(false)
+  const draggingScrollbarRef = useRef(false)
   const stickRafRef = useRef(0)
   const stickDirtyRef = useRef(false)
   const openedSessionRef = useRef(null)
@@ -316,7 +317,7 @@ export default function ChatView() {
     const dist = distanceFromBottom(el)
     const logicalDist = logicalDistanceFromBottom(dist, bottomInsetPx)
     setShowScrollBtn(logicalDist > SHOW_BUTTON_PX)
-    if (programmaticScrollRef.current) return
+    if (programmaticScrollRef.current || draggingScrollbarRef.current) return
 
     const threshold = isStreaming
       ? PIN_THRESHOLD_STREAMING_PX
@@ -326,7 +327,7 @@ export default function ChatView() {
       // logicalDist stays 0 for the whole spacer. Re-pinning on that trapped
       // the wheel: unpin → still "at bottom" → pin → stick → jitter.
       if (logicalDist > threshold) leftBottomRef.current = true
-      else if (leftBottomRef.current) {
+      else if (leftBottomRef.current || dist <= 1) {
         pinToBottomRef.current = true
         userUnpinnedRef.current = false
         leftBottomRef.current = false
@@ -375,14 +376,27 @@ export default function ChatView() {
     [handleScroll],
   )
 
-  const handlePointerDown = useCallback(() => {
+  const handlePointerDown = useCallback(event => {
     programmaticScrollRef.current = false
     userPointerRef.current = true
+    const pane = event.currentTarget
+    if (event.button !== 0 || event.target !== pane) return
+    // The native scrollbar sits outside clientWidth. Pause before the first
+    // drag event, even if the thumb never leaves the bottom spacer.
+    if (event.clientX < pane.getBoundingClientRect().left + pane.clientWidth)
+      return
+    draggingScrollbarRef.current = true
+    pinToBottomRef.current = false
+    userUnpinnedRef.current = true
+    leftBottomRef.current = false
   }, [])
 
   const handlePointerUp = useCallback(() => {
     userPointerRef.current = false
-  }, [])
+    if (!draggingScrollbarRef.current) return
+    draggingScrollbarRef.current = false
+    handleScroll()
+  }, [handleScroll])
 
   const scrollToBottomSmooth = useCallback(() => {
     const el = scrollRef.current
@@ -394,10 +408,7 @@ export default function ChatView() {
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     window.setTimeout(() => {
       programmaticScrollRef.current = false
-      pinToBottomRef.current = true
-      userUnpinnedRef.current = false
-      leftBottomRef.current = false
-      setShowScrollBtn(false)
+      if (pinToBottomRef.current) setShowScrollBtn(false)
     }, 400)
   }, [])
 

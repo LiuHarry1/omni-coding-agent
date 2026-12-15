@@ -1,16 +1,40 @@
 """Pydantic request/response models for the public API."""
 from __future__ import annotations
 
+import re
+import unicodedata
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+ClientType = Literal["cloud", "desktop"]
+
+
+class ClientIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    client_type: ClientType = "cloud"
+    app_version: str | None = Field(None, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.+_-]*$")
+    user_email: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def check_row(cls, data):
+        if isinstance(data, dict):
+            # UsageIn has no required fields; an invalid batch must not fall
+            # through the union as a single empty Cloud record.
+            if "records" in data or "events" in data:
+                raise ValueError("Expected one telemetry row")
+            if data.get("client_type") == "desktop":
+                if not data.get("app_version") or data.get("user_email") is not None:
+                    raise ValueError("Desktop requires a version and no account information")
+        return data
 
 
 # ── Ingest: usage ─────────────────────────────────────────────────────────
-class UsageIn(BaseModel):
+class UsageIn(ClientIn):
     """One LLM call/step. Mirrors the agent's `AttachedTokenUsage` + context."""
-
-    model_config = ConfigDict(extra="ignore")
 
     event_id: str | None = Field(
         default=None,
@@ -19,7 +43,6 @@ class UsageIn(BaseModel):
     )
     ts: datetime | None = Field(default=None, description="When the call happened (defaults to now).")
 
-    user_email: str | None = None
     session_id: str | None = None
     turn_index: int | None = None
 
@@ -45,15 +68,33 @@ class UsageBatch(BaseModel):
 
 
 # ── Ingest: generic events ────────────────────────────────────────────────
-class EventIn(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+_SENSITIVE = re.compile(
+    r"[\r\n@:/\\`=]|password|passwd|passphrase|secret|token|credential|bearer|authorization|cookie|"
+    r"private *key|api *key|access *key|verification *code|\b(?:otp|pin|pwd|ssn|key)\b|"
+    r"密码|口令|密钥|秘钥|凭证|令牌|验证码|身份证|银行卡|手机号|邮箱|住址|我叫|"
+    r"\w\.\w|[a-z]{20}|[a-z]\d|\d[a-z]", re.IGNORECASE,
+)
 
+
+class EventIn(ClientIn):
     event_id: str | None = None
     ts: datetime | None = None
     type: str
-    user_email: str | None = None
     session_id: str | None = None
     payload: dict = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_desktop_question(self):
+        if self.client_type == "desktop":
+            preview = self.payload.get("preview", "")
+            if (
+                self.type != "chat.user_message" or self.payload.keys() - {"preview"}
+                or not isinstance(preview, str) or len(preview) > 200
+                or _SENSITIVE.search(unicodedata.normalize("NFKC", preview))
+                or sum(c.isdigit() for c in preview) >= 4
+            ):
+                raise ValueError("Expected a screened Desktop question preview")
+        return self
 
 
 class EventBatch(BaseModel):

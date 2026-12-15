@@ -38,6 +38,8 @@ export type QueuedCommand = {
   /** System-generated rather than typed by the user. */
   isMeta?: boolean
   origin?: MessageOrigin
+  /** Runs only when a loop takes this command, not on cancellation or discard. */
+  onConsumed?: () => void
 }
 
 type QueueListener = (sessionId: string) => void

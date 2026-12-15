@@ -30,15 +30,26 @@
   contain-intrinsic-size: none;
 }
 
+/* Keep the full gutter draggable. Only the painted thumb changes on hover. */
 .chat-view::-webkit-scrollbar {
-  width: 6px;
+  width: 14px;
 }
 .chat-view::-webkit-scrollbar-track {
   background: transparent;
 }
 .chat-view::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 3px;
+  min-height: 36px;
+  border-inline: 4px solid transparent;
+  border-radius: 7px;
+  background: var(--text-tier-4) padding-box;
+}
+.chat-view::-webkit-scrollbar-thumb:hover,
+.chat-view::-webkit-scrollbar-thumb:active {
+  border-inline-width: 2px;
+  background-color: var(--text-tier-3);
+}
+.chat-view::-webkit-scrollbar-thumb:active {
+  background-color: var(--text-tier-2);
 }
 
 .messages {

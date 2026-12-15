@@ -15,6 +15,8 @@ import { randomUUID } from 'crypto'
 import type { IncomingMessage, ServerResponse } from 'http'
 import type { AuthedRequest } from '../auth/identity.js'
 import { readBody, sendJSON } from '../http.js'
+import { desktopRuntime } from '../desktop-telemetry.js'
+import { reportUserQuestion } from '../telemetry.js'
 import { canAccessSession, getSession } from '../session.js'
 import { isTurnActive } from '../../session/store.js'
 import {
@@ -117,7 +119,12 @@ export async function handleSessionQueue(
     })
     return true
   }
-  enqueue(sessionId, { value: message, mode: 'prompt', uuid: id })
+  const command: QueuedCommand = { value: message, mode: 'prompt', uuid: id }
+  if (desktopRuntime) {
+    // Unconsumed prompts may be resubmitted through /chat.
+    command.onConsumed = () => reportUserQuestion({ sessionId }, 0, message)
+  }
+  enqueue(sessionId, command)
   sendJSON(res, 202, { queued: true, id })
   return true
 }

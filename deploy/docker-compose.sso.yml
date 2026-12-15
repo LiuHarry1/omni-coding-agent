@@ -76,6 +76,7 @@ services:
     ports:
       - "${ANALYTICS_PORT:-8200}:8200"
     environment:
+      ANALYTICS_DESKTOP_ENABLED: "${ANALYTICS_DESKTOP_ENABLED:-false}"
       MYSQL_HOST: '${MYSQL_HOST:-localhost}'
       MYSQL_PORT: '${MYSQL_PORT:-3306}'
       MYSQL_USER: '${MYSQL_USER:-root}'

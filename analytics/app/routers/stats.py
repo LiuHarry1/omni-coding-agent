@@ -15,24 +15,28 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from ..database import engine, get_db
 from ..models import Event, UsageRecord
-from ..schemas import GroupedUsageRow, SessionRollup, UsageSummary, UserQuestionRow
+from ..schemas import ClientType, GroupedUsageRow, SessionRollup, UsageSummary, UserQuestionRow
 from ..security import require_query_key
 
 router = APIRouter(prefix="/v1/stats", tags=["stats"], dependencies=[Depends(require_query_key)])
 
-GroupBy = Literal["day", "model", "user", "provider"]
+GroupBy = Literal["day", "model", "user", "provider", "version"]
 
 # Agent reports one event per user chat POST (see server/telemetry.ts).
 USER_QUESTION_EVENT = "chat.user_message"
 
 
-def _apply_filters(stmt, start: datetime | None, end: datetime | None, user: str | None):
+def _apply_filters(stmt, start, end, user, client_type: ClientType = "cloud",
+                   version: str | None = None, table=UsageRecord):
+    stmt = stmt.where(table.client_type == client_type)
+    if version is not None:
+        stmt = stmt.where(table.app_version == version)
     if start is not None:
-        stmt = stmt.where(UsageRecord.ts >= start)
+        stmt = stmt.where(table.ts >= start)
     if end is not None:
-        stmt = stmt.where(UsageRecord.ts <= end)
+        stmt = stmt.where(table.ts <= end)
     if user is not None:
-        stmt = stmt.where(UsageRecord.user_email == user)
+        stmt = stmt.where(table.user_email == user)
     return stmt
 
 
@@ -54,17 +58,9 @@ def _group_column(group_by: GroupBy) -> ColumnElement:
         return func.coalesce(UsageRecord.user_email, "anonymous")
     if group_by == "provider":
         return func.coalesce(UsageRecord.provider, "unknown")
+    if group_by == "version":
+        return func.coalesce(UsageRecord.app_version, "unknown")
     return _day_bucket()
-
-
-def _apply_event_filters(stmt, start: datetime | None, end: datetime | None, user: str | None):
-    if start is not None:
-        stmt = stmt.where(Event.ts >= start)
-    if end is not None:
-        stmt = stmt.where(Event.ts <= end)
-    if user is not None:
-        stmt = stmt.where(Event.user_email == user)
-    return stmt
 
 
 async def _count_questions(
@@ -72,9 +68,11 @@ async def _count_questions(
     start: datetime | None = None,
     end: datetime | None = None,
     user: str | None = None,
+    client_type: ClientType = "cloud",
+    version: str | None = None,
 ) -> int:
     stmt = select(func.count(Event.id)).where(Event.type == USER_QUESTION_EVENT)
-    stmt = _apply_event_filters(stmt, start, end, user)
+    stmt = _apply_filters(stmt, start, end, user, client_type, version, Event)
     return int((await db.execute(stmt)).scalar_one())
 
 
@@ -84,6 +82,8 @@ async def summary(
     start: datetime | None = None,
     end: datetime | None = None,
     user: str | None = None,
+    client_type: ClientType = "cloud",
+    version: str | None = None,
 ) -> UsageSummary:
     stmt = select(
         func.count(UsageRecord.id),
@@ -96,9 +96,9 @@ async def summary(
         func.coalesce(func.sum(UsageRecord.total_tokens), 0),
         func.coalesce(func.sum(UsageRecord.cost_usd), 0.0),
     )
-    stmt = _apply_filters(stmt, start, end, user)
+    stmt = _apply_filters(stmt, start, end, user, client_type, version)
     row = (await db.execute(stmt)).one()
-    questions = await _count_questions(db, start, end, user)
+    questions = await _count_questions(db, start, end, user, client_type, version)
     return UsageSummary(
         calls=row[0],
         sessions=row[1],
@@ -121,7 +121,11 @@ async def grouped_usage(
     end: datetime | None = None,
     user: str | None = None,
     limit: int = Query(default=100, le=1000),
+    client_type: ClientType = "cloud",
+    version: str | None = None,
 ) -> list[GroupedUsageRow]:
+    if client_type == "desktop" and group_by == "user":
+        return []
     key = _group_column(group_by)
     stmt = select(
         key.label("key"),
@@ -131,7 +135,8 @@ async def grouped_usage(
         func.coalesce(func.sum(UsageRecord.total_tokens), 0),
         func.coalesce(func.sum(UsageRecord.cost_usd), 0.0),
     )
-    stmt = _apply_filters(stmt, start, end, user).group_by(key).order_by(key).limit(limit)
+    stmt = _apply_filters(stmt, start, end, user, client_type, version)
+    stmt = stmt.group_by(key).order_by(key).limit(limit)
     rows = (await db.execute(stmt)).all()
     return [
         GroupedUsageRow(
@@ -152,8 +157,11 @@ async def per_user(
     start: datetime | None = None,
     end: datetime | None = None,
     limit: int = Query(default=100, le=1000),
+    client_type: ClientType = "cloud",
 ) -> list[GroupedUsageRow]:
     """Leaderboard: usage + cost per user, highest cost first."""
+    if client_type == "desktop":
+        return []
     key = func.coalesce(UsageRecord.user_email, "anonymous")
     cost = func.coalesce(func.sum(UsageRecord.cost_usd), 0.0)
     stmt = select(
@@ -186,7 +194,10 @@ async def sessions(
     start: datetime | None = None,
     end: datetime | None = None,
     limit: int = Query(default=100, le=1000),
+    client_type: ClientType = "cloud",
 ) -> list[SessionRollup]:
+    if client_type == "desktop":
+        return []
     stmt = select(
         UsageRecord.session_id,
         func.max(UsageRecord.user_email),
@@ -223,8 +234,11 @@ async def questions_per_user(
     start: datetime | None = None,
     end: datetime | None = None,
     limit: int = Query(default=100, le=1000),
+    client_type: ClientType = "cloud",
 ) -> list[UserQuestionRow]:
     """Per-user count of chat messages sent (questions asked)."""
+    if client_type == "desktop":
+        return []
     key = func.coalesce(Event.user_email, "anonymous")
     count = func.count(Event.id)
     stmt = (
@@ -234,6 +248,6 @@ async def questions_per_user(
         .order_by(count.desc())
         .limit(limit)
     )
-    stmt = _apply_event_filters(stmt, start, end, None)
+    stmt = _apply_filters(stmt, start, end, None, table=Event)
     rows = (await db.execute(stmt)).all()
     return [UserQuestionRow(user_email=str(r[0]), questions=r[1]) for r in rows]
