@@ -155,14 +155,25 @@ export function clearTokenUsages(messages: Message[]): void {
  * so add; otherwise assume cached ⊆ input. Also never trust a `totalTokens`
  * smaller than the parts we can see.
  */
-function tokenCountFromUsage(u: AttachedTokenUsage): number {
+function tokenCountFromUsage(u: AttachedTokenUsage): number | undefined {
   const input = u.inputTokens ?? 0
   const output = u.outputTokens ?? 0
-  const cached = u.cachedInputTokens ?? 0
+  const read = u.cachedInputTokens ?? 0
+  const write = u.cacheWriteTokens ?? 0
+  const total = u.totalTokens ?? 0
+  if (
+    ![input, read, write, output, total].every(
+      n => Number.isFinite(n) && n >= 0,
+    )
+  ) {
+    return undefined
+  }
+  // An output-only report can have a positive total even though it tells
+  // us nothing about the size of the prompt. Cache-only input is valid.
+  const cached = read + write
   const inputWithCache = cached > input ? input + cached : input
-  const fromParts = inputWithCache + output
-  const total = typeof u.totalTokens === 'number' ? u.totalTokens : 0
-  return Math.max(total, fromParts)
+  if (inputWithCache === 0) return undefined
+  return Math.max(total, inputWithCache + output)
 }
 
 // ── Hybrid counting (real + estimate) ───────────────────
@@ -182,7 +193,7 @@ function padEstimate(tokens: number): number {
 
 /**
  * Canonical token-count for threshold checks:
- *   1. Walk backward to the most recent assistant with cached usage.
+ *   1. Walk backward to the most recent assistant with valid input usage.
  *   2. Handle parallel tool calls: if multiple assistant messages share
  *      the same step (consecutive assistants before the next user msg),
  *      anchor at the first one so interleaved tool_results are estimated.
@@ -217,6 +228,8 @@ export function tokenCountWithEstimation(messages: Message[]): {
   for (let i = active.length - 1; i >= usageFloor; i--) {
     const usage = readTokenUsage(active[i])
     if (!usage) continue
+    const realBaseline = tokenCountFromUsage(usage)
+    if (realBaseline === undefined) continue
 
     // Walk back past sibling assistant messages from the same API round
     // (parallel tool calls produce multiple assistant records with usage
@@ -249,7 +262,6 @@ export function tokenCountWithEstimation(messages: Message[]): {
       // tool messages between assistants: keep walking
     }
 
-    const realBaseline = tokenCountFromUsage(usage)
     let estimatedDelta = 0
     for (let j = anchor + 1; j < active.length; j++) {
       if (j === i) continue // skip the usage-bearing message itself

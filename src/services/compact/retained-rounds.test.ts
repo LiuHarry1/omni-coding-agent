@@ -127,6 +127,23 @@ describe('automatic compaction by API round', () => {
     },
   )
 
+  it('still compacts when the latest usage reports zero input tokens', async () => {
+    const { compact, inputs } = fixture()
+    const earlier = reply('earlier')
+    const last = reply('latest')
+    attachTokenUsage(earlier, { inputTokens: 116_900, outputTokens: 30 })
+    attachTokenUsage(last, { inputTokens: 0, outputTokens: 2, totalTokens: 2 })
+    const outcome = await compact([
+      prompt(),
+      earlier,
+      { role: 'user', content: 'abcdefgh'.repeat(500) },
+      last,
+    ])
+    expect(outcome.source).toBe('full')
+    expect(inputs).toHaveLength(1)
+    expect(outcome.messages.at(-1)).toBe(last)
+  })
+
   it('keeps interleaved chunks, all parallel results and pending images through reload and another compact', async () => {
     vi.stubEnv('COMPACT_MICRO_KEEP', '1')
     const { compact, inputs, provider } = fixture()
@@ -142,6 +159,10 @@ describe('automatic compaction by API round', () => {
     expect(outcome.source).toBe('full')
     expect(inputs[0]).not.toMatch(/payload-|screenshot|Only change CSS/)
     expect(outcome.appendMessages).toHaveLength(2)
+    expect(JSON.stringify(outcome.appendMessages)).toContain(
+      '<tools-used-before-summary>Read</tools-used-before-summary>',
+    )
+    expect(JSON.stringify(outcome.appendMessages)).toContain('kept verbatim')
     const active = applyCompactOutcome(history, outcome, [])
     expect(active.slice(2)).toEqual(tail)
     const replay = getMessagesAfterCompactBoundary(
@@ -164,14 +185,78 @@ describe('automatic compaction by API round', () => {
     expect(inputs[1]).toContain('Only change CSS')
   })
 
-  it('does not create a summary or trip the refill breaker for a sole reply below the hard limit', async () => {
+  it.each([1, 2, 3])(
+    'selects the right suffix after %i completed tool rounds',
+    async turns => {
+      const { compact, inputs } = fixture()
+      const tracking = createAutoCompactTracking()
+      tracking.turnsSinceCompact = turns
+      const pair = reads('latest', 'a', 'b')
+      attachTokenUsage(pair[0]!, { inputTokens: 120_000 })
+      const pending = upload()
+      const result = await compact([prompt(), reply('old'), ...pair, pending], {
+        tracking,
+      })
+      expect(result.source).toBe('full')
+      expect(inputs[0]).not.toContain('Only change CSS')
+      expect(result.messages.slice(2)).toEqual(
+        turns < 3 ? [pending] : [...pair, pending],
+      )
+      expect(inputs[0]?.includes('payload-b')).toBe(turns < 3)
+      expect(tracking.consecutiveRapidRefills).toBe(turns < 3 ? 1 : 0)
+    },
+  )
+
+  it('absorbs a sole reply on rapid refill but keeps it on a first ordinary compact', async () => {
+    const { compact, inputs } = fixture()
+    const tracking = createAutoCompactTracking()
+    const last = reply('only')
+    attachTokenUsage(last, { inputTokens: 120_000 })
+    const history = [prompt(), last]
+    expect((await compact(history, { tracking })).source).toBe('none')
+    tracking.turnsSinceCompact = 1
+    const result = await compact(history, { tracking })
+    expect(result.source).toBe('full')
+    expect(result.messages).toEqual(result.appendMessages)
+    expect(inputs[0]).toContain('only')
+  })
+
+  it('protects the latest round with a queue delivery or at the blocking limit', async () => {
+    for (const queued of [true, false]) {
+      const { compact, inputs } = fixture()
+      const tracking = createAutoCompactTracking()
+      tracking.turnsSinceCompact = 1
+      const tail = reads('latest', 'a')
+      attachTokenUsage(tail[0]!, { inputTokens: queued ? 120_000 : 177_000 })
+      if (queued)
+        tail.push(
+          createAttachmentMessage({
+            type: 'queued_command',
+            commandMode: 'prompt',
+            prompt: 'also fix b.ts',
+          }),
+        )
+      const result = await compact([prompt(), reply('older'), ...tail], {
+        tracking,
+      })
+      expect(result.messages.slice(2)).toEqual(tail)
+      expect(inputs[0]).not.toMatch(/payload-a|also fix b.ts/)
+    }
+  })
+
+  it('does not trip the refill breaker when a sole round has a queued command', async () => {
     const { compact, inputs } = fixture()
     const tracking = createAutoCompactTracking()
     tracking.turnsSinceCompact = 1
     tracking.consecutiveRapidRefills = 2
     const last = reply('only')
-    attachTokenUsage(last, { inputTokens: 176_999 })
-    const outcome = await compact([prompt(), last], { tracking })
+    attachTokenUsage(last, { inputTokens: 120_000 })
+    const queued = createAttachmentMessage({
+      type: 'queued_command',
+      commandMode: 'prompt',
+      prompt: 'continue',
+    })
+    const outcome = await compact([prompt(), last, queued], { tracking })
     expect(outcome.source).toBe('none')
     expect(outcome.rapidRefillBreakerTripped).toBeUndefined()
     expect(inputs).toHaveLength(0)

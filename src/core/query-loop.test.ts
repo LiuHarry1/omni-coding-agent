@@ -1209,6 +1209,33 @@ describe('query loop: queued commands', () => {
     expect(getCommandQueue(SESSION)).toEqual([])
   })
 
+  it('only acknowledges prompts with a normal follow-up step, never a forced report', async () => {
+    const h = createQueryHarness({ ...mainThread, maxSteps: 2 })
+    const first = vi.fn()
+    const last = vi.fn()
+    h.scriptSteps([toolStep('Read'), toolStep('Edit')], index => {
+      enqueue(SESSION, {
+        mode: 'prompt',
+        uuid: `q${index}`,
+        value: index === 0 ? 'edit a.ts' : 'also edit b.ts',
+        onConsumed: index === 0 ? first : last,
+      })
+    })
+    h.deps.forceFinalAnswerOnMaxSteps.mockResolvedValue('Summary so far.')
+    const result = await query(h.options)
+
+    expect(result.reason).toBe('max_steps')
+    expect(first).toHaveBeenCalledOnce()
+    expect(last).not.toHaveBeenCalled()
+    expect(queuedAttachments(result.messages)).toMatchObject([
+      { source_uuid: 'q0' },
+    ])
+    expect(queuedEvents(h.events)).toMatchObject([{ command_uuid: 'q0' }])
+    expect(getCommandQueue(SESSION)).toMatchObject([
+      { uuid: 'q1', value: 'also edit b.ts' },
+    ])
+  })
+
   it('leaves a message in the queue when the turn ends without another tool round', async () => {
     const h = createQueryHarness(mainThread)
     h.scriptSteps([{ text: 'Done.' }], () => {

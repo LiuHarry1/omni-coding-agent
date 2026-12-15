@@ -26,11 +26,7 @@ import {
   buildPostCompactAttachmentMessages,
   type CompactEnrichment,
 } from './post-compact-attachments.js'
-import {
-  extractRecentlyReadFiles,
-  restoreRecentFiles,
-  type FileRestoreConfig,
-} from './fileRestore.js'
+import { compactFileSection, type FileRestoreConfig } from './fileRestore.js'
 import {
   ensureMessageUuid,
   ensureMessageUuids,
@@ -392,21 +388,24 @@ export async function compactConversation(
 
   const messagesToKeep = sliceMessagesToKeep(messages, end)
   ensureMessageUuids(messagesToKeep)
-  const recentFiles = ctx.skipFileRestore
-    ? []
-    : extractRecentlyReadFiles(messages)
-  const fileSection = restoreRecentFiles(
-    recentFiles,
-    ctx.cwd,
-    ctx.fileRestore,
-    messagesToKeep,
-  )
-  const summaryMessages = buildPostCompactMessages(
-    summary,
+  const fileSection = ctx.skipFileRestore
+    ? ''
+    : compactFileSection(
+        messages,
+        ctx.cwd,
+        ctx.fileRestore,
+        messagesToKeep,
+        ctx.trigger,
+      )
+  const content = formatCompactSummaryMessage(summary, {
+    history: messages,
     fileSection,
-    ctx.todos,
-    messagesToKeep.length > 0,
-  )
+    todos: ctx.todos,
+    recentMessagesPreserved: messagesToKeep.length > 0,
+  })
+  const summaryMessages = [
+    ensureMessageUuid(createUserMessage(content, { isCompactSummary: true })),
+  ]
   const attachmentMessages = ctx.enrichment
     ? await buildPostCompactAttachmentMessages(ctx.cwd, ctx.enrichment)
     : []
@@ -544,30 +543,6 @@ async function generateSummaryFallback(
     ],
   })
   return result.text
-}
-
-// ── Post-compact message construction ───────────────────
-
-function buildPostCompactMessages(
-  summary: string,
-  fileSection: string,
-  todos: TodoItem[],
-  recentMessagesPreserved: boolean,
-): Message[] {
-  let body = summary
-  if (fileSection) {
-    body += `\n\n${fileSection}`
-  }
-  if (todos.length > 0) {
-    const todoLines = todos.map(t => `- [${t.status}] ${t.id}: ${t.content}`)
-    body += `\n\n## Active Todo List\nUpdate via todo_write(merge=true) as you complete items:\n${todoLines.join('\n')}`
-  }
-  const content = formatCompactSummaryMessage(body, {
-    recentMessagesPreserved,
-  })
-  return [
-    ensureMessageUuid(createUserMessage(content, { isCompactSummary: true })),
-  ]
 }
 
 // ── Format compact summary (strip analysis scratchpad) ──

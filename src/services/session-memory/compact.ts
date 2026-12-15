@@ -4,7 +4,7 @@ import type {
   SessionMemoryConfig,
   TodoItem,
 } from '../../core/types.js'
-import { ensureMessageUuid } from './messageUuid.js'
+import { ensureMessageUuid, findMessageIndexByUuid } from './messageUuid.js'
 import {
   calculateMessagesToKeepIndex,
   sliceMessagesToKeep,
@@ -38,6 +38,8 @@ export async function trySessionMemoryCompaction(input: {
   autoCompactThreshold?: number
   /** A token budget may keep more history, but never trim the protected round. */
   latestKeepStart?: number
+  /** A rapid refill needs notes covering the entire prefix, including the latest reply. */
+  absorbLatest?: boolean
   attachmentMessages?: Message[]
   todos?: TodoItem[]
   /**
@@ -86,42 +88,43 @@ export async function trySessionMemoryCompaction(input: {
     return null
   }
   const lastSummarizedMessageId = state.lastSummarizedMessageId
-  const budgetStart = calculateMessagesToKeepIndex(
-    messages,
-    lastSummarizedMessageId,
-    {
-      minTokens: config.compactMinTokens,
-      maxTokens: config.compactMaxTokens,
-      minTextMessages: config.compactMinTextMessages,
-    },
-  )
-  // Cursor set but message gone → cannot trust boundary; fall back to full.
-  if (budgetStart < 0) return null
-  const startIndex = Math.min(
-    budgetStart,
-    input.latestKeepStart ?? messages.length,
-  )
+  let startIndex = input.latestKeepStart ?? messages.length
+  if (input.absorbLatest) {
+    // Stale notes must not silently replace a tool result they never saw.
+    if (
+      !lastSummarizedMessageId ||
+      findMessageIndexByUuid(messages, lastSummarizedMessageId) < startIndex - 1
+    ) {
+      return null
+    }
+  } else {
+    const budgetStart = calculateMessagesToKeepIndex(
+      messages,
+      lastSummarizedMessageId,
+      {
+        minTokens: config.compactMinTokens,
+        maxTokens: config.compactMaxTokens,
+        minTextMessages: config.compactMinTextMessages,
+      },
+    )
+    // Cursor set but message gone → cannot trust boundary; fall back to full.
+    if (budgetStart < 0) return null
+    startIndex = Math.min(budgetStart, startIndex)
+  }
 
   const messagesToKeep = sliceMessagesToKeep(messages, startIndex)
   const { truncatedContent, wasTruncated } =
     truncateSessionMemoryForCompact(raw)
 
-  let summaryBody = truncatedContent
   const fileSection =
     typeof input.fileSection === 'function'
       ? input.fileSection(messagesToKeep)
       : input.fileSection
-  if (fileSection) {
-    summaryBody += `\n\n${fileSection}`
-  }
-  const todos = input.todos ?? []
-  if (todos.length > 0) {
-    const todoLines = todos.map(t => `- [${t.status}] ${t.id}: ${t.content}`)
-    summaryBody += `\n\n## Active Todo List\nUpdate via todo_write(merge=true) as you complete items:\n${todoLines.join('\n')}`
-  }
-
-  const content = formatCompactSummaryMessage(summaryBody, {
-    recentMessagesPreserved: true,
+  const content = formatCompactSummaryMessage(truncatedContent, {
+    history: messages,
+    fileSection,
+    todos: input.todos,
+    recentMessagesPreserved: messagesToKeep.length > 0,
     memoryPath: wasTruncated ? memoryPath : undefined,
   })
 

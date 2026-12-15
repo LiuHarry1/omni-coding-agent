@@ -33,7 +33,7 @@ import {
   type CompactEnrichment,
 } from './compact.js'
 import { buildPostCompactAttachmentMessages } from './post-compact-attachments.js'
-import { extractRecentlyReadFiles, restoreRecentFiles } from './fileRestore.js'
+import { compactFileSection } from './fileRestore.js'
 import {
   autoCompactKeepStart,
   latestApiRoundStart,
@@ -354,7 +354,12 @@ async function compactMessages(
   if (opts.readFileState && !aggressive && (force || tokens >= triggerAt)) {
     localPaths = new Set()
     for (const [file, entry] of opts.readFileState) {
-      if (!entry.environmentId && entry.contentHash) localPaths.add(file)
+      if (
+        !entry.environmentId &&
+        (entry.contentHash || opts.trigger === 'manual')
+      ) {
+        localPaths.add(file)
+      }
     }
   }
   if (shouldMicro) {
@@ -392,18 +397,6 @@ async function compactMessages(
     return afterMicro(messages, working)
   }
 
-  // Micro only replaces payloads, so the same indices apply. A lone reply
-  // below the hard limit isn't a failed summary or a rapid refill.
-  const keepStart =
-    latest === undefined
-      ? undefined
-      : autoCompactKeepStart(
-          working,
-          latest,
-          aggressive || tokens >= blockingLimit,
-        )
-  if (keepStart === null) return afterMicro(messages, working)
-
   // Only a request that still needs a summary after micro-compaction counts.
   // Commit the new streak only on success, never on a failed or empty summary.
   const rapidRefills =
@@ -411,6 +404,18 @@ async function compactMessages(
     tracking.turnsSinceCompact < RAPID_REFILL_TURNS
       ? tracking.consecutiveRapidRefills + 1
       : 0
+  const level =
+    aggressive || tokens >= blockingLimit
+      ? 'blocked'
+      : rapidRefills > 0
+        ? 'rapid_refill'
+        : 'compact'
+  const keepStart =
+    latest === undefined
+      ? undefined
+      : autoCompactKeepStart(working, latest, level)
+  if (keepStart === null) return afterMicro(messages, working)
+
   if (rapidRefills >= MAX_CONSECUTIVE_RAPID_REFILLS) {
     return { ...afterMicro(messages, working), rapidRefillBreakerTripped: true }
   }
@@ -466,12 +471,7 @@ async function compactMessages(
   const buildFileSection = (preserved: readonly Message[]): string =>
     skipFileRestore
       ? ''
-      : restoreRecentFiles(
-          extractRecentlyReadFiles(working),
-          cwd,
-          fileRestore,
-          preserved,
-        )
+      : compactFileSection(working, cwd, fileRestore, preserved, opts.trigger)
 
   const attachmentMessages = opts.enrichment
     ? await buildPostCompactAttachmentMessages(cwd, opts.enrichment)
@@ -488,6 +488,11 @@ async function compactMessages(
         config: smConfig,
         autoCompactThreshold: force || aggressive ? undefined : triggerAt,
         latestKeepStart: keepStart,
+        absorbLatest:
+          level === 'rapid_refill' &&
+          latest !== undefined &&
+          keepStart !== undefined &&
+          keepStart > latest,
         attachmentMessages,
         todos: currentTodos,
         fileSection: buildFileSection,

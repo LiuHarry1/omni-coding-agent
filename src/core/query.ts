@@ -927,7 +927,11 @@ Do not reply with a summary or status update only -- call TodoWrite, Write, Edit
       // host has no queue processor to answer them then. The main agent
       // takes what is addressed to nobody, a subagent only what is
       // addressed to it.
-      const drainsQueue = toolUseContext !== undefined || opts.agentId
+      // A forced final report cannot act on a new request. Leave it
+      // unacknowledged so the host can deliver it on the next normal turn.
+      const drainsQueue =
+        nextStep.turnCount <= stepLimit &&
+        (toolUseContext !== undefined || opts.agentId)
       if (sessionId && drainsQueue && !abortSignal?.aborted) {
         const { commands: queuedCommands, messages: queuedMessages } =
           takeQueuedCommands(sessionId, opts.agentId)

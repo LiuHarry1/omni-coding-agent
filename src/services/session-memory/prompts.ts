@@ -3,6 +3,7 @@
  */
 import * as fs from 'fs'
 import * as path from 'path'
+import { isRoleMessage, type Message, type TodoItem } from '../../core/types.js'
 import { getAppDirName, getUserAppDir } from '../../utils/app-dir.js'
 import { DEFAULT_SESSION_MEMORY_TEMPLATE } from './template.js'
 
@@ -186,22 +187,74 @@ Your ONLY job is to update the session notes markdown file using the Edit tool, 
 - Do not modify section headers or italic _section description_ lines.
 - Make all needed Edit calls, then end the turn.`
 
+const summaryIntro =
+  'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.'
+const toolHeader = `${summaryIntro}\n\n<system-reminder>\n<tools-used-before-summary>`
+const preservedNote =
+  'The messages after this summary are the most recent messages from before compaction, kept verbatim. The summary was written without seeing them, so something it says has not happened yet may already have happened in them.'
+
+// Use actual calls (including the retained round) and only the fixed header
+// on a prior compact summary. Never infer tool use from conversation prose.
+function compactToolNames(history: readonly Message[]): string {
+  const names = new Set<string>()
+  function add(raw: string) {
+    const name = raw.trim()
+    if (name)
+      names.add(
+        /^[A-Za-z0-9_.:-]{1,256}$/.test(name)
+          ? name
+          : 'unreadable-tools-used-before-summary',
+      )
+  }
+  for (const m of history) {
+    if (!isRoleMessage(m)) continue
+    if (m.role === 'assistant') {
+      for (const part of m.content) {
+        if (part.type === 'tool-call' && typeof part.toolName === 'string')
+          add(part.toolName)
+      }
+    } else if (m.role === 'user' && m.isCompactSummary) {
+      const text =
+        typeof m.content === 'string'
+          ? m.content
+          : m.content.find(p => p.type === 'text')?.text
+      if (!text?.startsWith(toolHeader)) continue
+      const prior =
+        /^([^<\n]*)<\/tools-used-before-summary>\n<\/system-reminder>/.exec(
+          text.slice(toolHeader.length),
+        )
+      prior?.[1]?.split(',').forEach(add)
+    }
+  }
+  return [...names].sort().join(', ')
+}
+
 export function formatCompactSummaryMessage(
   summary: string,
-  opts?: { recentMessagesPreserved?: boolean; memoryPath?: string },
+  opts: {
+    history: readonly Message[]
+    recentMessagesPreserved: boolean
+    memoryPath?: string
+    fileSection?: string
+    todos?: TodoItem[]
+  },
 ): string {
-  let text = `This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.
-
-${summary.trim()}`
-
-  if (opts?.recentMessagesPreserved) {
-    text += `\n\nRecent messages are preserved verbatim.`
+  const body = summary
+    .trim()
+    .replace(/<(?=\s*\/?\s*tools-used-before-summary\b)/gi, '&lt;')
+  let text = `${toolHeader}${compactToolNames(opts.history)}</tools-used-before-summary>\n</system-reminder>\n${body}`
+  if (opts.fileSection) text += `\n\n${opts.fileSection}`
+  if (opts.todos?.length) {
+    const todoLines = opts.todos.map(
+      t => `- [${t.status}] ${t.id}: ${t.content}`,
+    )
+    text += `\n\n## Active Todo List\nUpdate via todo_write(merge=true) as you complete items:\n${todoLines.join('\n')}`
   }
-  if (opts?.memoryPath) {
+  if (opts.memoryPath) {
     text += `\n\nFull session memory (if truncated above): ${opts.memoryPath}`
   }
   text += `\n\nContinue from where you left off without asking questions. Resume directly — do not acknowledge the summary, do not recap what was happening. Pick up the last task as if the break never happened.`
-  return text
+  return opts.recentMessagesPreserved ? `${text}\n\n${preservedNote}` : text
 }
 
 export function truncateSessionMemoryForCompact(content: string): {

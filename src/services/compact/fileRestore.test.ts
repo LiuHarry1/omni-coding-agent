@@ -13,6 +13,7 @@ import { contentHash, FILE_CHANGED } from '../../utils/read/file-version.js'
 import {
   editConflict,
   recordReadInState,
+  recordWriteInState,
   shouldDedupRead,
 } from '../../utils/read/read-file-state.js'
 import type { ReadFileState } from '../../utils/read/types.js'
@@ -22,7 +23,9 @@ import {
   getSessionMemoryDir,
   getSessionMemoryPath,
 } from '../session-memory/paths.js'
-import { compactIfNeeded } from './autoCompact.js'
+import { getSessionMemoryState } from '../session-memory/state.js'
+import { compactIfNeeded, type CompactOptions } from './autoCompact.js'
+import { attachTokenUsage } from './tokens.js'
 
 describe('read snapshots after compaction', () => {
   let cwd: string
@@ -85,6 +88,7 @@ describe('read snapshots after compaction', () => {
   function compact(
     runAgent = async () => '<summary>Done</summary>',
     force = true,
+    options: Pick<CompactOptions, 'trigger' | 'tracking'> = {},
   ) {
     return compactIfNeeded(
       messages,
@@ -95,6 +99,7 @@ describe('read snapshots after compaction', () => {
       [],
       {
         force,
+        ...options,
         readFileState: state,
         sessionMemory: {
           ...DEFAULTS.sessionMemory,
@@ -167,6 +172,94 @@ describe('read snapshots after compaction', () => {
     },
   )
 
+  it.each(['full', 'session_memory'])(
+    'manual %s names files without restoring contents or granting Write',
+    async source => {
+      const file = read('app.ts', 'original file body')
+      fs.writeFileSync(file, 'current file body')
+      const changed = join(cwd, 'edited.ts')
+      fs.writeFileSync(changed, 'edited file body')
+      recordWriteInState(state, changed, 'edited file body')
+      messages.push(
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'edit',
+              toolName: 'Edit',
+              input: { file_path: changed },
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'edit',
+              toolName: 'Edit',
+              output: { type: 'text', value: 'success' },
+            },
+          ],
+        },
+      )
+      messages.push({ role: 'user', content: 'continue' })
+      if (source === 'session_memory') {
+        fs.mkdirSync(getSessionMemoryDir(id), { recursive: true })
+        fs.writeFileSync(getSessionMemoryPath(id), 'Working on layout')
+      }
+
+      const result = await compact(undefined, true, { trigger: 'manual' })
+      expect(result.source).toBe(source)
+      const summary = JSON.stringify(result.appendMessages)
+      expect(summary).toContain('app.ts')
+      expect(summary).toContain('edited.ts')
+      expect(summary).toContain('use Read')
+      expect(summary).toContain(
+        '<tools-used-before-summary>Edit, Read</tools-used-before-summary>',
+      )
+      expect(summary).not.toMatch(/file body|Restored File Contents/)
+      expect(state.size).toBe(0)
+      expect(
+        await write.validateInput!(
+          { file_path: file, content: 'new' },
+          { cwd, context },
+        ),
+      ).toMatchObject({ result: false })
+      const next = await executeOneTool(
+        { toolCallId: 'again', toolName: 'Read', input: { file_path: file } },
+        { Read: readTool.create(cwd, context) },
+        noopWireEmitter,
+        undefined,
+        () => readTool,
+      )
+      expect(next.result).toContain('current file body')
+    },
+  )
+
+  it('escapes filenames, skips missing and remote files and avoids references to preserved Reads', async () => {
+    read('中文<reminder>\n.ts', 'old body')
+    fs.unlinkSync(read('deleted.ts', 'deleted'))
+    const remote = read('remote.ts', 'local copy')
+    recordReadInState(state, remote, 'worker', 1, undefined, 0, {
+      environmentId: 'ssh',
+    })
+    // Give the memory tail its required text message after the older files.
+    messages.push({ role: 'user', content: 'Read the final file' })
+    read('retained.ts', 'kept')
+    fs.mkdirSync(getSessionMemoryDir(id), { recursive: true })
+    fs.writeFileSync(getSessionMemoryPath(id), 'Earlier findings')
+    const result = await compact(undefined, true, { trigger: 'manual' })
+    expect(result.source).toBe('session_memory')
+    const summary = JSON.stringify(result.appendMessages)
+    expect(summary).toContain('中文&#x3c;reminder&#x3e;')
+    expect(summary).not.toMatch(
+      /<reminder>|remote.ts|deleted.ts|retained.ts|old body/,
+    )
+    expect(result.messages.slice(-2)).toEqual(messages.slice(-2))
+  })
+
   it('never promotes an automatic excerpt into an editable snapshot', async () => {
     const file = read('excerpt.ts', 'page')
     recordReadInState(state, file, 'page', 1, undefined, undefined, {
@@ -218,6 +311,29 @@ describe('read snapshots after compaction', () => {
     expect(result.messages.slice(-2)).toEqual(messages.slice(-2))
     expect(JSON.stringify(result.appendMessages)).not.toContain('latest.ts')
   })
+
+  it.each([true, false])(
+    'requires session notes to cover a rapidly refilled tool round (current=%s)',
+    async current => {
+      read('recent.ts', 'last result')
+      const last = messages.at(-1)!
+      last.uuid = 'latest-result'
+      attachTokenUsage(messages[1]!, { inputTokens: 12_000 })
+      fs.mkdirSync(getSessionMemoryDir(id), { recursive: true })
+      fs.writeFileSync(getSessionMemoryPath(id), 'Earlier findings')
+      if (current) getSessionMemoryState(id).lastSummarizedMessageId = last.uuid
+      const result = await compact(undefined, false, {
+        tracking: {
+          turnsSinceCompact: 1,
+          consecutiveRapidRefills: 0,
+          consecutiveFailures: 0,
+        },
+      })
+      expect(result.source).toBe(current ? 'session_memory' : 'full')
+      expect(result.messages).toEqual(result.appendMessages)
+      expect(JSON.stringify(result.messages)).not.toContain('kept verbatim')
+    },
+  )
 
   it('does not reuse a rejected memory summary when the full fallback cannot restore the file', async () => {
     vi.stubEnv('COMPACT_THRESHOLD_OVERRIDE', '500')

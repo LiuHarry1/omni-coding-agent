@@ -27,21 +27,31 @@ export function latestApiRoundStart(messages: Message[]): number {
   return adjustIndexToPreserveToolPairs(messages, start)
 }
 
-/** The prefix must include a reply worth summarizing. Only at the hard
- * limit may we summarize the sole reply, never a still-pending user input. */
+/** A rapid refill may absorb even the latest tool round, unless a queued
+ * command was delivered alongside it. A blocked request has its own policy. */
 export function autoCompactKeepStart(
   messages: Message[],
   latest: number,
-  blocked: boolean,
+  level: 'compact' | 'blocked' | 'rapid_refill',
 ): number | null {
   if (latest === messages.length) return null
-  const floor = findLastCompactBoundaryIndex(messages) + 1
-  for (let i = floor; i < latest; i++) {
-    const row = messages[i]!
-    if (isRoleMessage(row) && row.role === 'assistant') return latest
+  const absorbLatest =
+    level === 'rapid_refill' &&
+    !messages
+      .slice(latest)
+      .some(
+        m => isAttachmentMessage(m) && m.attachment.type === 'queued_command',
+      )
+  if (!absorbLatest) {
+    const floor = findLastCompactBoundaryIndex(messages) + 1
+    for (let i = floor; i < latest; i++) {
+      const row = messages[i]!
+      if (isRoleMessage(row) && row.role === 'assistant') return latest
+    }
+    if (level !== 'blocked') return null
   }
-  if (!blocked) return null
 
+  // Keep pending user input and its attachments, never a detached tool result.
   let pending = messages.length
   for (let i = messages.length - 1; i >= latest; i--) {
     const row = messages[i]!
