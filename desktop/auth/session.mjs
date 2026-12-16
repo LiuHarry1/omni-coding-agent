@@ -3,7 +3,7 @@ import { accountId } from './store.mjs'
 
 const RECHECK_MS = 5 * 60_000
 
-export function createSession({ client, store, confirmBinding, onLock }) {
+export function createSession({ client, store, onLock }) {
   let active, pending, refreshTimer, deadline
   let generation = 0
 
@@ -72,9 +72,6 @@ export function createSession({ client, store, confirmBinding, onLock }) {
       const bound = store.account()
       if (bound && bound !== account)
         return 'This data belongs to another account. Sign in with the original account or restore initial state to switch.'
-      signal.throwIfAborted()
-      if (!bound && !(await confirmBinding(session.user.email)))
-        return 'Sign-in cancelled.'
       signal.throwIfAborted()
       if (generation !== version) return 'Sign-in cancelled.'
       accept(session, !bound)

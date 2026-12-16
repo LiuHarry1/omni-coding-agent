@@ -1,4 +1,4 @@
-import { dialog, ipcMain, powerMonitor, safeStorage, shell } from 'electron'
+import { ipcMain, powerMonitor, safeStorage, shell } from 'electron'
 import { createClient } from './client.mjs'
 import { createSession } from './session.mjs'
 import { createStore } from './store.mjs'
@@ -17,23 +17,7 @@ export function createController({
   })
   const store = createStore(root, safeStorage)
   let attempt
-  const session = createSession({
-    client,
-    store,
-    onLock: lock,
-    async confirmBinding(email) {
-      const result = await dialog.showMessageBox({
-        type: 'question',
-        title: 'Link local data to Microsoft account',
-        message: `Use this computer’s BaiX data with ${email}?`,
-        detail: `This will link existing chats, settings, API keys, memories, browser profiles and the default workspace in ${root} to this account. To change accounts, you must restore initial state, which deletes this data.`,
-        buttons: ['Cancel', 'Link and continue'],
-        defaultId: 0,
-        cancelId: 0,
-      })
-      return result.response === 1
-    },
-  })
+  const session = createSession({ client, store, onLock: lock })
 
   ipcMain.handle('desktop-user', event =>
     trusted(event, 'app') ? session.user() : null,

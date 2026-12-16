@@ -44,8 +44,7 @@ describe('desktop-only identity', () => {
       logout: vi.fn(async () => {}),
     }
     const onLock = vi.fn()
-    const confirmBinding = vi.fn(async () => true)
-    const session = createSession({ client, store, confirmBinding, onLock })
+    const session = createSession({ client, store, onLock })
     const login = () => session.login(new AbortController().signal)
     return {
       client,
@@ -53,23 +52,34 @@ describe('desktop-only identity', () => {
       session,
       login,
       store,
-      confirmBinding,
       storage,
       initial,
     }
   }
 
-  it('requires consent once, retains binding through sign out and rejects a different subject with the same email', async () => {
-    const { client, session, login, store, confirmBinding, initial } = setup()
-    confirmBinding.mockResolvedValueOnce(false)
-    expect(await login()).toMatch(/cancelled/)
+  it('does not bind a cancelled first sign-in', async () => {
+    const { client, session, store, initial } = setup()
+    const controller = new AbortController()
+    const pending = session.login(controller.signal)
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
     expect(store.account()).toBeUndefined()
+    expect(session.user()).toBeNull()
+    expect(client.logout).toHaveBeenCalledWith(initial.token)
+  })
+
+  it('automatically binds existing data on first sign-in and rejects a different subject after sign-out', async () => {
+    const { client, session, login, store, initial } = setup()
+    const settings = path.join(root, 'settings.json')
+    fs.writeFileSync(settings, '{}')
     expect(await login()).toBeNull()
+    expect(fs.readFileSync(settings, 'utf8')).toBe('{}')
     expect(session.user()).toEqual({
       username: 'Alice',
       email: 'a@example.com',
     })
     const account = store.account()
+    expect(account).toBeTruthy()
     session.logout()
     expect(store.load()).toBeNull()
     expect(store.account()).toBe(account)
@@ -79,8 +89,8 @@ describe('desktop-only identity', () => {
     })
     expect(await login()).toMatch(/another account/)
     expect(session.user()).toBeNull()
+    expect(store.account()).toBe(account)
     expect(await login()).toBeNull()
-    expect(confirmBinding).toHaveBeenCalledTimes(2)
     session.stop()
   })
 

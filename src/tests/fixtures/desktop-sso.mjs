@@ -9,11 +9,6 @@ if (
   throw new Error('Run through the isolated desktop test harness')
 manifest.desktopSso = { origin: 'https://desktop.test' }
 const originalFetch = globalThis.fetch
-const originalDialog = dialog.showMessageBox
-dialog.showMessageBox = options =>
-  options.title === 'Link local data to Microsoft account'
-    ? Promise.resolve({ response: 1 })
-    : originalDialog(options)
 dialog.showErrorBox = (title, message) => console.error(title, message)
 const externalLinks = []
 app.fixtureExternalLinks = externalLinks
