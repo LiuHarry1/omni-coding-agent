@@ -109,6 +109,26 @@ async function drain(lockKey: string, q: KeyedQueue): Promise<void> {
   if (queues.get(lockKey) === q) queues.delete(lockKey)
 }
 
+function cancelQueuedExtracts(q: KeyedQueue, sessionId: string) {
+  q.pendingAuto.get(sessionId)?.resolve(cancelled)
+  q.pendingAuto.delete(sessionId)
+  q.force = q.force.filter(item => {
+    if (item.sessionId !== sessionId) return true
+    item.resolve(cancelled)
+    return false
+  })
+  if (q.active?.sessionId === sessionId) {
+    q.active.controller.abort()
+    return q.active.done
+  }
+}
+
+/** Only invalidate snapshots of the old conversation, not project auto-memory. */
+export function cancelSessionMemoryExtracts(sessionId: string): void {
+  const queue = queues.get(sessionId)
+  if (queue) cancelQueuedExtracts(queue, sessionId)
+}
+
 /** Keep admission closed through cleanup. Never wait on another session's work. */
 export async function withSessionExtractsPaused(
   sessionId: string,
@@ -121,17 +141,8 @@ export async function withSessionExtractsPaused(
   try {
     const running: Promise<ExtractQueueResult>[] = []
     for (const q of queues.values()) {
-      q.pendingAuto.get(sessionId)?.resolve(cancelled)
-      q.pendingAuto.delete(sessionId)
-      q.force = q.force.filter(item => {
-        if (item.sessionId !== sessionId) return true
-        item.resolve(cancelled)
-        return false
-      })
-      if (q.active?.sessionId === sessionId) {
-        running.push(q.active.done)
-        q.active.controller.abort()
-      }
+      const done = cancelQueuedExtracts(q, sessionId)
+      if (done) running.push(done)
     }
     if (running.length) {
       const stopped = await Promise.race([

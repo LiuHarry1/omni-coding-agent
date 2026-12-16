@@ -46,11 +46,20 @@ function fuzzyFind(content: string, search: string): string | null {
   return null
 }
 
+export function writeSessionNotes(memoryPath: string, content: string): void {
+  const tmp = `${memoryPath}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, content, { encoding: 'utf-8', mode: 0o600 })
+  fs.renameSync(tmp, memoryPath)
+}
+
 /**
  * Create an Edit tool that only allows edits to `memoryPath` (absolute).
- * Deny every other tool/path at the tool boundary.
+ * Extraction stages edits privately until the fork still owns its epoch.
  */
-export function createMemoryFileEditTool(memoryPath: string): AnyTool {
+export function createMemoryFileEditTool(
+  memoryPath: string,
+  draft?: { content: string },
+): AnyTool {
   const allowed = path.resolve(memoryPath)
 
   return tool({
@@ -96,7 +105,7 @@ export function createMemoryFileEditTool(memoryPath: string): AnyTool {
         return `Error: old_string and new_string are identical`
       if (!old_string) return `Error: old_string cannot be empty`
 
-      const content = fs.readFileSync(abs, 'utf-8')
+      const content = draft?.content ?? fs.readFileSync(abs, 'utf-8')
 
       let search = old_string
       let matchCount = countOccurrences(content, search)
@@ -118,9 +127,8 @@ export function createMemoryFileEditTool(memoryPath: string): AnyTool {
         ? content.replaceAll(search, new_string)
         : content.replace(search, new_string)
 
-      const tmp = `${abs}.${process.pid}.tmp`
-      fs.writeFileSync(tmp, newContent, { encoding: 'utf-8', mode: 0o600 })
-      fs.renameSync(tmp, abs)
+      if (draft) draft.content = newContent
+      else writeSessionNotes(abs, newContent)
 
       const replacements = replace_all ? matchCount : 1
       return `Edited ${file_path}: ${replacements} replacement(s)`

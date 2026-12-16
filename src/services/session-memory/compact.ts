@@ -19,7 +19,10 @@ import {
   waitForSessionMemoryExtraction,
 } from './state.js'
 import { isEmptySessionMemoryTemplate } from './template.js'
-import { createCompactBoundaryMessage } from '../../core/messages/compact-boundary.js'
+import {
+  createCompactBoundaryMessage,
+  findLastCompactBoundaryIndex,
+} from '../../core/messages/compact-boundary.js'
 
 export type SessionMemoryCompactResult = {
   source: 'session_memory'
@@ -67,6 +70,12 @@ export async function trySessionMemoryCompaction(input: {
     )
   }
 
+  const state = getSessionMemoryState(sessionId)
+  const lastSummarizedMessageId = state.lastSummarizedMessageId
+  // Notes survive a compact, but until a fresh extraction establishes
+  // coverage they must not replace the new summary or its preserved tail.
+  if (!lastSummarizedMessageId) return null
+
   const memoryPath = getSessionMemoryPath(sessionId)
   if (!fs.existsSync(memoryPath)) return null
 
@@ -78,7 +87,6 @@ export async function trySessionMemoryCompaction(input: {
   }
   if (!raw.trim() || isEmptySessionMemoryTemplate(raw)) return null
 
-  const state = getSessionMemoryState(sessionId)
   // An extract landing between the wait and the read would pair fresh notes with
   // a stale cursor. In-flight on its own is fine — that pair is still consistent.
   if (state.notesGeneration !== wait.notesGeneration) {
@@ -87,13 +95,13 @@ export async function trySessionMemoryCompaction(input: {
     )
     return null
   }
-  const lastSummarizedMessageId = state.lastSummarizedMessageId
   let startIndex = input.latestKeepStart ?? messages.length
   if (input.absorbLatest) {
     // Stale notes must not silently replace a tool result they never saw.
+    const covered = findMessageIndexByUuid(messages, lastSummarizedMessageId)
     if (
-      !lastSummarizedMessageId ||
-      findMessageIndexByUuid(messages, lastSummarizedMessageId) < startIndex - 1
+      covered <= findLastCompactBoundaryIndex(messages) ||
+      covered < startIndex - 1
     ) {
       return null
     }

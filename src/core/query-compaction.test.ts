@@ -171,7 +171,7 @@ describe('query-local auto-compaction', () => {
   })
 
   it('counts session-memory summaries without falling back to the model', async () => {
-    vi.spyOn(memory, 'clearLastSummarizedMessageId').mockImplementation(
+    vi.spyOn(memory, 'rebaseSessionMemoryAfterCompact').mockImplementation(
       () => {},
     )
     const sm = vi

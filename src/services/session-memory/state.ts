@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { cancelSessionMemoryExtracts } from './extractQueue.js'
 import { getSessionMemoryDir, getSessionMemoryStatePath } from './paths.js'
 
 export type SessionMemoryRuntimeState = {
@@ -11,9 +12,8 @@ export type SessionMemoryRuntimeState = {
   extractionStartedAt?: number
   inFlight: boolean
   /**
-   * Monotonic epoch. Bumped when an extract starts and when a wait abandons a
-   * stale in-flight extract so the abandoned run's `finally` won't clear a
-   * newer extract's inFlight flag.
+   * Monotonic ownership token. Abandoning an extract or compacting the
+   * conversation revokes its right to publish notes and advance cursors.
    */
   extractionEpoch: number
   /** Bumped after a successful notes file update (compact race detection). */
@@ -149,8 +149,19 @@ export function evictSessionMemoryState(sessionId: string): void {
   bySession.delete(sessionId)
 }
 
-export function clearLastSummarizedMessageId(sessionId: string): void {
+/** A compacted tail is already counted, but not necessarily covered by the notes. */
+export function rebaseSessionMemoryAfterCompact(
+  sessionId: string,
+  tokensAfter: number,
+  lastMessageId: string | undefined,
+): void {
+  cancelSessionMemoryExtracts(sessionId)
   const s = getSessionMemoryState(sessionId)
+  s.extractionEpoch += 1
+  s.inFlight = false
+  s.extractionStartedAt = undefined
+  s.tokensAtLastExtraction = tokensAfter
+  s.lastTriggerMessageId = lastMessageId
   s.lastSummarizedMessageId = undefined
   persistSessionMemoryState(sessionId)
 }
@@ -170,11 +181,6 @@ export function endExtraction(sessionId: string, epoch: number): void {
   if (s.extractionEpoch !== epoch) return
   s.inFlight = false
   s.extractionStartedAt = undefined
-}
-
-export function bumpNotesGeneration(sessionId: string): void {
-  getSessionMemoryState(sessionId).notesGeneration += 1
-  persistSessionMemoryState(sessionId)
 }
 
 const EXTRACTION_WAIT_TIMEOUT_MS = 15_000

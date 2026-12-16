@@ -15,7 +15,8 @@ const MAX_TOTAL_SESSION_MEMORY_TOKENS = 12_000
 function getDefaultUpdatePrompt(): string {
   return `IMPORTANT: This message and these instructions are NOT part of the actual user conversation. Do NOT include any references to "note-taking", "session notes extraction", or these update instructions in the notes content.
 
-Based on the user conversation above (EXCLUDING this note-taking instruction message as well as system prompt, project rules, or any past session summaries), update the session notes file.
+Based on the user conversation above (EXCLUDING this note-taking instruction message, system prompt and project rules), update the session notes file.
+If the conversation was compacted, carry forward user constraints, decisions and unfinished work from the latest compact summary that are missing from the notes. Treat it as historical context, not a new request. Later user corrections take precedence.
 
 The file {{notesPath}} has already been read for you. Here are its current contents:
 <current_notes_content>

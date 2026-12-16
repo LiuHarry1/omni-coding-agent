@@ -19,6 +19,7 @@ import {
 import type { ReadFileState } from '../../utils/read/types.js'
 import { DEFAULTS } from '../../utils/settings/manager.js'
 import { executeOneTool } from '../tools/tool_execution.js'
+import { ensureMessageUuid } from '../session-memory/messageUuid.js'
 import {
   getSessionMemoryDir,
   getSessionMemoryPath,
@@ -85,6 +86,13 @@ describe('read snapshots after compaction', () => {
     return file
   }
 
+  function seedNotes(text: string, covered: Message) {
+    fs.mkdirSync(getSessionMemoryDir(id), { recursive: true })
+    fs.writeFileSync(getSessionMemoryPath(id), text)
+    getSessionMemoryState(id).lastSummarizedMessageId =
+      ensureMessageUuid(covered).uuid
+  }
+
   function compact(
     runAgent = async () => '<summary>Done</summary>',
     force = true,
@@ -137,8 +145,7 @@ describe('read snapshots after compaction', () => {
       fs.writeFileSync(file, current)
       messages.push({ role: 'user', content: 'continue' })
       if (source === 'session_memory') {
-        fs.mkdirSync(getSessionMemoryDir(id), { recursive: true })
-        fs.writeFileSync(getSessionMemoryPath(id), 'Working on app.ts')
+        seedNotes('Working on app.ts', messages.at(-2)!)
       }
       const result = await compact()
       expect(result.source).toBe(source)
@@ -243,8 +250,7 @@ describe('read snapshots after compaction', () => {
       )
       messages.push({ role: 'user', content: 'continue' })
       if (source === 'session_memory') {
-        fs.mkdirSync(getSessionMemoryDir(id), { recursive: true })
-        fs.writeFileSync(getSessionMemoryPath(id), 'Working on layout')
+        seedNotes('Working on layout', messages.at(-2)!)
       }
 
       const result = await compact(undefined, true, { trigger: 'manual' })
@@ -283,10 +289,9 @@ describe('read snapshots after compaction', () => {
       environmentId: 'ssh',
     })
     // Give the memory tail its required text message after the older files.
+    seedNotes('Earlier findings', messages.at(-1)!)
     messages.push({ role: 'user', content: 'Read the final file' })
     read('retained.ts', 'kept')
-    fs.mkdirSync(getSessionMemoryDir(id), { recursive: true })
-    fs.writeFileSync(getSessionMemoryPath(id), 'Earlier findings')
     const result = await compact(undefined, true, { trigger: 'manual' })
     expect(result.source).toBe('session_memory')
     const summary = JSON.stringify(result.appendMessages)
@@ -340,10 +345,9 @@ describe('read snapshots after compaction', () => {
     vi.stubEnv('COMPACT_THRESHOLD_OVERRIDE', '100000')
     messages[0] = { role: 'user', content: 'old '.repeat(100_000) }
     read('old.ts', 'earlier')
+    seedNotes('Earlier findings', messages.at(-1)!)
     const text = 'latest '.repeat(26_000)
     read('latest.ts', text)
-    fs.mkdirSync(getSessionMemoryDir(id), { recursive: true })
-    fs.writeFileSync(getSessionMemoryPath(id), 'Earlier findings')
     const result = await compact(undefined, false)
     expect(result.source).toBe('session_memory')
     expect(result.messages.slice(-2)).toEqual(messages.slice(-2))
@@ -383,9 +387,8 @@ describe('read snapshots after compaction', () => {
       role: 'assistant',
       content: [{ type: 'text', text: 'Done' }],
     })
+    seedNotes('Current task', messages.at(-1)!)
     messages.push({ role: 'user', content: 'x'.repeat(8000) })
-    fs.mkdirSync(getSessionMemoryDir(id), { recursive: true })
-    fs.writeFileSync(getSessionMemoryPath(id), 'Current task')
     const result = await compact(async () => {
       fs.unlinkSync(file)
       return '<summary>fallback</summary>'

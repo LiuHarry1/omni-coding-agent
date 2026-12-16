@@ -474,7 +474,7 @@ After extraction, the completeness and order of the fixed sections are validated
 Every completed step calls `extractSessionMemoryInBackground()`, but it forks only after reaching the thresholds:
 
 - The first extraction occurs when the total reaches `minimumTokensToInit`, which defaults to 10,000 tokens.
-- At least `minimumTokensBetweenUpdate`, which defaults to 5,000 tokens, has accumulated since the last successful extraction.
+- At least `minimumTokensBetweenUpdate`, which defaults to 5,000 tokens, has accumulated since the last successful extraction or summarizing compaction.
 - At least one of the following is also true:
   - There have been at least `toolCallsBetweenUpdates`, which defaults to three tool calls, since the last trigger.
   - The current point is a natural break, meaning the last assistant message has no tool call.
@@ -490,8 +490,8 @@ Session Memory extraction sees `getActiveModelMessages()`—the projection rebui
 Persistent fields:
 
 - `initialized`: whether the initial initialization threshold has been crossed.
-- `tokensAtLastExtraction`: token baseline at the last successful extraction.
-- `lastTriggerMessageId`: UUID of the final message when extraction was last selected for triggering.
+- `tokensAtLastExtraction`: active token count at the last successful extraction or summarizing compaction.
+- `lastTriggerMessageId`: UUID at which to start counting new tool calls, set when extraction is triggered or a new compacted view is created.
 - `lastSummarizedMessageId`: UUID of the final message covered by natural-break extraction; this is the trimming cursor for SM compact.
 - `notesGeneration`: incremented after notes are successfully updated; used to detect races while compact reads the file.
 
@@ -503,7 +503,9 @@ Fields that exist only in process memory:
 
 Compact waits at most 15 seconds for an in-progress extraction. An extraction older than 60 seconds is considered stale; its ownership can be abandoned and processing can continue.
 
-If the wait times out while the extract is still running, compact proceeds from the previous generation rather than skipping (matching Claude Code, whose `waitForSessionMemoryExtraction` returns `void` and falls through on timeout). This is safe because a successful extract publishes the notes file and `lastSummarizedMessageId` together at the end, so what is on disk is always a self-consistent pair: compacting from it preserves the tail after the previous summarized point, keeping more messages than strictly necessary but losing nothing. Skipping instead would drop SM compact entirely whenever an extract runs long and fall back to the more expensive full compact. The `notesGeneration` comparison still aborts if an extract lands between the wait and the read, which would otherwise pair fresh notes with a stale cursor.
+An extraction stages its edits in memory. Only a successful, still-current extraction that actually changes the notes can advance coverage. If the wait times out, compact may use the previous published notes and their valid cursor. A generation change between the wait and the read invalidates that candidate.
+
+After either Session Memory or Full compaction succeeds, the new active context becomes the token baseline and its last message becomes the tool-count starting point. The old notes remain available for incremental updates, but their coverage cursor is cleared. Running and queued Session Memory jobs from the previous view are cancelled. Micro-compaction and failed summaries do not reset these positions.
 
 ## 7. Compaction
 
@@ -560,10 +562,10 @@ SM compact requires:
 
 - `sessionMemory.enabled` to be true.
 - No `/compact` with steering instructions.
-- Any in-progress extract to have ended safely or been determined stale.
+- The bounded wait for any in-progress extract to have finished.
 - `summary.md` to exist, be non-empty, and not be the empty template.
 - `notesGeneration` not to change while it is being read.
-- If `lastSummarizedMessageId` exists, it must be found in the current messages.
+- `lastSummarizedMessageId` must identify a message in the active view after the latest boundary. Without that evidence of coverage, use Full compaction instead.
 
 All messages after `lastSummarizedMessageId` are retained. The algorithm then adds older messages until it has both `compactMinTokens` (10,000 by default) and `compactMinTextMessages` (5 by default), or reaches `compactMaxTokens` (40,000 by default). This last setting stops expansion, not retention: a 70,000-token unsummarized tail stays intact. A whole message or tool-call/result pair can also take the retained history past the expansion limit.
 

@@ -28,7 +28,10 @@ import {
 import { EDIT_FILE_TOOL_NAME } from '../../constants/tool_names.js'
 import { tokenCountWithEstimation } from '../compact/tokens.js'
 import { ensureMessageUuids, getMessageUuid } from './messageUuid.js'
-import { createMemoryFileEditTool } from './memoryEditTool.js'
+import {
+  createMemoryFileEditTool,
+  writeSessionNotes,
+} from './memoryEditTool.js'
 import { getSessionMemoryDir, getSessionMemoryPath } from './paths.js'
 import {
   buildSessionMemoryUpdatePrompt,
@@ -37,12 +40,12 @@ import {
 } from './prompts.js'
 import {
   beginExtraction,
-  bumpNotesGeneration,
   endExtraction,
   getSessionMemoryState,
   persistSessionMemoryState,
 } from './state.js'
 import {
+  isEmptySessionMemoryTemplate,
   repairSessionMemoryStructure,
   validateSessionMemoryStructure,
 } from './template.js'
@@ -190,19 +193,16 @@ async function runSessionMemoryExtract(
     const validCurrent = validateSessionMemoryStructure(current)
       ? current
       : (repairSessionMemoryStructure(current, template) ?? template)
-    if (validCurrent !== current) {
-      fs.writeFileSync(memoryPath, validCurrent, 'utf-8')
-      console.warn(
-        '[session-memory] repaired malformed existing notes before extract',
-      )
-    }
     const userPrompt = buildSessionMemoryUpdatePrompt({
       notesPath: memoryPath,
       currentNotes: validCurrent,
       cwd,
     })
 
-    const editTool = createMemoryFileEditTool(memoryPath)
+    // Compact may time out waiting for us. Keep the previous notes and cursor
+    // usable even if this fork has already made some of its edits.
+    const draft = { content: validCurrent }
+    const editTool = createMemoryFileEditTool(memoryPath, draft)
     const editExecute = (
       editTool as {
         execute: (args: unknown, options?: unknown) => Promise<unknown>
@@ -256,24 +256,35 @@ async function runSessionMemoryExtract(
     }
 
     abortSignal.throwIfAborted()
-    let after = fs.readFileSync(memoryPath, 'utf-8')
+    if (state.extractionEpoch !== epoch)
+      return { ok: false, error: 'cancelled' }
+    let after = draft.content
     if (!validateSessionMemoryStructure(after)) {
       const repaired = repairSessionMemoryStructure(after, validCurrent)
       if (!repaired) {
-        fs.writeFileSync(memoryPath, validCurrent, 'utf-8')
         throw new Error(
-          'notes file missing required section headers after Edit; restored prior valid notes',
+          'notes file missing required section headers after Edit',
         )
       }
       after = repaired
-      fs.writeFileSync(memoryPath, after, 'utf-8')
       console.warn(
         '[session-memory] repaired missing section headers after Edit',
       )
     }
-    bumpNotesGeneration(sessionId)
+    // A failed/no-op Edit cannot establish coverage for an old summary.md.
+    if (
+      after.trim() === validCurrent.trim() ||
+      isEmptySessionMemoryTemplate(after)
+    ) {
+      return { ok: false, error: 'notes unchanged' }
+    }
+    if (fs.readFileSync(memoryPath, 'utf-8') !== current) {
+      return { ok: false, error: 'notes changed during extraction' }
+    }
 
     const total = tokenCountWithEstimation(messages).total
+    writeSessionNotes(memoryPath, after)
+    state.notesGeneration += 1
     state.tokensAtLastExtraction = total
     if (!lastAssistantHasToolCalls(messages)) {
       const last = messages[messages.length - 1]

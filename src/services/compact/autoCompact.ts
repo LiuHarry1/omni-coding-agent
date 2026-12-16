@@ -39,8 +39,8 @@ import {
   latestApiRoundStart,
 } from '../session-memory/keepIndex.js'
 import {
-  clearLastSummarizedMessageId,
   ensureMessageUuids,
+  rebaseSessionMemoryAfterCompact,
   trySessionMemoryCompaction,
 } from '../session-memory/index.js'
 
@@ -418,7 +418,14 @@ async function compactMessages(
     return { ...afterMicro(messages, working), rapidRefillBreakerTripped: true }
   }
   const restoredReads: ReadFileState = new Map()
-  function recordSuccess(): void {
+  function recordSuccess(active: Message[], tokensAfter: number): void {
+    if (sessionId) {
+      rebaseSessionMemoryAfterCompact(
+        sessionId,
+        tokensAfter,
+        active.at(-1)?.uuid,
+      )
+    }
     if (opts.readFileState) {
       opts.readFileState.clear()
       for (const [file, entry] of restoredReads) {
@@ -503,15 +510,14 @@ async function compactMessages(
       })
       if (sm) {
         rebaseMicroCompactState(sessionId, sm.messagesToKeep, sm.messages)
-        clearLastSummarizedMessageId(sessionId)
+        const tokensAfter = tokenCountWithEstimation(sm.messages).total
         eventBus.emit('compaction_done', {
           summary: sm.summaryText,
           summaryLength: sm.summaryText.length,
-          estimatedTokensAfter: tokenCountWithEstimation(sm.messages).total,
+          estimatedTokensAfter: tokensAfter,
           messagesBefore: msgsBeforeFull,
           source: 'session_memory',
         })
-        const tokensAfter = tokenCountWithEstimation(sm.messages).total
         wire.compactionDone({
           status: 'ok',
           messages_after: sm.messages.length,
@@ -522,7 +528,7 @@ async function compactMessages(
             `tokens~${tokensBeforeFull.toLocaleString()} -> ${tokensAfter.toLocaleString()}, ` +
             `kept=${sm.messagesToKeep.length}`,
         )
-        recordSuccess()
+        recordSuccess(sm.messages, tokensAfter)
         return {
           messages: sm.messages,
           appendMessages: sm.appendMessages,
@@ -577,7 +583,6 @@ async function compactMessages(
     } else {
       resetMicroCompactState(sessionId)
     }
-    if (sessionId) clearLastSummarizedMessageId(sessionId)
     eventBus.emit('compaction_done', {
       summary: result.summary,
       summaryLength: result.summaryLength,
@@ -608,7 +613,7 @@ async function compactMessages(
         `summaryChars=${result.summaryLength.toLocaleString()}, kept=${result.messagesToKeep.length}` +
         (willRetriggerNextTurn ? ', WILL-RETRIGGER' : ''),
     )
-    recordSuccess()
+    recordSuccess(result.messages, result.estimatedTokensAfter)
     return {
       messages: result.messages,
       appendMessages: result.appendMessages,

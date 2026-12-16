@@ -11,11 +11,10 @@ export {
 export {
   getSessionMemoryState,
   resetSessionMemoryState,
-  clearLastSummarizedMessageId,
+  rebaseSessionMemoryAfterCompact,
   waitForSessionMemoryExtraction,
   beginExtraction,
   endExtraction,
-  bumpNotesGeneration,
   persistSessionMemoryState,
   evictSessionMemoryState,
 } from './state.js'

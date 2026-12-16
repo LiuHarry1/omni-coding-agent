@@ -172,29 +172,17 @@ export function adjustIndexToPreserveAssistantResponse(
   return adjusted
 }
 
-/**
- * Choose start index for messagesToKeep.
- * - If lastSummarizedMessageId is set and found: start after it, then expand back for mins.
- * - If unset: start at end (keep nothing initially), expand back for mins.
- * - If set but missing: return -1 (caller should fall back to full compact).
- */
+/** Without a known covered prefix, only full compaction may summarize history. */
 export function calculateMessagesToKeepIndex(
   messages: Message[],
   lastSummarizedMessageId: string | undefined,
   config: KeepIndexConfig,
 ): number {
-  if (messages.length === 0) return 0
-  const floor = Math.max(0, findLastCompactBoundaryIndex(messages) + 1)
-
-  let startIndex = messages.length
-  if (lastSummarizedMessageId) {
-    const lastSummarizedIndex = findMessageIndexByUuid(
-      messages,
-      lastSummarizedMessageId,
-    )
-    if (lastSummarizedIndex === -1) return -1
-    startIndex = Math.max(floor, lastSummarizedIndex + 1)
-  }
+  if (!lastSummarizedMessageId) return -1
+  const floor = findLastCompactBoundaryIndex(messages) + 1
+  const covered = findMessageIndexByUuid(messages, lastSummarizedMessageId)
+  if (covered < floor) return -1
+  let startIndex = covered + 1
 
   // Everything after the cursor is required. maxTokens only stops expansion
   // into older history; it must never advance the cursor or split a message.
