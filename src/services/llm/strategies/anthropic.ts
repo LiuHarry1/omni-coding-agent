@@ -7,6 +7,7 @@ import {
 } from 'ai'
 import { isEnvTruthy } from '../../../utils/env.js'
 import { watchAnthropicResponse } from '../stream-watchdog.js'
+import { fetchWithSummaryMediaRetry } from '../compact-image-retry.js'
 import type {
   ProviderStrategy,
   ThinkingConfig,
@@ -133,7 +134,7 @@ export const anthropicStrategy: ProviderStrategy = {
       apiKey: p.apiKey,
       fetch: async (input, init) =>
         watchAnthropicResponse(
-          await fetch(input, withOpeningEffort(init)),
+          await fetchWithSummaryMediaRetry(input, withOpeningEffort(init)),
           p.baseURL,
         ),
     })

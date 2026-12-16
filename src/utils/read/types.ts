@@ -195,6 +195,8 @@ export interface ReadFileStateEntry {
   needsReadForWrite?: boolean
   /** A targeted edit used the disk contents, not a full model-visible Read. */
   contentNotInModelContext?: boolean
+  /** Path mentioned by an automatic summary, not a Read or edit snapshot. */
+  compactReference?: boolean
   timestamp: number
   /**
    * Present when this entry came from the Read tool (enables file_unchanged dedup).

@@ -560,7 +560,10 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
       // First shrink max_tokens and retry the same request. If the remaining
       // output budget is below the floor, or retries are exhausted, fall
       // through to reactive compaction instead of failing a recoverable turn.
-      const overflow = parseMaxTokensContextOverflowError(err)
+      const contextOverflow = isContextLengthError(err)
+      const overflow = contextOverflow
+        ? parseMaxTokensContextOverflowError(err)
+        : undefined
       if (overflow) {
         // A shrink that leaves the reported total unchanged means the input
         // figure tracks our max_tokens rather than the prompt; stop shrinking.
@@ -580,6 +583,12 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
           streamingExecutor = createStreamingExecutor()
           continue
         }
+      }
+      // The summary caller owns prefix retries. Recursively compacting a
+      // summary here loses the original rejection and its measured excess.
+      if (logLabel === 'full_compact' && contextOverflow) {
+        streamingExecutor?.discard()
+        throw err
       }
       if (shouldAttemptReactiveCompaction(ctxLengthAttempt, err)) {
         const errMsg = err instanceof Error ? err.message : String(err)
@@ -616,6 +625,16 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
           provider,
           sessionId,
         )
+        if (recompacted.source === 'none') {
+          streamingExecutor?.discard()
+          return {
+            text: '',
+            toolCalls: [],
+            toolResults: [],
+            completedCleanly: false,
+            completionError: `Context limit reached and compaction could not make room: ${errMsg}`,
+          }
+        }
         activeModelMessages = applyCompactOutcome(
           messages,
           recompacted,
@@ -724,6 +743,10 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         streamingExecutor?.discard()
         streamingExecutor = createStreamingExecutor()
         continue
+      }
+      if (logLabel === 'full_compact') {
+        streamingExecutor?.discard()
+        throw err
       }
       const cause =
         err instanceof Error && err.cause instanceof Error

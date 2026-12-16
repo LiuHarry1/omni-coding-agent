@@ -130,7 +130,7 @@ describe('read snapshots after compaction', () => {
   it.each(['full', 'session_memory'])(
     'rebuilds only whole files actually included by %s',
     async source => {
-      const skipped = read('over-budget.ts', 'x'.repeat(79))
+      const skipped = read('over-budget.ts', 'x'.repeat(524_289))
       const truncated = read('partial.ts', 'y'.repeat(120))
       const file = read('app.ts', 'old')
       const current = 'const value = 42\r\n'
@@ -144,9 +144,10 @@ describe('read snapshots after compaction', () => {
       expect(result.source).toBe(source)
       const summary = JSON.stringify(result.appendMessages)
       expect(summary).toContain('const value = 42')
-      expect(summary).toContain('truncated for compaction')
-      expect(summary).not.toContain('over-budget.ts')
-      expect([...state.keys()]).toEqual([file])
+      expect(summary).not.toMatch(/truncated for compaction|y{10}|x{10}/)
+      expect(summary).toContain('over-budget.ts')
+      expect(summary).toContain('partial.ts')
+      expect(summary).toContain('use Read')
       expect(state.get(file)).toMatchObject({
         content: current,
         contentHash: contentHash(current),
@@ -158,6 +159,7 @@ describe('read snapshots after compaction', () => {
         write.validateInput!({ file_path, content: 'new' }, { cwd, context })
       expect(await validate(file)).toMatchObject({ result: true })
       for (const path of [truncated, skipped]) {
+        expect(state.get(path)?.contentHash).toBeUndefined()
         expect(shouldDedupRead(state, path, 1, undefined)).toBe(false)
         expect(await validate(path)).toMatchObject({ result: false })
       }
@@ -171,6 +173,41 @@ describe('read snapshots after compaction', () => {
       expect(await validate(file)).toMatchObject({ result: false })
     },
   )
+
+  it('carries large references through another summary until a real Read replaces them', async () => {
+    const file = read('large.ts', 'original secret'.repeat(20))
+    const first = await compact()
+    expect(first.source).toBe('full')
+    messages = [
+      ...first.messages,
+      { role: 'assistant', content: [{ type: 'text', text: 'Done' }] },
+    ]
+    // Even after shrinking, a reference alone must never seed a snapshot.
+    fs.writeFileSync(file, 'new body')
+    const second = await compact()
+    expect(second.source).toBe('full')
+    expect(JSON.stringify(second.appendMessages)).toContain('large.ts')
+    expect(JSON.stringify(second.appendMessages)).not.toMatch(
+      /original secret|new body/,
+    )
+    expect(shouldDedupRead(state, file, 1, undefined)).toBe(false)
+    expect(
+      await write.validateInput!(
+        { file_path: file, content: 'new' },
+        { cwd, context },
+      ),
+    ).toMatchObject({ result: false })
+    const next = await executeOneTool(
+      { toolCallId: 'again', toolName: 'Read', input: { file_path: file } },
+      { Read: readTool.create(cwd, context) },
+      noopWireEmitter,
+      undefined,
+      () => readTool,
+    )
+    expect(next.result).toContain('new body')
+    expect(state.get(file)?.compactReference).toBeUndefined()
+    expect(shouldDedupRead(state, file, 1, undefined)).toBe(true)
+  })
 
   it.each(['full', 'session_memory'])(
     'manual %s names files without restoring contents or granting Write',
@@ -275,7 +312,8 @@ describe('read snapshots after compaction', () => {
     ).toMatchObject({ result: false })
     const result = await compact()
     expect(result.source).toBe('full')
-    expect(state.has(file)).toBe(false)
+    expect(state.get(file)?.compactReference).toBe(true)
+    expect(JSON.stringify(result.appendMessages)).not.toContain('page')
     recordReadInState(state, file, 'page', 1, 1)
     expect(editConflict(state, file, 'page')).toBeUndefined()
   })

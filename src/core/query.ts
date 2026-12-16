@@ -550,10 +550,14 @@ export async function* queryEvents(
         return yield* finish({ reason: activeMessages }, priorText)
       }
 
-      // Without auto-compaction nothing can make room; a request this size
-      // would only be refused.
+      // Don't repeat a failed summary via reactive compaction. After a
+      // successful micro pass the last API usage still includes old tool
+      // payloads, so don't use that stale baseline to veto the smaller turn.
       const limits = compactionLimits(compaction, requestModel.provider)
-      if (!limits.autoCompactEnabled) {
+      if (
+        !limits.autoCompactEnabled ||
+        autoCompactTracking.consecutiveFailures > 0
+      ) {
         const currentTokens = tokenCountWithEstimation(activeMessages).total
         if (currentTokens >= limits.blockingLimit) {
           reportNotice({

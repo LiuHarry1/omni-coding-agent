@@ -24,6 +24,8 @@ export type FileRestoreBudget = {
 export type FileRestoreConfig = FileRestoreBudget & {
   /** A tool-call path alone does not establish a successful local read. */
   localPaths?: ReadonlySet<string>
+  /** Previously mentioned local paths without a complete Read snapshot. */
+  references?: ReadonlySet<string>
   /** Staged for this summary only, never the live session map. */
   restoredReads?: ReadFileState
 }
@@ -82,43 +84,15 @@ export function compactFileSection(
   preserved: readonly Message[],
   trigger: 'manual' | 'auto' = 'auto',
 ): string {
-  if (trigger !== 'manual') {
-    return restoreRecentFiles(
-      extractRecentlyReadFiles(messages),
-      cwd,
-      config,
-      preserved,
-    )
-  }
-
-  // Only name known local files. Don't open their contents or seed Read
-  // deduplication: the model must be able to request the actual file later.
-  if (!config.localPaths?.size || !config.maxFiles || !config.totalBudget)
-    return ''
-  const seen = new Set(
-    extractRecentlyReadFiles(preserved, Infinity).map(p =>
-      path.resolve(cwd, p),
-    ),
+  const manual = trigger === 'manual'
+  if (manual && !config.localPaths?.size) return ''
+  return restoreRecentFiles(
+    recentFilePaths(messages, manual),
+    cwd,
+    config,
+    preserved,
+    manual,
   )
-  const paths: string[] = []
-  let remaining = config.totalBudget * 4
-  for (const file of recentFilePaths(messages, true)) {
-    const abs = path.resolve(cwd, file)
-    if (seen.has(abs) || !config.localPaths.has(abs)) continue
-    seen.add(abs)
-    try {
-      if (!fs.lstatSync(abs).isFile()) continue
-    } catch {
-      continue
-    }
-    const shown = quotedPath(path.relative(cwd, abs))
-    if (shown.length > remaining) continue
-    paths.push(shown)
-    remaining -= shown.length
-    if (paths.length >= config.maxFiles) break
-  }
-  if (!paths.length) return ''
-  return `These files were read or changed before this conversation was summarized. Their contents are not included here; use ${FILE_READ_TOOL_NAME} if needed. Paths may be escaped or shortened in the middle.\n${paths.join('\n')}`
 }
 
 /**
@@ -129,12 +103,13 @@ export function compactFileSection(
  * again is pure duplication.
  */
 export function restoreRecentFiles(
-  recentPaths: string[],
+  recentPaths: Iterable<string>,
   cwd: string,
   config: FileRestoreConfig,
   preservedMessages: readonly Message[] = [],
+  manual = false,
 ): string {
-  if (recentPaths.length === 0) return ''
+  if (config.maxFiles <= 0 || config.totalBudget <= 0) return ''
 
   const resolve = (p: string) => path.resolve(cwd, p)
   const preserved = new Set(
@@ -143,47 +118,82 @@ export function restoreRecentFiles(
     ),
   )
 
-  const maxCharPerFile = config.maxTokensPerFile * 4
-  const totalCharBudget = config.totalBudget * 4
-  let usedChars = 0
+  const maxBytes = Math.min(config.maxTokensPerFile * 4, 512 * 1024)
+  let remaining = config.totalBudget * 4
   const sections: string[] = []
+  const paths: string[] = []
+  const seen = new Set<string>()
 
-  for (const filePath of recentPaths.slice(0, config.maxFiles)) {
+  // A previous summary may have replaced the original Read tool call.
+  for (const filePath of [...recentPaths, ...(config.references ?? [])]) {
+    if (sections.length + paths.length >= config.maxFiles) break
     const abs = resolve(filePath)
-    if (preserved.has(abs)) continue
-    if (config.localPaths && !config.localPaths.has(abs)) continue
+    if (seen.has(abs)) continue
+    seen.add(abs)
+    const referenceOnly = config.references?.has(abs)
+    if (!referenceOnly && config.localPaths && !config.localPaths.has(abs))
+      continue
     try {
       const stat = fs.lstatSync(abs)
-      if (!stat.isFile() || stat.size > 512 * 1024) continue
+      if (!stat.isFile()) continue
+      const shown = quotedPath(path.relative(cwd, abs))
+      if (
+        manual ||
+        referenceOnly ||
+        stat.size > Math.min(maxBytes, remaining)
+      ) {
+        if (!preserved.has(abs)) {
+          const size = Buffer.byteLength(shown)
+          if (size > remaining) continue
+          paths.push(shown)
+          remaining -= size
+        }
+        if (!manual) {
+          config.restoredReads?.set(abs, {
+            content: '',
+            timestamp: Math.floor(stat.mtimeMs),
+            compactReference: true,
+            isPartialView: true,
+            contentNotInModelContext: true,
+            needsReadForWrite: true,
+          })
+        }
+        continue
+      }
+      if (preserved.has(abs)) continue
 
       const bytes = fs.readFileSync(abs)
-      if (!isUtf8(bytes) || isBinaryContent(bytes)) continue
+      if (
+        bytes.length !== stat.size ||
+        !isUtf8(bytes) ||
+        isBinaryContent(bytes)
+      )
+        continue
       const text = bytes.toString('utf8')
-      const truncated = text.length > maxCharPerFile
-      const content = truncated
-        ? text.slice(0, maxCharPerFile) + '\n[... truncated for compaction]'
-        : text
-
-      if (usedChars + content.length > totalCharBudget) break
-      usedChars += content.length
-
-      sections.push(`### ${filePath}\n\`\`\`\n${content}\n\`\`\``)
+      remaining -= bytes.length
+      sections.push(`### ${shown}\n\`\`\`\n${text}\n\`\`\``)
       // Pair the exact text sent to the model with the pre-read timestamp.
-      if (!truncated) {
-        recordReadInState(
-          config.restoredReads,
-          abs,
-          text,
-          1,
-          undefined,
-          stat.mtimeMs,
-        )
-      }
+      recordReadInState(
+        config.restoredReads,
+        abs,
+        text,
+        1,
+        undefined,
+        stat.mtimeMs,
+      )
     } catch {
       continue
     }
   }
 
-  if (sections.length === 0) return ''
-  return `## Restored File Contents\nThese files were recently accessed. Their current content is included so you can continue working immediately.\n\n${sections.join('\n\n')}`
+  return [
+    sections.length
+      ? `## Restored File Contents\nThese files were recently accessed. Their current content is included so you can continue working immediately.\n\n${sections.join('\n\n')}`
+      : '',
+    paths.length
+      ? `These files were read or changed before this conversation was summarized. Their contents are not included here; use ${FILE_READ_TOOL_NAME} if needed. Paths may be escaped or shortened in the middle.\n${paths.join('\n')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 }

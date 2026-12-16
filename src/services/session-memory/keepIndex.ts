@@ -1,7 +1,6 @@
 import type { Message } from '../../core/types.js'
 import { isAttachmentMessage, isRoleMessage } from '../../core/types.js'
 import { findLastCompactBoundaryIndex } from '../../core/messages/compact-boundary.js'
-import { isUserQueuedMessage } from '../../utils/attachments/queued-commands.js'
 import { estimateMessageTokens } from '../compact/tokens.js'
 import { findMessageIndexByUuid } from './messageUuid.js'
 
@@ -51,14 +50,21 @@ export function autoCompactKeepStart(
     if (level !== 'blocked') return null
   }
 
-  // Keep pending user input and its attachments, never a detached tool result.
+  return pendingInputStart(messages, latest)
+}
+
+/** Keep pending user input and its attachments, never a detached tool result. */
+export function pendingInputStart(messages: Message[], latest: number): number {
   let pending = messages.length
   for (let i = messages.length - 1; i >= latest; i--) {
     const row = messages[i]!
     if (isRoleMessage(row)) {
       if (row.role === 'assistant' || row.role === 'tool') break
       if (!row.isMeta && !row.isCompactSummary) pending = i
-    } else if (isUserQueuedMessage(row)) {
+    } else if (
+      isAttachmentMessage(row) &&
+      row.attachment.type === 'queued_command'
+    ) {
       pending = i
     }
   }
@@ -180,62 +186,34 @@ export function calculateMessagesToKeepIndex(
   if (messages.length === 0) return 0
   const floor = Math.max(0, findLastCompactBoundaryIndex(messages) + 1)
 
-  let lastSummarizedIndex: number
+  let startIndex = messages.length
   if (lastSummarizedMessageId) {
-    lastSummarizedIndex = findMessageIndexByUuid(
+    const lastSummarizedIndex = findMessageIndexByUuid(
       messages,
       lastSummarizedMessageId,
     )
     if (lastSummarizedIndex === -1) return -1
-  } else {
-    lastSummarizedIndex = messages.length - 1
+    startIndex = Math.max(floor, lastSummarizedIndex + 1)
   }
 
-  let startIndex = Math.max(
-    floor,
-    lastSummarizedIndex >= 0 ? lastSummarizedIndex + 1 : messages.length,
-  )
-
+  // Everything after the cursor is required. maxTokens only stops expansion
+  // into older history; it must never advance the cursor or split a message.
   let totalTokens = 0
   let textCount = 0
   for (let i = startIndex; i < messages.length; i++) {
     totalTokens += estimateMessageTokens(messages[i]!)
+    if (totalTokens >= config.maxTokens) break
     if (hasTextBlocks(messages[i]!)) textCount++
   }
 
-  // Tail already over budget → forward-trim oldest kept messages.
-  if (totalTokens > config.maxTokens) {
-    while (startIndex < messages.length && totalTokens > config.maxTokens) {
-      totalTokens -= estimateMessageTokens(messages[startIndex]!)
-      startIndex++
-    }
-    return adjustIndexToPreserveToolPairs(messages, startIndex)
-  }
-
-  if (totalTokens >= config.minTokens && textCount >= config.minTextMessages) {
-    return adjustIndexToPreserveToolPairs(messages, startIndex)
-  }
-
-  for (let i = startIndex - 1; i >= floor; i--) {
-    const msg = messages[i]!
+  while (
+    startIndex > floor &&
+    totalTokens < config.maxTokens &&
+    (totalTokens < config.minTokens || textCount < config.minTextMessages)
+  ) {
+    const msg = messages[--startIndex]!
     totalTokens += estimateMessageTokens(msg)
     if (hasTextBlocks(msg)) textCount++
-    startIndex = i
-    if (totalTokens >= config.maxTokens) break
-    if (
-      totalTokens >= config.minTokens &&
-      textCount >= config.minTextMessages
-    ) {
-      break
-    }
-  }
-
-  // Expanding back may have overshot maxTokens — trim forward again.
-  if (totalTokens > config.maxTokens) {
-    while (startIndex < messages.length && totalTokens > config.maxTokens) {
-      totalTokens -= estimateMessageTokens(messages[startIndex]!)
-      startIndex++
-    }
   }
 
   return adjustIndexToPreserveToolPairs(messages, startIndex)

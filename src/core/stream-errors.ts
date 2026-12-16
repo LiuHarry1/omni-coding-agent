@@ -14,15 +14,24 @@ export function streamErrorText(err: unknown): string {
       parts.push(value)
       return
     }
-    if (value instanceof Error) {
-      parts.push(value.message)
-      walk(value.cause, depth + 1)
-      return
-    }
     if (typeof value === 'object') {
-      const e = value as { message?: string; cause?: unknown }
-      if (typeof e.message === 'string') parts.push(e.message)
+      // Read only error fields. Never classify a request based on text in
+      // the original conversation (requestBodyValues).
+      const e = value as Record<string, unknown>
+      for (const key of ['message', 'code', 'type']) {
+        if (typeof e[key] === 'string') parts.push(e[key])
+      }
+      walk(e.lastError, depth + 1)
       walk(e.cause, depth + 1)
+      walk(e.error, depth + 1)
+      if (e.data && typeof e.data === 'object') walk(e.data, depth + 1)
+      else if (typeof e.responseBody === 'string') {
+        try {
+          walk(JSON.parse(e.responseBody), depth + 1)
+        } catch {
+          /* Ignore non-JSON gateway responses. */
+        }
+      }
     }
   }
   walk(err, 0)
@@ -102,28 +111,17 @@ export function parseMaxTokensContextOverflowError(
  */
 export function isContextLengthError(err: unknown): boolean {
   if (!err) return false
-  if (parseMaxTokensContextOverflowError(err)) return true
-  const e = err as {
-    statusCode?: number
-    status?: number
-    message?: string
-    cause?: { message?: string }
-  }
-  const status = e.statusCode ?? e.status
+  const status = requestErrorStatus(err)
   if (status === 413) return true
+  if (status !== undefined && status !== 400 && status !== 422) return false
   const msg = streamErrorText(err).toLowerCase()
   // Rate-limit errors from gateways often mention tokens too ("too many
   // tokens per minute", "token limit exceeded") — those need a retry/backoff,
   // NOT compaction. Misclassifying them fires a full LLM summarization on
   // every throttled turn.
-  if (
-    status === 429 ||
-    msg.includes('rate limit') ||
-    msg.includes('rate_limit')
-  ) {
-    return false
-  }
+  if (RATE_LIMIT.test(msg)) return false
   return (
+    !!parseMaxTokensContextOverflowError(err) ||
     msg.includes('context length') ||
     msg.includes('context_length') ||
     msg.includes('context window') ||
@@ -134,6 +132,55 @@ export function isContextLengthError(err: unknown): boolean {
     msg.includes('token count exceeds') ||
     msg.includes('token limit')
   )
+}
+
+const RATE_LIMIT =
+  /rate[ _-]limit|tokens? per (?:minute|second|day)|\btpm\b|\b429\b.*too many requests/i
+
+export function isRateLimitError(err: unknown): boolean {
+  return (
+    requestErrorStatus(err) === 429 || RATE_LIMIT.test(streamErrorText(err))
+  )
+}
+
+export function requestErrorStatus(error: unknown): number | undefined {
+  for (let depth = 0; error && depth < 6; depth++) {
+    const e = error as {
+      statusCode?: number
+      status?: number
+      cause?: unknown
+      lastError?: unknown
+    }
+    const status = e.statusCode ?? e.status
+    if (typeof status === 'number') return status
+    error = e.lastError ?? e.cause
+  }
+  return undefined
+}
+
+/** Only use an actual measured excess, not a proxy's lower bound. */
+export function contextTokenGap(error: unknown): number | undefined {
+  const overflow = parseMaxTokensContextOverflowError(error)
+  if (overflow && !overflow.inputIsLowerBound) {
+    const excess =
+      overflow.inputTokens + overflow.maxTokens - overflow.contextLimit
+    if (excess > 0) return excess
+  }
+  const text = streamErrorText(error).replace(/(\d),(?=\d{3}\b)/g, '$1')
+  const direct =
+    /(\d+)\s*(?:tokens?)?\s*>\s*(\d+)\s*(?:maximum|max|tokens?|limit|$)/i.exec(
+      text,
+    )
+  const openai =
+    /maximum context length (?:is|of) (\d+) tokens?[\s\S]*?(?:requested|resulted in|contains?) (\d+) tokens?/i.exec(
+      text,
+    )
+  const gap = direct
+    ? Number(direct[1]) - Number(direct[2])
+    : openai
+      ? Number(openai[2]) - Number(openai[1])
+      : 0
+  return Number.isSafeInteger(gap) && gap > 0 ? gap : undefined
 }
 
 /**

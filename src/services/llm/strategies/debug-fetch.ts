@@ -1,3 +1,5 @@
+import { fetchWithSummaryMediaRetry } from '../compact-image-retry.js'
+
 /**
  * Wraps fetch so we can inspect what the OpenAI SDK POSTs to `/v1/responses`.
  * Set `OPENAI_DEBUG_REQUEST=1` to dump every body, or leave unset to dump only failures.
@@ -12,7 +14,7 @@ export function createDebugFetch(): typeof fetch {
           ? input.toString()
           : input.url
     const body = init?.body
-    const response = await fetch(input, init)
+    const response = await fetchWithSummaryMediaRetry(input, init)
 
     const shouldDump = dumpAll || !response.ok
     if (

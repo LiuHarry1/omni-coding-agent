@@ -107,6 +107,16 @@ function stepArgs(
   return { args, requests, messages }
 }
 
+it('does not replay an unchanged turn when reactive compaction cannot make room', async () => {
+  const { args, requests } = stepArgs(() => {
+    throw refusal('context_length_exceeded')
+  })
+  const result = await runStep(args)
+  expect(requests).toHaveLength(1)
+  expect(result.completedCleanly).toBe(false)
+  expect(result.completionError).toContain('compaction could not make room')
+})
+
 it('shares allow_large only within one model response, including after an API retry', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'read-room-'))
   vi.stubEnv('COMPACT_THRESHOLD_OVERRIDE', '67000')

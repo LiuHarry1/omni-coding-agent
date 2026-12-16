@@ -162,7 +162,9 @@ async function testPtlPrefixRetry(): Promise<void> {
   assert.equal(result.summary, 'retry summary')
   assert.equal(prefixes.length, 2)
   assert.deepEqual(prefixes[0], ['u1', 'a1', 'u2', 'a2'])
-  assert.deepEqual(prefixes[1], ['u2', 'a2'])
+  // A shorter summary input must not silently discard the initial request.
+  assert.deepEqual(prefixes[1], ['u1', 'a1', 'u2'])
+  assert.deepEqual(result.messagesToKeep, [messages[3]])
   assert.equal(prompts[0], prompts[1])
 }
 

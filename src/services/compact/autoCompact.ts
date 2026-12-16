@@ -215,7 +215,7 @@ export interface CompactOptions {
   enrichment?: CompactEnrichment
   /** Session-memory config; when set, prefer SM compact before full LLM. */
   sessionMemory?: SessionMemoryConfig
-  /** Micro clears evict paths; summaries replace the cache with fully restored files. */
+  /** Summaries stage complete snapshots and non-authorizing path references. */
   readFileState?: ReadFileState
   /** Main-loop runner for a cache-safe full-compact fork. */
   runAgent?: RunAgentFn
@@ -351,15 +351,13 @@ async function compactMessages(
   // Micro-compaction may evict a Read before we build the summary. Keep only
   // the local paths, never reuse their old contents or a remote worker's path.
   let localPaths: Set<string> | undefined
+  const references = new Set<string>()
   if (opts.readFileState && !aggressive && (force || tokens >= triggerAt)) {
     localPaths = new Set()
     for (const [file, entry] of opts.readFileState) {
-      if (
-        !entry.environmentId &&
-        (entry.contentHash || opts.trigger === 'manual')
-      ) {
-        localPaths.add(file)
-      }
+      if (entry.environmentId) continue
+      if (entry.contentHash || opts.trigger === 'manual') localPaths.add(file)
+      if (entry.compactReference || entry.isPartialView) references.add(file)
     }
   }
   if (shouldMicro) {
@@ -459,6 +457,7 @@ async function compactMessages(
   // re-trigger forever on the content it just re-injected.
   const fileRestore = {
     localPaths,
+    references,
     restoredReads: opts.readFileState ? restoredReads : undefined,
     maxFiles: cfg.maxFilesToRestore,
     maxTokensPerFile: cfg.maxTokensPerFile,
@@ -486,7 +485,9 @@ async function compactMessages(
         messages: working,
         sessionId,
         config: smConfig,
-        autoCompactThreshold: force || aggressive ? undefined : triggerAt,
+        // Reactive compaction is forced, but its unabridged tail must still
+        // fit before we retry the rejected request.
+        autoCompactThreshold: automatic ? triggerAt : undefined,
         latestKeepStart: keepStart,
         absorbLatest:
           level === 'rapid_refill' &&
@@ -548,6 +549,7 @@ async function compactMessages(
     provider,
     enrichment: opts.enrichment,
     skipFileRestore,
+    blocked: automatic && level === 'blocked',
     trigger: opts.trigger ?? 'auto',
     preTokens: tokensBeforeFull,
     runAgent: opts.runAgent,

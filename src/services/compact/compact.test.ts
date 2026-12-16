@@ -1,7 +1,44 @@
 import { describe, expect, it } from 'vitest'
 import type { Message, RoleMessage } from '../../core/types.js'
 import { formatCompactSummaryMessage } from '../session-memory/prompts.js'
-import { stripMediaForSummary } from './compact.js'
+import {
+  buildSummarySystem,
+  formatCompactSummary,
+  stripMediaForSummary,
+} from './compact.js'
+
+describe('summary instructions', () => {
+  it('distinguishes manual summaries and preserves boundaries on authority and work', () => {
+    const manual = buildSummarySystem('  focus on tests  ', 'manual')
+    const automatic = buildSummarySystem()
+    expect(manual).toContain('Additional Instructions:\nfocus on tests')
+    expect(manual).toContain('only a <summary> block')
+    expect(manual).not.toContain('<analysis>')
+    expect(automatic).toContain('<analysis>')
+    for (const prompt of [automatic, manual]) {
+      expect(prompt).toContain('explicit constraints verbatim')
+      expect(prompt).toContain('not user tasks')
+      expect(prompt).toContain('approvals, or confirmations')
+      expect(prompt).toContain('pass or fail')
+      expect(prompt).toContain('modified that you did not create')
+    }
+  })
+
+  it('keeps quoted tags and never commits an unfinished draft as a summary', () => {
+    const text = 'test <analysis>example</analysis> $&'
+    expect(
+      formatCompactSummary(
+        `<analysis>draft</analysis><summary>${text}</summary>`,
+      ),
+    ).toBe(text)
+    expect(formatCompactSummary('<analysis>unfinished')).toBe('')
+    expect(
+      formatCompactSummary('<analysis>lost tag<summary>done</summary>'),
+    ).toBe('done')
+    expect(formatCompactSummary('<summary>unfinished')).toBe('')
+    expect(formatCompactSummary('plain text')).toBe('plain text')
+  })
+})
 
 describe('compact continuation', () => {
   const call = (toolName: string): Message => ({

@@ -565,12 +565,7 @@ SM compact requires:
 - `notesGeneration` not to change while it is being read.
 - If `lastSummarizedMessageId` exists, it must be found in the current messages.
 
-The trimming algorithm starts by retaining messages after `lastSummarizedMessageId`, then expands backward while satisfying:
-
-- `compactMinTokens`, which defaults to 10,000.
-- `compactMaxTokens`, which defaults to 40,000.
-- `compactMinTextMessages`, which defaults to 5.
-- Tool-call / tool-result pairs are not split.
+All messages after `lastSummarizedMessageId` are retained. The algorithm then adds older messages until it has both `compactMinTokens` (10,000 by default) and `compactMinTextMessages` (5 by default), or reaches `compactMaxTokens` (40,000 by default). This last setting stops expansion, not retention: a 70,000-token unsummarized tail stays intact. A whole message or tool-call/result pair can also take the retained history past the expansion limit.
 
 The final message shape is:
 
@@ -582,7 +577,7 @@ The final message shape is:
 
 The summary body can also include the Active Todo List and recently read file content. If Session Memory is truncated, the full path to `summary.md` is included.
 
-If the constructed messages still reach the auto compact threshold, SM compact is abandoned and falls back to Full LLM Compact.
+For automatic compaction, including recovery after an API overflow, if the constructed messages still reach the threshold, SM compact falls back to Full LLM Compact rather than deleting unsummarized messages.
 Persistence appends only the boundary, summary, and rebuilt attachments; recent messages are not copied after the boundary, preventing duplicate events in the transcript.
 
 ### 7.4 Full LLM Compact

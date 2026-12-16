@@ -52,12 +52,12 @@ const upload = (): Message => ({
   ],
 })
 
-function fixture(overflows = 0) {
+function fixture(overflows = 0, error = new Error('context length exceeded')) {
   const inputs: string[] = []
   const model = new MockLanguageModelV3({
     doGenerate: async ({ prompt }) => {
       inputs.push(JSON.stringify(prompt))
-      if (inputs.length <= overflows) throw new Error('context length exceeded')
+      if (inputs.length <= overflows) throw error
       return {
         content: [{ type: 'text', text: '<summary>Older work</summary>' }],
         finishReason: { unified: 'stop', raw: 'stop' },
@@ -315,5 +315,103 @@ describe('automatic compaction by API round', () => {
     expect(inputs[1]).toContain('first')
     expect(inputs[1]).not.toContain('payload-m')
     expect(outcome.messages.slice(2)).toEqual([...moved, latest])
+  })
+
+  it.each([true, false])(
+    'never trims history for a 429 (manual=%s)',
+    async manual => {
+      const { compact, inputs } = fixture(
+        1,
+        Object.assign(
+          new Error('Rate limit exceeded: too many tokens per minute'),
+          { statusCode: 429 },
+        ),
+      )
+      const latest = reply('latest')
+      attachTokenUsage(latest, { inputTokens: 120_000 })
+      const result = await compact(
+        [prompt(), reply('first'), prompt(), latest],
+        manual ? { force: true, trigger: 'manual' } : {},
+      )
+      expect(inputs).toHaveLength(1)
+      expect(result.source).toBe('none')
+      expect(result.appendMessages).toBeUndefined()
+    },
+  )
+
+  it.each([
+    ['prompt is too long: 200001 tokens > 200000 maximum', 1],
+    ['prompt is too long: 200,100 tokens > 200,000 maximum', 3],
+    ['context_length_exceeded', 3],
+  ] as const)(
+    'moves whole rounds based on the gap: %s',
+    async (message, moved) => {
+      const { compact, inputs } = fixture(1, new Error(message))
+      const last = reply('latest')
+      attachTokenUsage(last, { inputTokens: 120_000 })
+      const rounds = [
+        reply('large'.repeat(600)),
+        reply('middle'.repeat(120)),
+        reply('a'),
+        reply('b'),
+      ]
+      const result = await compact([prompt(), ...rounds, last])
+      expect(inputs).toHaveLength(2)
+      expect(inputs[1]).toContain('Inspect the layout')
+      expect(result.messages.slice(2)).toEqual([...rounds.slice(-moved), last])
+    },
+  )
+
+  it('only truncates on a hard limit, protects pending input, and discloses the gap', async () => {
+    const { compact, inputs } = fixture(1)
+    const pair = reads('only', 'a', 'b')
+    const pending = upload()
+    const original = [prompt(), ...pair, pending]
+    const result = await compact(original, { force: true, aggressive: true })
+    expect(result.source).toBe('full')
+    expect(inputs).toHaveLength(2)
+    expect(inputs[1]).toContain('earlier conversation truncated')
+    expect(inputs[1]).toContain('payload-a')
+    expect(inputs[1]).toContain('payload-b')
+    expect(inputs.join('')).not.toContain('Only change CSS')
+    expect(result.messages.slice(2)).toEqual([pending])
+    expect(JSON.stringify(result.appendMessages)).toContain(
+      'does not cover the entire history',
+    )
+    expect(JSON.stringify(original)).not.toContain('truncated')
+  })
+
+  it('stops after three head cuts without committing a false boundary', async () => {
+    const { compact, inputs } = fixture(
+      100,
+      Object.assign(new Error('request too large'), { statusCode: 413 }),
+    )
+    const all = [
+      prompt(),
+      ...Array.from({ length: 7 }, (_, i) => reply(`round${i}`)),
+    ]
+    const last = all.at(-1)!
+    attachTokenUsage(last, { inputTokens: 177_000 })
+    const outcome = await compact(all)
+    expect(outcome.source).toBe('none')
+    expect(outcome.appendMessages).toBeUndefined()
+    const cuts = inputs.filter(s =>
+      s.includes('earlier conversation truncated'),
+    )
+    expect(cuts).toHaveLength(3)
+    expect(new Set(inputs).size).toBe(inputs.length)
+    expect(cuts.every(s => s.includes('round6'))).toBe(true)
+    expect(
+      cuts.every(s => s.match(/earlier conversation truncated/g)?.length === 1),
+    ).toBe(true)
+  })
+
+  it('never drops the opening user message for a normal threshold', async () => {
+    const { compact, inputs } = fixture(100)
+    const last = reply('last')
+    attachTokenUsage(last, { inputTokens: 120_000 })
+    const result = await compact([prompt(), reply('old'), last])
+    expect(result.source).toBe('none')
+    expect(inputs).toHaveLength(1)
   })
 })

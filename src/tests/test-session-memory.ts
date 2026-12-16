@@ -31,6 +31,7 @@ import {
 } from '../services/session-memory/index.js'
 import {
   createCompactBoundaryMessage,
+  getMessagesAfterCompactBoundary,
   isCompactBoundaryMessage,
 } from '../core/messages/compact-boundary.js'
 import { getSessionMemoryState } from '../services/session-memory/state.js'
@@ -45,6 +46,10 @@ import {
 } from '../session/paths.js'
 import { resolveAgentHome } from '../utils/workspace/request-scope.js'
 import { compactIfNeeded } from '../services/compact/index.js'
+import {
+  attachTokenUsage,
+  estimateConversationTokens,
+} from '../services/compact/tokens.js'
 import { extractSessionMemory } from '../services/session-memory/extract.js'
 import {
   enqueueKeyedExtract,
@@ -188,24 +193,44 @@ async function main(): Promise<void> {
   const missing = calculateMessagesToKeepIndex(msgs, 'no-such-id', keepCfg)
   assert(missing === -1, 'missing cursor returns -1')
 
-  // Forward-trim when tail exceeds maxTokens
-  const fat: Message[] = []
-  for (let i = 0; i < 20; i++) {
-    fat.push(
-      ensureMessageUuid({
-        role: 'user',
-        content: 'x'.repeat(4000), // ~1000 tokens each by chars/4
-      }),
-    )
-  }
-  const trimmed = calculateMessagesToKeepIndex(fat, undefined, {
-    minTokens: 1,
-    maxTokens: 2500,
-    minTextMessages: 1,
-  })
+  // The ceiling limits how far we expand into already summarized history.
+  const budget = { minTokens: 10_000, maxTokens: 40_000, minTextMessages: 5 }
+  const covered = assistantText('Already summarized')
+  const atLimit = user('x'.repeat(160_000))
   assert(
-    trimmed > 0 && trimmed < fat.length,
-    `forward-trim keep index under maxTokens (got ${trimmed})`,
+    calculateMessagesToKeepIndex([covered, atLimit], covered.uuid, budget) ===
+      1,
+    'at exactly 40K, stop expanding even if the text minimum is unmet',
+  )
+  assert(
+    calculateMessagesToKeepIndex(
+      [covered, atLimit, user('next')],
+      atLimit.uuid,
+      budget,
+    ) === 1,
+    'keep the entire message that crosses 40K during backward expansion',
+  )
+  const call = assistantTool('uncovered-result')
+  assert(
+    calculateMessagesToKeepIndex(
+      [covered, call, toolResult('uncovered-result'), atLimit],
+      call.uuid,
+      budget,
+    ) === 1,
+    'an oversized tail still pulls in the matching tool call',
+  )
+  const constraint = user('Only change the frontend. Never edit the database.')
+  const tail = [
+    constraint,
+    assistantText('Understood'),
+    user('x'.repeat(140_000)),
+    assistantText('y'.repeat(140_000)),
+    user('Continue'),
+  ]
+  const history = [user('Initial task'), covered, ...tail]
+  assert(
+    calculateMessagesToKeepIndex(history, covered.uuid, budget) === 2,
+    'never drop an uncovered user constraint from a 70K tail',
   )
 
   // SM compact with filled notes
@@ -297,8 +322,6 @@ async function main(): Promise<void> {
     'in-flight SM compact still preserves a tail',
   )
 
-  // Manual semantics: plain /compact may use SM; steering forces Full.
-  state.lastSummarizedMessageId = (msgs[2] as { uuid?: string }).uuid
   const provider: IProvider = {
     chatModel: () => ({}) as ReturnType<IProvider['chatModel']>,
     streamTextExtras: () => ({}),
@@ -308,6 +331,79 @@ async function main(): Promise<void> {
   const runAgent: RunAgentFn = async () =>
     '<summary>manually steered full summary</summary>'
   const compactTools = { Bash: {} as AnyTool }
+  // Exercise the automatic and API-overflow paths with the same 70K tail.
+  // Cached usage drives the initial trigger, not the post-compact estimate.
+  attachTokenUsage(tail.at(-2)!, { inputTokens: 170_000 })
+  const oldThreshold = process.env.COMPACT_THRESHOLD_OVERRIDE
+  try {
+    for (const [threshold, aggressive, expected] of [
+      [167_000, false, 'session_memory'],
+      [60_000, false, 'full'],
+      [60_000, true, 'full'],
+    ] as const) {
+      state.lastSummarizedMessageId = covered.uuid
+      process.env.COMPACT_THRESHOLD_OVERRIDE = String(threshold)
+      const prefixes: Message[][] = []
+      const outcome = await compactIfNeeded(
+        history.slice(),
+        new EventBus(),
+        noopWireEmitter,
+        'test-model',
+        process.cwd(),
+        [],
+        {
+          force: aggressive,
+          aggressive,
+          sessionMemory: { ...SM_CONFIG, compactMaxTokens: budget.maxTokens },
+          runAgent: async (_prompt, opts) => {
+            prefixes.push(opts.messages ?? [])
+            return '<summary>Only change the frontend. Never edit the database.</summary>'
+          },
+          cacheSafeParams: {
+            systemPrompt: 'main',
+            tools: compactTools,
+            provider,
+            model: 'test-model',
+            forkContextMessages: history,
+          },
+        },
+        undefined,
+        provider,
+        SESSION_ID,
+      )
+      assert(
+        outcome.source === expected,
+        `70K uncovered at ${threshold} (aggressive=${aggressive}) → ${expected}`,
+      )
+      const replay = getMessagesAfterCompactBoundary([
+        ...history,
+        ...(outcome.appendMessages ?? []),
+      ])
+      if (expected === 'session_memory') {
+        assert(
+          prefixes.length === 0 &&
+            estimateConversationTokens(tail) > 70_000 &&
+            replay.length === tail.length + 2 &&
+            tail.every((m, i) => replay[i + 2] === m),
+          'session memory preserves every uncovered message on replay without an LLM call',
+        )
+      } else {
+        assert(
+          prefixes.length === 1 &&
+            prefixes[0]!.includes(constraint) &&
+            replay.at(-1) === tail.at(-1),
+          'oversized candidate routes the original constraint to full summarization and keeps pending input',
+        )
+      }
+    }
+  } finally {
+    if (oldThreshold === undefined)
+      delete process.env.COMPACT_THRESHOLD_OVERRIDE
+    else process.env.COMPACT_THRESHOLD_OVERRIDE = oldThreshold
+  }
+
+  // Manual semantics: plain /compact may use SM; steering forces Full.
+  state.lastSummarizedMessageId = msgs[2]!.uuid
   const plainManual = await compactIfNeeded(
     [...msgs],
     new EventBus(),
