@@ -116,7 +116,7 @@ describe('the home page, below the composer', () => {
     )
     // Four starters, then View all and the four sessions. A starter fills
     // the box; it is not a second kind of send.
-    expect(texts(html, 'home-starters__chip')).toEqual(DESKTOP_HOME_STARTERS)
+    expect(texts(html, 'home-starters__label')).toEqual(DESKTOP_HOME_STARTERS)
     expect(html.match(/<button/g)).toHaveLength(9)
     expect(html).not.toMatch(/\p{Extended_Pictographic}/u)
   })
@@ -147,14 +147,14 @@ describe('the home page, below the composer', () => {
 
     const html = start()
     expect(html).toContain('home-starters')
-    expect(texts(html, 'home-starters__chip')).toEqual(DESKTOP_HOME_STARTERS)
+    expect(texts(html, 'home-starters__label')).toEqual(DESKTOP_HOME_STARTERS)
     expect(html).not.toContain('home-recent')
   })
 
   it('shows the cloud sentences when the runtime is cloud', () => {
     useCapabilitiesStore.setState({ profile: 'cloud' })
 
-    expect(texts(start(), 'home-starters__chip')).toEqual(CLOUD_HOME_STARTERS)
+    expect(texts(start(), 'home-starters__label')).toEqual(CLOUD_HOME_STARTERS)
   })
 
   it('steps the starters aside once the composer has a draft', () => {

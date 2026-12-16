@@ -12,6 +12,71 @@ import { useCapabilitiesStore } from '../stores/capabilities-store.js'
 import { getUser } from '../lib/auth.js'
 import { useDesktopSso } from '../lib/desktop.js'
 
+function StarterIcon({ prompt }) {
+  const lower = prompt.toLowerCase()
+  const props = {
+    className: 'home-starters__icon',
+    width: 14,
+    height: 14,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.9,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': 'true',
+  }
+
+  if (lower.includes('test') || lower.includes('fix')) {
+    return (
+      <svg {...props}>
+        <path d='M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z' />
+      </svg>
+    )
+  }
+  if (lower.includes('page') && lower.includes('summarize')) {
+    return (
+      <svg {...props}>
+        <circle cx='12' cy='12' r='10' />
+        <line x1='2' y1='12' x2='22' y2='12' />
+        <path d='M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z' />
+      </svg>
+    )
+  }
+  if (lower.includes('app') || lower.includes('computer')) {
+    return (
+      <svg {...props}>
+        <rect x='2' y='3' width='20' height='14' rx='2' />
+        <line x1='8' y1='21' x2='16' y2='21' />
+        <line x1='12' y1='17' x2='12' y2='21' />
+      </svg>
+    )
+  }
+  if (lower.includes('repository') || lower.includes('explain')) {
+    return (
+      <svg {...props}>
+        <path d='M4 19.5A2.5 2.5 0 0 1 6.5 17H20' />
+        <path d='M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z' />
+      </svg>
+    )
+  }
+  if (lower.includes('find') || lower.includes('where')) {
+    return (
+      <svg {...props}>
+        <circle cx='11' cy='11' r='8' />
+        <line x1='21' y1='21' x2='16.65' y2='16.65' />
+      </svg>
+    )
+  }
+  return (
+    <svg {...props}>
+      <rect x='3' y='3' width='18' height='18' rx='2' />
+      <line x1='3' y1='9' x2='21' y2='9' />
+      <line x1='9' y1='21' x2='9' y2='9' />
+    </svg>
+  )
+}
+
 function SessionIcon() {
   return (
     <svg
@@ -89,7 +154,8 @@ export function HomeStart() {
               className='home-starters__chip'
               onClick={() => fill(prompt)}
             >
-              {prompt}
+              <StarterIcon prompt={prompt} />
+              <span className='home-starters__label'>{prompt}</span>
             </button>
           ))}
         </div>
