@@ -492,6 +492,7 @@ export async function runChatTurn(
         {
           force: true,
           trigger: 'manual',
+          abortSignal: turnAbort.signal,
           instructions: instructions || undefined,
           enrichment: {
             toolNames: Object.keys(prepared.tools),
@@ -524,12 +525,9 @@ export async function runChatTurn(
         )
         const tokensAfter = tokenCountWithEstimation(activeMessages).total
         const tokenLine = `~${tokensBefore.toLocaleString()} -> ~${tokensAfter.toLocaleString()} tokens`
-        const kept = activeMessages.filter(
-          m => !(isRoleMessage(m) && m.role === 'user' && m.isCompactSummary),
-        ).length
         replyText =
           `Compacted: ${msgsBefore} transcript messages, ${activeMessages.length} active messages` +
-          ` (kept ${kept} recent), ${tokenLine}.` +
+          ` (kept ${outcome.keptMessageCount} recent), ${tokenLine}.` +
           (instructions ? `\nFocus: ${instructions}` : '')
       } else {
         replyText =
@@ -583,6 +581,7 @@ export async function runChatTurn(
         provider: side.provider,
         modelId: side.modelId,
         config: sm,
+        compaction: resolvedSettings.config.compaction,
         force: true,
         runAgent,
         cwd,
@@ -691,6 +690,7 @@ export async function runChatTurn(
       defaultTier: 'small',
     })
     const memoryHooks = createMemoryLifecycleHooks({
+      compaction: resolvedSettings.config.compaction,
       sessionMemory: resolvedSettings.config.sessionMemory,
       sessionMemoryModelId: sessionMemorySide.modelId,
       sessionMemoryProvider: sessionMemorySide.provider,

@@ -125,6 +125,7 @@ async function main(): Promise<void> {
       {
         messages: appendMessages,
         appendMessages,
+        keptMessageCount: 0,
         source: 'full',
       },
       [],

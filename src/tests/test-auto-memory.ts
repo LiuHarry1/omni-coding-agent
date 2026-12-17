@@ -428,9 +428,18 @@ function writeResult(toolCallId: string, isError = false): Message {
         enabled: true,
         extractEveryNTurns: every,
       },
+      compaction: { ...DEFAULTS.compaction, contextWindow: 262_144 },
       force,
-      runAgent: async () => {
+      runAgent: async (_, options) => {
         calls++
+        if (calls === 1) {
+          assert(
+            options.querySource === 'auto_memory' &&
+              options.compaction?.contextWindow === 262_144 &&
+              !options.compaction.enabled,
+            'auto-memory inherits the request window without recursive compaction',
+          )
+        }
         if (fail) throw new Error('simulated extraction failure')
         await blocked
         return 'done'

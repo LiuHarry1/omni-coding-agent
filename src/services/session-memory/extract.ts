@@ -13,6 +13,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import type {
+  CompactionConfig,
   IProvider,
   Message,
   RunAgentFn,
@@ -26,6 +27,8 @@ import {
   type CacheSafeParams,
 } from '../../core/forked-agent.js'
 import { EDIT_FILE_TOOL_NAME } from '../../constants/tool_names.js'
+import { recordReadInState } from '../../utils/read/read-file-state.js'
+import type { ReadFileState } from '../../utils/read/types.js'
 import { tokenCountWithEstimation } from '../compact/tokens.js'
 import { ensureMessageUuids, getMessageUuid } from './messageUuid.js'
 import {
@@ -141,6 +144,7 @@ export type ExtractSessionMemoryArgs = {
   provider: IProvider
   modelId: string
   config: SessionMemoryConfig
+  compaction?: CompactionConfig
   /** Fork runner (main agent loop). Required for Edit-only extract. */
   runAgent: RunAgentFn
   /** Workspace cwd (custom template/prompt discovery). */
@@ -211,47 +215,57 @@ async function runSessionMemoryExtract(
     // Snapshot at run time (freshest for coalesced jobs).
     const forkMessages = messages.slice()
     const useCacheSafe = config.cacheSafe !== false && !!cacheSafeParams
-    const canUseTool = createPathScopedEditCanUseTool(
-      EDIT_FILE_TOOL_NAME,
-      memoryPath,
-    )
+    const fork = {
+      prompt: userPrompt,
+      abortSignal,
+      runAgent,
+      canUseTool: createPathScopedEditCanUseTool(
+        EDIT_FILE_TOOL_NAME,
+        memoryPath,
+      ),
+      querySource: 'session_memory' as const,
+      compaction: args.compaction,
+      forkLabel: force ? 'session_memory_manual' : 'session_memory',
+      maxSteps: SESSION_MEMORY_MAX_STEPS,
+      cwd: cwd ?? process.cwd(),
+      sessionId,
+    }
 
     if (useCacheSafe && cacheSafeParams) {
+      // The parent's Edit validator requires a Read. Seed only the file read
+      // during setup; later edits see the draft until the final atomic commit.
+      const readFileState: ReadFileState = new Map()
+      recordReadInState(
+        readFileState,
+        memoryPath,
+        current,
+        undefined,
+        undefined,
+      )
+      const snapshot = readFileState.get(memoryPath)
+      if (snapshot) snapshot.editDraft = draft
       const tools = overrideToolExecute(
         cacheSafeParams.tools,
         EDIT_FILE_TOOL_NAME,
         editExecute,
       )
       await runForkedAgent({
-        prompt: userPrompt,
-        abortSignal,
-        runAgent,
+        ...fork,
+        contextOverrides: { readFileState },
         cacheSafeParams: {
           ...cacheSafeParams,
           tools,
           forkContextMessages: forkMessages,
         },
-        canUseTool,
-        forkLabel: force ? 'session_memory_manual' : 'session_memory',
-        maxSteps: SESSION_MEMORY_MAX_STEPS,
-        cwd: cwd ?? process.cwd(),
-        sessionId,
       })
     } else {
       await runForkedAgent({
-        prompt: userPrompt,
-        abortSignal,
-        runAgent,
+        ...fork,
         systemPrompt: SESSION_MEMORY_FORK_SYSTEM_PROMPT,
         tools: { [EDIT_FILE_TOOL_NAME]: editTool },
         provider,
         model: modelId,
         forkContextMessages: forkMessages,
-        canUseTool,
-        forkLabel: force ? 'session_memory_manual' : 'session_memory',
-        maxSteps: SESSION_MEMORY_MAX_STEPS,
-        cwd: cwd ?? process.cwd(),
-        sessionId,
       })
     }
 

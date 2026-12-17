@@ -7,6 +7,7 @@ const MODE_META = {
   ask: { id: 'ask', label: 'Ask', desc: 'Read-only exploration' },
   plan: { id: 'plan', label: 'Plan', desc: 'Design before building' },
 }
+const DEFAULT_MODES = Object.keys(MODE_META)
 
 export default function ModePicker() {
   const agentMode = useChatStore(s => s.agentMode)
@@ -23,7 +24,7 @@ export default function ModePicker() {
   const ref = useRef(null)
   const flyoutRef = useRef(null)
 
-  const modes = agentPicker?.modes ?? ['agent', 'ask', 'plan']
+  const modes = agentPicker?.modes ?? DEFAULT_MODES
 
   const showTip = (e, label, desc) => {
     if (!desc) {

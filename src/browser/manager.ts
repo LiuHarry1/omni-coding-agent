@@ -54,19 +54,11 @@ import {
 
 const IDLE_TTL_MS = 30 * 60 * 1000
 
-export interface BrowserHandoff {
-  targetId: string
-  url: string
-  title: string
-}
-
 interface Live {
   key: string
   backend: BrowserBackend
   currentTargetId?: string
   lastUsed: number
-  lastUrl?: string
-  lastTitle?: string
   ephemeralProfileDir?: string
   ownsBackend: boolean
   idleTimer: NodeJS.Timeout | null
@@ -317,15 +309,6 @@ async function getSharedExtensionBackend(cwd: string): Promise<BrowserBackend> {
         const unsubscribeTargetGone = relayInst.onTargetGone(event => {
           clearTabMemory(event.targetId)
           clearViewportScreenshot(backend, event.targetId)
-          for (const live of lives.values()) {
-            if (
-              live.backend === backend &&
-              live.currentTargetId === event.targetId
-            ) {
-              live.lastUrl = undefined
-              live.lastTitle = undefined
-            }
-          }
         })
         sharedExtension = {
           backend,
@@ -586,14 +569,12 @@ export async function resolveTab(
 
   if (tabs.length === 1) {
     setCurrentTab(tabs[0].targetId, sessionId)
-    recordHandoff(sessionId, tabs[0])
     return { backend, targetId: tabs[0].targetId }
   }
 
   if (tabs.length === 0) {
     const tab = await backend.createTab()
     setCurrentTab(tab.targetId, sessionId)
-    recordHandoff(sessionId, tab)
     return { backend, targetId: tab.targetId }
   }
 
@@ -603,7 +584,6 @@ export async function resolveTab(
   const real = tabs.filter(t => t.url && t.url !== 'about:blank')
   if (real.length === 1) {
     setCurrentTab(real[0].targetId, sessionId)
-    recordHandoff(sessionId, real[0])
     return { backend, targetId: real[0].targetId }
   }
 
@@ -629,28 +609,6 @@ export function getCurrentTabId(sessionId?: string): string | undefined {
   return lives.get(browserSessionKey(sessionId))?.currentTargetId
 }
 
-export function recordHandoff(
-  sessionId: string | undefined,
-  tab: { targetId?: string; url?: string; title?: string },
-): void {
-  const live = lives.get(browserSessionKey(sessionId))
-  if (!live) return
-  if (tab.targetId) live.currentTargetId = tab.targetId
-  if (tab.url) live.lastUrl = tab.url
-  if (tab.title !== undefined) live.lastTitle = tab.title
-  live.lastUsed = Date.now()
-}
-
-export function getBrowserHandoff(sessionId?: string): BrowserHandoff | null {
-  const live = lives.get(browserSessionKey(sessionId))
-  if (!live?.currentTargetId || !live.lastUrl) return null
-  return {
-    targetId: live.currentTargetId,
-    url: live.lastUrl,
-    title: live.lastTitle ?? '',
-  }
-}
-
 export async function openTab(
   cwd: string,
   url?: string,
@@ -659,7 +617,6 @@ export async function openTab(
   const backend = await getBrowser(cwd, sessionId)
   const tab = await backend.createTab(url)
   setCurrentTab(tab.targetId, sessionId)
-  recordHandoff(sessionId, tab)
   return tab
 }
 

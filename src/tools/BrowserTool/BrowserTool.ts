@@ -33,7 +33,6 @@ import {
   getBrowser,
   getCurrentTabId,
   openTab,
-  recordHandoff,
   resolveTab,
   setCurrentTab,
 } from '../../browser/manager.js'
@@ -455,13 +454,8 @@ function defineBrowserTool<S extends z.ZodTypeAny>(cfg: {
                 abortOnTimeout,
               )
               if (data.url || data.title) {
-                recordHandoff(sessionId, {
-                  targetId:
-                    (getCurrentTabId(sessionId) ?? active.targetId) ||
-                    undefined,
-                  url: data.url,
-                  title: data.title,
-                })
+                const current = getCurrentTabId(sessionId) ?? active.targetId
+                if (current) setCurrentTab(current, sessionId)
               }
               return { data }
             } catch (err) {

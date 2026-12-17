@@ -82,7 +82,6 @@ export function createTurnPromptResolver(input: {
           profile,
           cwd,
           projectRules,
-          session.id,
           modelId,
           memoryPromptSegment,
           !!turns,

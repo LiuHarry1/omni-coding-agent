@@ -11,7 +11,7 @@ import type { IProvider } from '../../services/llm/types.js'
 import type { StreamResult } from '../agent/streamConsumer.js'
 import { agentLogTag, activateDeferredTools } from './helpers.js'
 import type { QueryStopReason } from './types.js'
-import { getActiveModelMessages } from '../../services/compact/index.js'
+import { getQueryMessages } from './pre-turn.js'
 
 export async function postTurn(input: {
   step: number
@@ -23,6 +23,7 @@ export async function postTurn(input: {
   memoryPrefetch?: AgentOptions['memoryPrefetch']
   toolUseContext?: AgentOptions['toolUseContext']
   sessionId?: string
+  querySource?: AgentOptions['querySource']
   onAfterStep?: (ctx: AgentLifecycleSnapshot) => void
   activeSystemPrompt: string
   provider: IProvider
@@ -76,7 +77,7 @@ export async function postTurn(input: {
 
   if (sessionId && onAfterStep) {
     onAfterStep({
-      messages: getActiveModelMessages(messages, sessionId),
+      messages: getQueryMessages(input),
       systemPrompt: activeSystemPrompt,
       tools: { ...activeTools },
       provider,

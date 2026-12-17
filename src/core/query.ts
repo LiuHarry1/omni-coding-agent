@@ -33,6 +33,7 @@ import { productionDeps } from './query/deps.js'
 import type { StreamResult } from './agent/streamConsumer.js'
 import type { ToolUseSummary } from '../services/toolUseSummary/toolUseSummaryGenerator.js'
 import { emitTurnEnd } from './query/post-turn.js'
+import { getQueryMessages } from './query/pre-turn.js'
 import { createDumpRecorder } from './query/run-step.js'
 import { stopHookBlockCap, stopHookBlockWarning } from './query/stop-hooks.js'
 import type { Continue, Terminal } from './query/transitions.js'
@@ -45,7 +46,6 @@ import {
 import {
   compactionLimits,
   createAutoCompactTracking,
-  getActiveModelMessages,
   RAPID_REFILL_ERROR,
   tokenCountWithEstimation,
 } from '../services/compact/index.js'
@@ -198,7 +198,14 @@ export async function* queryEvents(
     pendingQueryEvents.push({ type: 'compaction', messages: rows })
     onFullCompaction?.(rows)
   }
-  let emittedUpTo = opts.newMessagesFrom ?? messages.length
+  // The fork's input prefix is for cache reuse, never a source of answers.
+  // Unlike the event cursor, this boundary also excludes the seeded prompt.
+  const outputStart = messages.length
+  const partialResult = () =>
+    extractPartialResult(
+      opts.querySource ? messages.slice(outputStart) : messages,
+    )
+  let emittedUpTo = opts.newMessagesFrom ?? outputStart
   function* flush(): Generator<QueryEvent> {
     while (pendingQueryEvents.length > 0) yield pendingQueryEvents.shift()!
     while (emittedUpTo < messages.length) {
@@ -384,7 +391,8 @@ export async function* queryEvents(
         break
       case 'max_turns':
         if (terminal.summarized) wire.done()
-        else reportError(`Reached max steps (${stepLimit})`)
+        else if (!opts.querySource)
+          reportError(`Reached max steps (${stepLimit})`)
         break
       case 'model_error':
         reportError(terminal.error)
@@ -420,7 +428,11 @@ export async function* queryEvents(
       sessionId,
       onTurnEnd,
       {
-        messages: getActiveModelMessages(messages, sessionId),
+        messages: getQueryMessages({
+          messages,
+          sessionId,
+          querySource: opts.querySource,
+        }),
         systemPrompt: state.systemPrompt,
         tools: { ...activeTools },
         ...modelFor(state.usingFallbackModel),
@@ -471,7 +483,15 @@ export async function* queryEvents(
         )
 
       if (turnCount > stepLimit) {
-        const text = extractPartialResult(messages) ?? priorText
+        // Forks have a hard turn budget. A generic progress report is not a
+        // compact summary, and memory forks cannot edit with tools disabled.
+        if (opts.querySource) {
+          return yield* finish(
+            { reason: 'max_turns', turnCount, summarized: false },
+            '',
+          )
+        }
+        const text = partialResult() ?? priorText
         console.log(
           `[agent] maxSteps=${stepLimit} reached — forcing final answer (tools disabled)`,
         )
@@ -524,6 +544,8 @@ export async function* queryEvents(
 
       const activeMessages = await deps.preTurn({
         messages,
+        querySource: opts.querySource,
+        abortSignal,
         autoCompactTracking,
         eventBus: loopBus,
         wire,
@@ -553,10 +575,14 @@ export async function* queryEvents(
       // Don't repeat a failed summary via reactive compaction. After a
       // successful micro pass the last API usage still includes old tool
       // payloads, so don't use that stale baseline to veto the smaller turn.
+      // Summary forks need the prefix that triggered compaction. Let the
+      // provider decide whether it fits instead of blocking them on an estimate.
       const limits = compactionLimits(compaction, requestModel.provider)
       if (
-        !limits.autoCompactEnabled ||
-        autoCompactTracking.consecutiveFailures > 0
+        opts.querySource !== 'session_memory' &&
+        opts.querySource !== 'compact' &&
+        (!limits.autoCompactEnabled ||
+          autoCompactTracking.consecutiveFailures > 0)
       ) {
         const currentTokens = tokenCountWithEstimation(activeMessages).total
         if (currentTokens >= limits.blockingLimit) {
@@ -605,6 +631,7 @@ export async function* queryEvents(
         hooks,
         cwd,
         compaction,
+        querySource: opts.querySource,
         sessionMemory,
         sessionId,
         onFullCompaction: rows => {
@@ -632,8 +659,7 @@ export async function* queryEvents(
                 ? 'aborted_tools'
                 : 'aborted_streaming',
           },
-          extractPartialResult(messages) ??
-            (priorText || stepResult.text || ''),
+          partialResult() ?? (priorText || stepResult.text || ''),
         )
       }
 
@@ -661,8 +687,7 @@ export async function* queryEvents(
         return yield* finishModelError(
           stepResult.completionError ??
             'Upstream stream ended before the response completed.',
-          extractPartialResult(messages) ??
-            (priorText || stepResult.text || ''),
+          partialResult() ?? (priorText || stepResult.text || ''),
         )
       }
 
@@ -764,6 +789,7 @@ export async function* queryEvents(
         memoryPrefetch,
         toolUseContext,
         sessionId,
+        querySource: opts.querySource,
         onAfterStep,
         activeSystemPrompt,
         provider: stepModel.provider,
@@ -781,7 +807,7 @@ export async function* queryEvents(
             reason: 'hook_stopped',
             notice: hookStopNotice(stepResult.hookStopped),
           },
-          extractPartialResult(messages) ?? finalText,
+          partialResult() ?? finalText,
         )
       }
 
@@ -811,7 +837,7 @@ export async function* queryEvents(
           )
           return yield* finish(
             { reason: 'max_output_tokens' },
-            extractPartialResult(messages) ?? finalText,
+            partialResult() ?? finalText,
           )
         }
         const attempt = maxOutputTokensRecoveryCount + 1
@@ -847,7 +873,7 @@ export async function* queryEvents(
           // After a second empty reply, don't pick up an earlier turn's answer.
           const answer = emptyResponse
             ? priorText
-            : (extractPartialResult(messages) ?? finalText)
+            : (partialResult() ?? finalText)
           // The model is done. Stop hooks may end the turn with a reason of
           // their own, or send it back to work with feedback.
           if (hooks?.has('Stop')) {

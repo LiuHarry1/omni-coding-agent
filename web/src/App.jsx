@@ -44,7 +44,7 @@ export default function App() {
   useEffect(() => {
     syncHljs()
     void globalThis.desktop?.setTitleBarTheme?.(theme)
-  }, [theme])
+  }, [theme, syncHljs])
 
   useEffect(() => {
     if (capabilitiesReady && currentSessionId) switchSession(currentSessionId)

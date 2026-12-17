@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useChatStore } from '../stores/chat-store.js'
 import { useSessionSwitcherStore } from '../stores/session-switcher-store.js'
 import { agentApi } from '../lib/api/agent.js'
@@ -24,17 +24,17 @@ export default function SessionSwitcher() {
   const me = getUser()
   const superUser = isSuperUser(me)
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     try {
       const data = await agentApi.listSessions()
       setSessions(data.sessions || [])
       setViewAll(Boolean(data.view_all))
     } catch {}
-  }
+  }, [setSessions])
 
   useEffect(() => {
     refresh()
-  }, [])
+  }, [refresh])
 
   useEffect(() => {
     if (!open) return

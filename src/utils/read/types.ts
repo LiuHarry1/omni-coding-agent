@@ -187,6 +187,8 @@ export class MaxFileReadTokenExceededError extends Error {
 /** Per-path cache entry for Read dedup + Edit/Write bookkeeping. */
 export interface ReadFileStateEntry {
   content: string
+  /** Fork-local staged text for Edit planning. The disk snapshot stays unchanged. */
+  editDraft?: { readonly content: string }
   /** Digest of the Read/Write snapshot (full source on workers), never of a change notification. */
   contentHash?: string
   /** Remote snapshots must never authorize a write to a host path or another worker. */

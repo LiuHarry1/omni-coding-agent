@@ -42,7 +42,10 @@ export async function runAgent(
   const result = next.value
   // A stop that races the model can surface as `error` with no text; callers
   // that asked for throwOnError still want an AbortError, not a hard failure.
-  if (opts.abortSignal?.aborted) {
+  if (
+    opts.abortSignal?.aborted ||
+    (opts.querySource && result.reason === 'aborted')
+  ) {
     const err = new Error('Subagent stopped by user.')
     err.name = 'AbortError'
     throw err

@@ -420,6 +420,10 @@ async function main(): Promise<void> {
     plainManual.source === 'session_memory',
     'plain manual compact prefers Session Memory',
   )
+  assert(
+    plainManual.keptMessageCount === sm!.messagesToKeep.length,
+    'manual Session Memory counts only the preserved original messages',
+  )
 
   state.lastSummarizedMessageId = (msgs[2] as { uuid?: string }).uuid
   const steeredManual = await compactIfNeeded(
@@ -450,6 +454,10 @@ async function main(): Promise<void> {
   assert(
     steeredManual.source === 'full',
     'manual compact with instructions bypasses Session Memory',
+  )
+  assert(
+    steeredManual.keptMessageCount === 0,
+    'manual full compact does not count new transcript events as kept messages',
   )
 
   fs.rmSync(memPath)

@@ -3,15 +3,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../../core/event-bus.js'
+import {
+  instantiateTool,
+  validateToolCall,
+} from '../../core/tool-definition.js'
 import type {
-  AnyTool,
   IProvider,
   Message,
   RunAgentFn,
+  ToolContext,
 } from '../../core/types.js'
 import { noopWireEmitter } from '../../core/wire-emitter.js'
 import { createSession, forgetSession } from '../../session/store.js'
+import { definition as edit } from '../../tools/FileEditTool/FileEditTool.js'
+import { EDIT_READ_REQUIRED } from '../../utils/read/read-file-state.js'
 import { DEFAULTS } from '../../utils/settings/manager.js'
+import { StreamingToolExecutor } from '../tools/StreamingToolExecutor.js'
 import { compactIfNeeded } from '../compact/autoCompact.js'
 import {
   attachTokenUsage,
@@ -86,7 +93,7 @@ describe('session memory across compact boundaries', () => {
     return {
       provider,
       model: 'test',
-      tools: { Edit: {} as AnyTool },
+      tools: { Edit: instantiateTool(edit, cwd, {} as ToolContext) },
       systemPrompt: 'test',
       forkContextMessages: messages,
     }
@@ -148,6 +155,103 @@ describe('session memory across compact boundaries', () => {
     expect(result).toMatch(/^Edited /)
     return 'updated'
   }
+
+  it.each([true, false])(
+    'passes the request window to session memory without enabling nested compaction (cacheSafe=%s)',
+    async cacheSafe => {
+      const compaction = {
+        ...DEFAULTS.compaction,
+        enabled: true,
+        contextWindow: 262_144,
+        maxOutputTokens: 16_384,
+      }
+      const runAgent = vi.fn(editNotes)
+      const result = await extractSessionMemory({
+        cwd,
+        sessionId,
+        messages: history,
+        config: { ...config, cacheSafe },
+        compaction,
+        provider,
+        modelId: 'test',
+        force: !cacheSafe,
+        cacheSafeParams: cacheSafe ? cacheParams(history) : undefined,
+        runAgent,
+      })
+      expect(result.ok).toBe(true)
+      expect(runAgent.mock.calls[0]![1]).toMatchObject({
+        querySource: 'session_memory',
+        logLabel: cacheSafe ? 'session_memory' : 'session_memory_manual',
+        compaction: { ...compaction, enabled: false },
+      })
+      expect(compaction.enabled).toBe(true)
+    },
+  )
+
+  it('validates cache-safe edits against the private notes draft, not the parent or stale disk text', async () => {
+    const model = 'qwen3.8-27b'
+    const cache = { ...cacheParams(history), model }
+    const parent = cache.tools.Edit
+    const input = {
+      file_path: path,
+      old_string: 'Prior notes',
+      new_string: 'First draft',
+    }
+    const results: string[] = []
+    const result = await extractSessionMemory({
+      cwd,
+      sessionId,
+      messages: history,
+      config: { ...config, cacheSafe: true },
+      provider,
+      modelId: model,
+      cacheSafeParams: cache,
+      runAgent: async (_, options) => {
+        expect(options.tools.Edit!.inputSchema).toBe(parent.inputSchema)
+        expect(options.tools.Edit!.description).toBe(parent.description)
+        const executor = new StreamingToolExecutor(options.canUseTool!, {
+          tools: options.tools,
+          modelId: model,
+          wire: noopWireEmitter,
+          abortController: new AbortController(),
+          concurrencyPolicy: () => false,
+        })
+        executor.addTool({ toolName: 'Edit', toolCallId: 'first', input })
+        executor.addTool({
+          toolName: 'Edit',
+          toolCallId: 'second',
+          input: {
+            ...input,
+            old_string: 'First draft',
+            new_string: 'Final notes',
+          },
+        })
+        for await (const call of executor.getRemainingResults())
+          results.push(call.result)
+        expect(fs.readFileSync(path, 'utf8')).toBe(notes)
+        expect(
+          await options.canUseTool!('Edit', {
+            ...input,
+            file_path: path + '.other',
+          }),
+        ).toMatchObject({ behavior: 'deny' })
+        return 'updated'
+      },
+    })
+    expect(results).toEqual([
+      expect.stringMatching(/^Edited /),
+      expect.stringMatching(/^Edited /),
+    ])
+    expect(result).toEqual({ ok: true, memoryPath: path })
+    expect(fs.readFileSync(path, 'utf8')).toBe(
+      notes.replace('Prior notes', 'Final notes'),
+    )
+    expect(getSessionMemoryState(sessionId).notesGeneration).toBe(1)
+    expect(await validateToolCall(parent, input, model)).toEqual({
+      result: false,
+      message: EDIT_READ_REQUIRED,
+    })
+  })
 
   it.each(['session_memory', 'full'])(
     'rebases growth and tool counting after %s, including reload',

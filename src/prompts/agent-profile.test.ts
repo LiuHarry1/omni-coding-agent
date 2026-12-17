@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BrowserConfig } from '../browser/types.js'
-import type { BrowserHandoff } from '../browser/manager.js'
+import type { BrowserConfig, BrowserTab } from '../browser/types.js'
+import {
+  closeBrowser,
+  resolveTab,
+  setBrowserBackendFactory,
+} from '../browser/manager.js'
+import { createTurnPromptResolver } from '../turn/turn-system-prompt.js'
 
 const state = vi.hoisted(() => ({
-  handoff: null as BrowserHandoff | null,
   browser: { enabled: true, mode: 'extension' } as BrowserConfig,
-}))
-
-vi.mock('../browser/manager.js', () => ({
-  getBrowserHandoff: () => state.handoff,
 }))
 
 vi.mock('../utils/settings/manager.js', async importOriginal => {
@@ -26,7 +26,6 @@ vi.mock('../utils/settings/manager.js', async importOriginal => {
   }
 })
 
-const { getSystemPromptForAgentProfile } = await import('./agent-profile.js')
 const { parseAgentFromMarkdown } =
   await import('../tools/AgentTool/mergeAgents.js')
 
@@ -41,17 +40,43 @@ function primary(name: string, frontmatter: Record<string, unknown> = {}) {
 }
 
 const promptFor = (agent: ReturnType<typeof primary>) =>
-  getSystemPromptForAgentProfile(agent, process.cwd(), undefined, 's1', 'm')
+  createTurnPromptResolver({
+    cwd: process.cwd(),
+    session: {
+      id: 's1',
+      permissionMode: { mode: 'agent' },
+      agentType: agent.agentType,
+    },
+    prepared: {
+      mainThreadProfile: agent,
+      projectRules: '',
+      memoryPromptSegment: '',
+    },
+    activeAgents: [],
+  })({ modelId: 'qwen3.8-27b', usingFallback: false, tools: {} })
 
-const openPage: BrowserHandoff = {
-  targetId: 'T1',
-  url: 'http://127.0.0.1:5173/approvals',
-  title: 'Approvals',
+function fakeBrowser(tabs: BrowserTab[]) {
+  setBrowserBackendFactory(async () => ({
+    kind: 'isolated',
+    listTabs: async () => tabs,
+    createTab: async () => {
+      throw new Error('Unexpected new tab')
+    },
+    closeTab: async () => {},
+    send: async () => {
+      throw new Error('Unexpected browser request')
+    },
+    getActiveUserTabId: async () => null,
+    focusTab: async () => {},
+    restoreTab: async () => {},
+    dispose: async () => {},
+  }))
 }
 
 describe('browser block in a primary profile prompt', () => {
-  afterEach(() => {
-    state.handoff = null
+  afterEach(async () => {
+    await closeBrowser('s1')
+    setBrowserBackendFactory(null)
     state.browser = { enabled: true, mode: 'extension' }
   })
 
@@ -60,36 +85,55 @@ describe('browser block in a primary profile prompt', () => {
     expect(prompt).toContain('Session startup')
   })
 
-  it('gives other primaries nothing before this chat opened a page', async () => {
-    const prompt = await promptFor(
-      primary('assistant', { disallowedTools: 'LSP' }),
-    )
-    expect(prompt).not.toContain('Session startup')
-    expect(prompt).not.toContain('already has a page open')
-  })
+  it.each(['attach', 'isolated', 'extension'] as const)(
+    'keeps the %s system prefix stable across browser turns',
+    async mode => {
+      state.browser = { enabled: true, mode }
+      const agent = primary('browser')
+      const initial = await promptFor(agent)
+      const report = {
+        title: 'Expense - Aug 2026 Meals & Food - SAP Concur',
+        url:
+          'https://us2.concursolutions.com/nui/expense/reports/' +
+          'X'.repeat(20),
+        targetId: 'A'.repeat(32),
+      }
+      const tabs = [report]
+      fakeBrowser(tabs)
+      await resolveTab(process.cwd(), undefined, 's1')
+      const resumed = await promptFor(agent)
+      expect(resumed.length - initial.length).toBe(0)
+      expect(resumed).toBe(initial)
+      expect(resumed).not.toContain(report.url)
+      expect(resumed).not.toContain(report.title)
+      expect(resumed).not.toContain(report.targetId)
+      tabs.push({
+        targetId: 'T2',
+        url: 'https://example.test/',
+        title: 'Other',
+      })
+      expect((await resolveTab(process.cwd(), undefined, 's1')).targetId).toBe(
+        report.targetId,
+      )
+      await resolveTab(process.cwd(), 'T2', 's1')
+      expect(await promptFor(agent)).toBe(initial)
+      expect((await resolveTab(process.cwd(), undefined, 's1')).targetId).toBe(
+        'T2',
+      )
+    },
+  )
 
-  it('gives other primaries only the handoff once a page is open', async () => {
-    state.handoff = openPage
-    const prompt = await promptFor(
-      primary('assistant', { disallowedTools: 'LSP' }),
-    )
-    expect(prompt).toContain(
-      'This chat already has a page open: Approvals — http://127.0.0.1:5173/approvals (tab T1).',
-    )
-    expect(prompt).not.toContain('Session startup')
-  })
-
-  it('omits the handoff when the profile cannot drive the browser', async () => {
-    state.handoff = openPage
-    expect(
-      await promptFor(primary('assistant', { disallowedTools: 'browser_*' })),
-    ).not.toContain('already has a page open')
-    expect(
-      await promptFor(primary('assistant', { tools: ['Read'] })),
-    ).not.toContain('already has a page open')
-    state.browser = { enabled: false }
-    expect(
-      await promptFor(primary('assistant', { disallowedTools: 'LSP' })),
-    ).not.toContain('already has a page open')
+  it('keeps tab metadata out of other primaries too', async () => {
+    fakeBrowser([
+      { targetId: 'T1', url: 'https://example.test/', title: 'Approvals' },
+    ])
+    await resolveTab(process.cwd(), undefined, 's1')
+    for (const rules of [
+      { tools: ['browser_navigate'] },
+      { disallowedTools: 'browser_*' },
+    ]) {
+      const prompt = await promptFor(primary('assistant', rules))
+      expect(prompt).not.toMatch(/Session startup|example\.test|Approvals/)
+    }
   })
 })

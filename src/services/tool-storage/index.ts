@@ -22,6 +22,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import {
+  getCachedSessionLocation,
   getScratchDataDir,
   getSessionDataDir,
   getToolResultFilePath,
@@ -297,10 +298,8 @@ export function maybePersistAfterExecute(
 }
 
 /**
- * Micro-compact helper: ensure sidecar exists, return reference text.
- * Falls back to the generic cleared marker when session/path unavailable.
- * Works for any tool (payloads from sessions predating the execute-time cap,
- * or below-threshold-but-clearable old results).
+ * Check the actual reference before writing. A rejected reference leaves the
+ * original intact; the marker is only for unavailable storage.
  */
 export function offloadReferenceForCompact(
   sessionId: string | undefined,
@@ -308,29 +307,19 @@ export function offloadReferenceForCompact(
   toolName: string,
   content: string,
   fallbackMarker: string,
-): string {
-  if (isPersistedReference(content)) return content
-
-  if (sessionId && content.length > 0) {
+  accept: (replacement: string) => boolean,
+): string | undefined {
+  if (sessionId && content && getCachedSessionLocation(sessionId)) {
     const filePath = getToolResultFilePath(sessionId, toolCallId)
-    if (!fs.existsSync(filePath)) {
-      try {
-        fs.mkdirSync(path.dirname(filePath), { recursive: true })
-        writeFileIfAbsentAtomic(filePath, content)
-        console.log(
-          `[tool-storage] PERSIST (on compact) ${toolName} ${toolCallId.slice(0, 12)}... -> ${filePath}`,
-        )
-      } catch {
-        return fallbackMarker
-      }
-    }
-    return buildPersistedReference(
+    const reference = buildPersistedReference(
       filePath,
       toolName,
       content.length,
       isToolResultsHostOnly(sessionId),
     )
+    if (!accept(reference)) return undefined
+    if (writeToolResultFile(sessionId, toolCallId, toolName, content))
+      return reference
   }
-
-  return fallbackMarker
+  return accept(fallbackMarker) ? fallbackMarker : undefined
 }

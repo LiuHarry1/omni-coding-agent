@@ -9,6 +9,7 @@ import * as path from 'node:path'
 import type { LanguageModel } from 'ai'
 import type { AnyTool, IProvider, Message, RunAgentFn } from '../core/types.js'
 import { isRoleMessage } from '../core/types.js'
+import { prepareRequestMessages } from '../core/agent/prepareMessagesForApi.js'
 import { EventBus } from '../core/event-bus.js'
 import { noopWireEmitter } from '../core/wire-emitter.js'
 import {
@@ -17,13 +18,17 @@ import {
 } from '../core/messages/compact-boundary.js'
 import {
   applyMicroCompactProjection,
+  attachTokenUsage,
   compactIfNeeded,
+  estimateConversationTokens,
   getActiveModelMessages,
   microCompact,
   rebaseMicroCompactState,
   resetMicroCompactState,
+  tokenCountWithEstimation,
 } from '../services/compact/index.js'
 import { BASH_TOOL_NAME } from '../constants/tool_names.js'
+import { DEFAULTS } from '../utils/settings/manager.js'
 import {
   createSession,
   deleteSession,
@@ -56,6 +61,180 @@ function provider(): IProvider {
     streamTextExtras: () => ({}),
     defaultModelId: () => 'test-model',
     describe: () => 'test',
+  }
+}
+
+function expenseHistory(): Message[] {
+  const messages: Message[] = [{ role: 'user', content: 'Summarize receipts' }]
+  function pair(id: string, name: string, input: Record<string, unknown>) {
+    const call = { toolCallId: id, toolName: name }
+    messages.push(
+      {
+        role: 'assistant',
+        uuid: `call-${id}`,
+        id,
+        timestamp: Date.now() - 600_000,
+        content: [{ type: 'tool-call', ...call, input }],
+      },
+      {
+        role: 'tool',
+        uuid: `result-${id}`,
+        content: [
+          {
+            type: 'tool-result',
+            ...call,
+            output: { type: 'text', value: id.repeat(2_000) },
+          },
+        ],
+      },
+    )
+  }
+  const file_path = 'summary_rows.json'
+  pair('write', 'Write', { file_path, content: 'receipt '.repeat(500) })
+  pair('edit', 'Edit', { file_path, old_string: 'receipt', new_string: 'meal' })
+  for (let i = 0; i < 6; i++) pair(`page${i}`, 'browser_snapshot', {})
+  return messages
+}
+
+function requestCalls(messages: Message[]) {
+  return prepareRequestMessages(messages, provider(), undefined).flatMap(m =>
+    m.role === 'assistant' ? m.content.filter(p => p.type === 'tool-call') : [],
+  )
+}
+
+function testParallelCallOrder(): void {
+  const calls = ['first', 'second'].map(toolCallId => ({
+    toolName: 'Write',
+    toolCallId,
+  }))
+  const history: Message[] = [
+    {
+      role: 'assistant',
+      content: calls.map(call => ({
+        type: 'tool-call',
+        ...call,
+        input: { file_path: call.toolCallId, content: 'text' },
+      })),
+    },
+    {
+      role: 'tool',
+      content: [...calls].reverse().map(call => ({
+        type: 'tool-result',
+        ...call,
+        output: { type: 'text', value: 'x'.repeat(300) },
+      })),
+    },
+  ]
+  const { messages, cleared } = microCompact(history, 1)
+  assert.equal(cleared, 1)
+  assert.equal(messages[0], history[0])
+  assert.equal(toolOutput(messages, 'second'), 'x'.repeat(300))
+  assert.notEqual(toolOutput(messages, 'first'), 'x'.repeat(300))
+  assert.equal(
+    microCompact(history, 0, undefined, { preserveFrom: 0 }).cleared,
+    0,
+  )
+}
+
+async function testResultOnlyMicro(): Promise<void> {
+  for (const idle of [false, true]) {
+    const history = expenseHistory()
+    const expected = structuredClone(requestCalls(history))
+    assert.equal(expected.length, 8)
+    attachTokenUsage(history.at(-2)!, { inputTokens: idle ? 30_000 : 115_000 })
+    const outcome = await compactIfNeeded(
+      history,
+      new EventBus(),
+      noopWireEmitter,
+      'test-model',
+      process.cwd(),
+      [],
+      {},
+      {
+        ...DEFAULTS.compaction,
+        enabled: true,
+        contextWindow: 160_000,
+        maxOutputTokens: 20_000,
+        microCompactKeepRecent: 5,
+        timeBasedMicroEnabled: idle,
+        timeBasedMicroGapMinutes: 5,
+      },
+      provider(),
+    )
+    assert.equal(outcome.source, 'micro')
+    const active = outcome.messages
+    assert.deepEqual(requestCalls(active), expected)
+    for (const id of ['write', 'edit', 'page0']) {
+      assert.ok(toolOutput(active, id)!.length < 200)
+      assert.equal(toolOutput(history, id), id.repeat(2_000))
+    }
+    for (let i = 1; i <= 5; i++) {
+      assert.equal(
+        toolOutput(active, `page${i}`),
+        toolOutput(history, `page${i}`),
+      )
+    }
+    const repeated = microCompact(active, 5)
+    assert.equal(repeated.cleared, 0)
+    assert.equal(repeated.tokensFreed, 0)
+    const direct = microCompact(history, 5)
+    assert.equal(direct.cleared, 3)
+    assert.equal(
+      direct.tokensFreed,
+      estimateConversationTokens(history) - estimateConversationTokens(active),
+    )
+  }
+}
+
+function testLegacyInputProjection(): void {
+  const sessionId = createSession({ cwd: process.cwd() }).id
+  try {
+    const history = expenseHistory()
+    attachTokenUsage(history[1]!, { inputTokens: 50 })
+    attachTokenUsage(history.at(-2)!, { inputTokens: 100 })
+    const loc = getCachedSessionLocation(sessionId)!
+    const dir = sessionDataDir(loc, sessionId)
+    fs.mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, 'micro-compact.json')
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        inputs: [{ messageUuid: 'call-write', toolCallId: 'write' }],
+        results: [
+          {
+            messageUuid: 'result-page0',
+            toolCallId: 'page0',
+            replacement: 'saved',
+          },
+        ],
+      }),
+    )
+    const restored = getActiveModelMessages(history, sessionId)
+    assert.deepEqual(requestCalls(restored), requestCalls(history))
+    assert.equal(toolOutput(restored, 'page0'), 'saved')
+    assert.equal(tokenCountWithEstimation(restored).source, 'est')
+    assert.equal(tokenCountWithEstimation(history).realBaseline, 100)
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf-8')).inputs, undefined)
+    resetMicroCompactState(sessionId)
+    assert.equal(
+      tokenCountWithEstimation(getActiveModelMessages(history, sessionId))
+        .source,
+      'est',
+    )
+    history.push({
+      role: 'assistant',
+      uuid: 'new',
+      content: [{ type: 'text', text: 'Done' }],
+    })
+    attachTokenUsage(history.at(-1)!, { inputTokens: 45_000 })
+    resetMicroCompactState(sessionId)
+    const fresh = getActiveModelMessages(history, sessionId)
+    assert.equal(tokenCountWithEstimation(fresh).realBaseline, 45_000)
+    assert.equal(toolOutput(fresh, 'page0'), 'saved')
+  } finally {
+    resetMicroCompactState(sessionId)
+    deleteSession(sessionId)
   }
 }
 
@@ -217,8 +396,8 @@ function testMicroProjectionRebasesToPreservedTail(): void {
       {
         type: 'tool-call',
         toolCallId: 'rebase-call',
-        toolName: BASH_TOOL_NAME,
-        input: { command: 'large output' },
+        toolName: 'Write',
+        input: { file_path: 'summary_rows.json', content: '[]' },
       },
     ],
   }
@@ -229,7 +408,7 @@ function testMicroProjectionRebasesToPreservedTail(): void {
       {
         type: 'tool-result',
         toolCallId: 'rebase-call',
-        toolName: BASH_TOOL_NAME,
+        toolName: 'Write',
         output: { type: 'text', value: 'p'.repeat(3_000) },
       },
     ],
@@ -263,10 +442,12 @@ function testMicroProjectionRebasesToPreservedTail(): void {
       [assistant, tool],
       [boundary, summary, assistant, tool],
     )
+    resetMicroCompactState(sessionId)
     const rebuilt = getActiveModelMessages(
       [...history, boundary, summary],
       sessionId,
     )
+    assert.deepEqual(requestCalls(rebuilt), requestCalls(history))
     assert.notEqual(toolOutput(rebuilt, 'rebase-call'), 'p'.repeat(3_000))
 
     const transcript = [...history]
@@ -275,6 +456,7 @@ function testMicroProjectionRebasesToPreservedTail(): void {
       {
         messages: [boundary, summary, assistant, tool],
         appendMessages: [boundary, summary],
+        keptMessageCount: 2,
         source: 'session_memory',
       },
       [],
@@ -473,6 +655,12 @@ function testReactiveRetryLimit(): void {
   )
 }
 
+testParallelCallOrder()
+await testResultOnlyMicro()
+testLegacyInputProjection()
+console.log(
+  '[PASS] threshold and idle micro preserve request inputs and migrate legacy clears',
+)
 await testMicroProjectionLifetime()
 await testReactiveTailPreservesToolPair()
 testMicroProjectionRebasesToPreservedTail()

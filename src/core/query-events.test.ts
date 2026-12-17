@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { attachTokenUsage } from '../services/compact/tokens.js'
+import { DEFAULTS } from '../utils/settings/manager.js'
 import { queryEvents } from './query.js'
 import type { QueryEvent } from './query/events.js'
 import type { QueryResult } from './query/types.js'
@@ -120,6 +122,76 @@ describe('queryEvents', () => {
     )
     expect(compactionAt).toBeGreaterThanOrEqual(0)
     expect(summaryAt).toBeGreaterThan(compactionAt)
+  })
+
+  it.each(['session_memory', 'compact'] as const)(
+    'lets %s summarize a prefix above the normal blocking threshold',
+    async querySource => {
+      const last: Message = { role: 'assistant', id: 'a1', content: [] }
+      attachTokenUsage(last, { inputTokens: 191_947 })
+      const h = createQueryHarness({
+        querySource,
+        compaction: { ...DEFAULTS.compaction, enabled: false },
+        messages: [last, { role: 'user', content: 'Summarize' }],
+      })
+      h.scriptSteps([{ text: 'summary' }])
+      const { result } = await drain(queryEvents(h.options))
+      expect(result.reason).toBe('completed')
+      expect(h.deps.runStep).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each(['compact', 'session_memory', 'auto_memory'] as const)(
+    'never returns the parent answer or forces an extra step for %s',
+    async querySource => {
+      const h = createQueryHarness({
+        querySource,
+        maxSteps: 1,
+        messages: [
+          {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Old answer' }],
+          },
+          { role: 'user', content: 'Fork task' },
+        ],
+      })
+      h.scriptSteps([{ text: '' }])
+      const empty = await drain(queryEvents(h.options))
+      expect(empty.result.finalText).toBe('')
+
+      h.scriptSteps([
+        {
+          text: 'I will check.',
+          toolCalls: [{ toolName: 'Read', toolCallId: 'c', input: {} }],
+        },
+      ])
+      const limited = await drain(queryEvents(h.options))
+      expect(limited.result.reason).toBe('max_steps')
+      expect(limited.result.finalText).toBe('')
+      expect(h.deps.forceFinalAnswerOnMaxSteps).not.toHaveBeenCalled()
+    },
+  )
+
+  it('checks auto-memory against the selected provider, not the log label or a larger parent window', async () => {
+    const last: Message = { role: 'assistant', id: 'a1', content: [] }
+    attachTokenUsage(last, { inputTokens: 191_947 })
+    const h = createQueryHarness({
+      querySource: 'auto_memory',
+      logLabel: 'session_memory',
+      compaction: {
+        ...DEFAULTS.compaction,
+        enabled: false,
+        contextWindow: 262_144,
+      },
+      provider: { contextWindow: () => 200_000 },
+      messages: [last, { role: 'user', content: 'Extract' }],
+    })
+    const { result } = await drain(queryEvents(h.options))
+    expect(result.terminal).toMatchObject({
+      reason: 'blocking_limit',
+      blockingLimit: 177_000,
+    })
+    expect(h.deps.runStep).not.toHaveBeenCalled()
   })
 
   it('stops at the blocking limit when auto-compaction is off', async () => {

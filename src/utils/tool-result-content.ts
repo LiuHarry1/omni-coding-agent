@@ -15,6 +15,7 @@ import type {
   ToolResultContentBlockParam,
   ToolResultOutput,
   ToolResultOutputContentPart,
+  ToolResultPart,
 } from '../core/types.js'
 
 export const IMAGE_TEXT_PLACEHOLDER = '[image]'
@@ -88,4 +89,15 @@ export function countOutputImages(
 ): number {
   if (!output || output.type !== 'content') return 0
   return output.value.filter(part => part.type === 'image-data').length
+}
+
+/** Older transcripts recorded failures as text before isError was reliable. */
+export function isToolResultError(
+  part: ToolResultPart,
+  text?: string,
+): boolean {
+  return (
+    part.isError === true ||
+    (text ?? toolResultOutputToText(part.output)).startsWith('Error:')
+  )
 }

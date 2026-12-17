@@ -12,14 +12,19 @@
  *
  */
 import type {
+  AgentOptions,
   AnyTool,
+  AssistantMessage,
   CompactionConfig,
   IEventBus,
   IProvider,
   Message,
   RunAgentFn,
   ToolContext,
+  ToolMessage,
 } from './types.js'
+import { isRoleMessage } from './types.js'
+import { createAssistantMessage } from './message-factory.js'
 import type { CanUseToolFn } from '../utils/permissions/can-use-tool.js'
 import type { ReadFileState } from '../utils/read/types.js'
 import { runWithForkedReadFileState } from '../utils/read/read-file-state.js'
@@ -201,6 +206,7 @@ export type ForkedAgentParams = {
   model?: string
   forkContextMessages?: Message[]
   canUseTool?: CanUseToolFn
+  querySource?: AgentOptions['querySource']
   /** Analytics / log label (e.g. `session_memory`). */
   forkLabel?: string
   maxSteps?: number
@@ -214,6 +220,8 @@ export type ForkedAgentParams = {
 }
 
 export type ForkedAgentResult = {
+  /** Model and tool output only, never the cache prefix or seeded user prompt. */
+  messages: (AssistantMessage | ToolMessage)[]
   /** Final text returned by `runAgent`. */
   text: string
   /** Duration of the fork loop. */
@@ -254,6 +262,7 @@ export async function runForkedAgent(
 ): Promise<ForkedAgentResult> {
   params.abortSignal?.throwIfAborted()
   const forkLabel = params.forkLabel ?? 'fork'
+  const querySource = params.querySource ?? 'fork'
   const start = Date.now()
 
   const cache = params.cacheSafeParams
@@ -261,11 +270,13 @@ export async function runForkedAgent(
   const provider = cache?.provider ?? params.provider
   const model = cache?.model ?? params.model
   const rawTools = cache?.tools ?? params.tools
+  // The caller captured the model-visible prefix. runAgent assigns missing
+  // UUIDs in place, so only those rows need a private copy as well.
   const forkContextMessages = (
     cache?.forkContextMessages ??
     params.forkContextMessages ??
     []
-  ).slice()
+  ).map(message => (message.uuid ? message : { ...message }))
 
   if (!systemPrompt) {
     throw new Error(`runForkedAgent[${forkLabel}]: systemPrompt required`)
@@ -287,6 +298,7 @@ export async function runForkedAgent(
     params.abortSignal,
   )
 
+  const compaction = params.compaction ?? params.contextOverrides?.compaction
   const isolated = createSubagentContext(cache?.toolUseContext, {
     ...params.contextOverrides,
     eventBus: params.eventBus ?? params.contextOverrides?.eventBus,
@@ -298,10 +310,13 @@ export async function runForkedAgent(
       params.sessionId ??
       params.contextOverrides?.sessionId ??
       cache?.toolUseContext?.sessionId,
-    compaction:
-      params.compaction ??
-      params.contextOverrides?.compaction ??
-      ({ ...DEFAULTS.compaction, enabled: false } satisfies CompactionConfig),
+    // Every fork keeps the request's budgets but owns no session compaction.
+    compaction: {
+      ...(compaction ??
+        cache?.toolUseContext?.compaction ??
+        DEFAULTS.compaction),
+      enabled: false,
+    },
     // Never inherit sessionMemory unless caller opts in via contextOverrides.
     sessionMemory: params.contextOverrides?.sessionMemory,
   })
@@ -337,8 +352,13 @@ export async function runForkedAgent(
   // The fork's file tools resolve through `activeReadFileState`, so their reads
   // land here instead of the session map — even though the tool instances were
   // bound to the parent's ToolContext at create time.
-  const forkReadFileState: ReadFileState = new Map()
+  // Only inherit reads explicitly made for this fork, never the parent session's.
+  const forkReadFileState: ReadFileState = new Map(
+    params.contextOverrides?.readFileState,
+  )
 
+  const outputMessages: ForkedAgentResult['messages'] = []
+  let receivedEvents = false
   try {
     const text = await runWithForkedReadFileState(forkReadFileState, () =>
       params.runAgent(params.prompt, {
@@ -349,12 +369,19 @@ export async function runForkedAgent(
         eventBus: isolated.eventBus,
         wire: isolated.wire,
         messages: forkContextMessages,
+        onMessage(message) {
+          receivedEvents = true
+          if (isRoleMessage(message) && message.role !== 'user') {
+            outputMessages.push(message)
+          }
+        },
         maxSteps: params.maxSteps,
         model,
         provider,
         canUseTool: params.canUseTool,
         cwd: isolated.cwd ?? process.cwd(),
         compaction: isolated.compaction,
+        querySource,
         // Explicitly omit sessionMemory / sessionMemoryModelId — no nested extract.
         sessionId: isolated.sessionId,
         logLabel: forkLabel,
@@ -362,6 +389,11 @@ export async function runForkedAgent(
     )
 
     params.abortSignal?.throwIfAborted()
+    // Injected text-only runners don't emit events. Never use this adapter
+    // for an event stream that produced no assistant answer.
+    if (!receivedEvents && text.trim()) {
+      outputMessages.push(createAssistantMessage([{ type: 'text', text }]))
+    }
     const durationMs = Date.now() - start
     const fmt = (n: number) => n.toLocaleString()
     const usageParts = [
@@ -375,7 +407,7 @@ export async function runForkedAgent(
         `textChars=${typeof text === 'string' ? text.length : 0} ` +
         `steps=${usageAcc.steps} usage[${usageParts.join(' ')}]`,
     )
-    return { text, durationMs, forkLabel }
+    return { messages: outputMessages, text, durationMs, forkLabel }
   } catch (err) {
     if (params.abortSignal?.aborted) throw err
     const durationMs = Date.now() - start

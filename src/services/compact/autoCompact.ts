@@ -25,7 +25,6 @@ import {
   applyMicroCompactProjection,
   microCompact,
   rebaseMicroCompactState,
-  resetMicroCompactState,
 } from './microCompact.js'
 import {
   compactConversation,
@@ -205,6 +204,7 @@ export function createAutoCompactTracking(): AutoCompactTrackingState {
 // ── Public entry ────────────────────────────────────────
 
 export interface CompactOptions {
+  abortSignal?: AbortSignal
   tracking?: AutoCompactTrackingState
   force?: boolean
   aggressive?: boolean
@@ -229,11 +229,21 @@ export type CompactSource = 'none' | 'micro' | 'session_memory' | 'full'
 export type CompactOutcome = {
   /** Active model view after compaction. */
   messages: Message[]
-  /** Events to append to the complete transcript for summarizing compacts. */
-  appendMessages?: Message[]
-  source: CompactSource
   rapidRefillBreakerTripped?: boolean
-}
+} & (
+  | {
+      source: 'none' | 'micro'
+      appendMessages?: never
+      keptMessageCount?: never
+    }
+  | {
+      source: 'session_memory' | 'full'
+      /** New transcript events, excluding the preserved segment. */
+      appendMessages: Message[]
+      /** Original messages retained verbatim, excluding boundary, summary and attachments. */
+      keptMessageCount: number
+    }
+)
 
 export function isSummarizingCompactSource(
   source: CompactSource,
@@ -532,6 +542,7 @@ async function compactMessages(
         return {
           messages: sm.messages,
           appendMessages: sm.appendMessages,
+          keptMessageCount: sm.messagesToKeep.length,
           source: 'session_memory',
         }
       }
@@ -553,6 +564,8 @@ async function compactMessages(
     fileRestore,
     instructions: opts.instructions,
     provider,
+    compaction,
+    abortSignal: opts.abortSignal,
     enrichment: opts.enrichment,
     skipFileRestore,
     blocked: automatic && level === 'blocked',
@@ -578,11 +591,7 @@ async function compactMessages(
       return afterMicro(messages, working)
     }
 
-    if (result.messagesToKeep.length > 0) {
-      rebaseMicroCompactState(sessionId, result.messagesToKeep, result.messages)
-    } else {
-      resetMicroCompactState(sessionId)
-    }
+    rebaseMicroCompactState(sessionId, result.messagesToKeep, result.messages)
     eventBus.emit('compaction_done', {
       summary: result.summary,
       summaryLength: result.summaryLength,
@@ -617,9 +626,14 @@ async function compactMessages(
     return {
       messages: result.messages,
       appendMessages: result.appendMessages,
+      keptMessageCount: result.messagesToKeep.length,
       source: 'full',
     }
   } catch (error) {
+    if (opts.abortSignal?.aborted) {
+      wire.compactionDone({ status: 'noop' })
+      return afterMicro(messages, working)
+    }
     if (tracking) tracking.consecutiveFailures++
     const msg = error instanceof Error ? error.message : String(error)
     console.error(

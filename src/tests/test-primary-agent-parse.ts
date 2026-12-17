@@ -102,14 +102,10 @@ assert(
   'extension session does not tell the model to switch Chrome product',
 )
 
-const handoff = browserAgentSessionSection('isolated', {
-  url: 'http://localhost:5173/login',
-  title: 'Login',
-  targetId: 'tab-9',
-})
-assert(handoff.includes('localhost:5173/login'), 'handoff names the open URL')
-assert(handoff.includes('tab-9'), 'handoff names the tab')
-assert(handoff.includes('Reuse'), 'handoff tells the model to reuse')
+for (const rules of [isolated, browserAgentSessionSection('attached')]) {
+  assert(rules.includes('reuse the current tab'), 'continuations reuse the tab')
+  assert(rules.includes('browser_snapshot'), 'can check page state on demand')
+}
 
 assert(
   CDP_SUMMARY.includes('Runtime.evaluate'),
@@ -291,7 +287,6 @@ const withRules = await getSystemPromptForAgentProfile(
   browserProfile.agent!,
   process.cwd(),
   '# Agent instructions\nDo not commit secrets.',
-  undefined,
   'test-model',
 )
 assert(
@@ -319,7 +314,6 @@ const promptFor = (frontmatter: Record<string, unknown>) =>
     }).agent!,
     process.cwd(),
     undefined,
-    undefined,
     'test-model',
   )
 for (const frontmatter of [
@@ -330,7 +324,7 @@ for (const frontmatter of [
   assert(
     !prompt.includes('Session startup') &&
       !prompt.includes('already has a page open'),
-    'a non-browser primary gets no browser block before this chat opened a page',
+    'a non-browser primary gets no browser block',
   )
 }
 

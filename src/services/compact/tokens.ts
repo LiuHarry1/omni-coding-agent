@@ -24,6 +24,17 @@ import {
 /** Images are resized to SCREENSHOT_TOKEN_BUDGET before they reach the model. */
 const IMAGE_TOKEN_ESTIMATE = 1500
 
+export function estimateToolResultTokens(
+  toolName: string,
+  text: string,
+  images = 0,
+): number {
+  return (
+    roughTokenCountEstimation(text, bytesPerTokenForToolResult(toolName)) +
+    images * IMAGE_TOKEN_ESTIMATE
+  )
+}
+
 export function estimateMessageTokens(msg: Message): number {
   if (isAttachmentMessage(msg)) {
     if (msg.attachment.type === 'turn_error') return 0
@@ -56,12 +67,11 @@ export function estimateMessageTokens(msg: Message): number {
     return total
   }
   for (const part of msg.content) {
-    total +=
-      roughTokenCountEstimation(
-        toolResultOutputToText(part.output),
-        bytesPerTokenForToolResult(part.toolName),
-      ) +
-      countOutputImages(part.output) * IMAGE_TOKEN_ESTIMATE
+    total += estimateToolResultTokens(
+      part.toolName,
+      toolResultOutputToText(part.output),
+      countOutputImages(part.output),
+    )
   }
   return total
 }

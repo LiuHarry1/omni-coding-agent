@@ -19,6 +19,7 @@ export const openaiCompatibleStrategy: ProviderStrategy = {
       name: p.name ?? 'openai-compatible',
       baseURL: p.baseURL,
       apiKey: p.apiKey,
+      includeUsage: true,
       supportsStructuredOutputs: true,
       transformRequestBody: args => applyMaxTokensToChatBody(args),
       // LiteLLM/Qwen parallel tool_calls often omit name on a new index.

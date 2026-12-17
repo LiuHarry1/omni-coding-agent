@@ -1,21 +1,15 @@
 /**
- * Micro-compaction: cheap, no-LLM pass that clears old tool payloads.
+ * Micro-compaction: cheap, no-LLM pass that clears old tool results.
  *
- * For read-oriented tools (bash, grep, read_file, ...) clears the OUTPUT.
- * For write-oriented tools (write_file, edit_file, ...) clears the INPUT.
- * Tool blocks are preserved (only payloads replaced) so tool_call ↔
- * tool_result pairing stays intact.
+ * Keep every tool call intact. Replacing Write/Edit arguments with a marker
+ * would teach the model to repeat an invalid call on subsequent turns.
  *
  * When Read results are cleared, matching entries are dropped from
  * `readFileState` so file_unchanged dedup cannot stub against cleared content.
  */
 import * as fs from 'fs'
 import * as path from 'path'
-import type {
-  AssistantMessage,
-  Message,
-  ToolMessage,
-} from '../../core/types.js'
+import type { Message, ToolMessage, ToolResultPart } from '../../core/types.js'
 import { isRoleMessage } from '../../core/types.js'
 import type { ReadFileState } from '../../utils/read/types.js'
 import { invalidateReadPaths } from '../../utils/read/read-file-state.js'
@@ -32,17 +26,17 @@ import {
   WRITE_FILE_TOOL_NAME,
   BROWSER_TOOL_NAMES,
 } from '../../constants/tool_names.js'
-import { estimateMessageTokens } from './tokens.js'
-import {
-  bytesPerTokenForToolResult,
-  roughTokenCountEstimation,
-} from '../tokenEstimation.js'
+import { estimateMessageTokens, estimateToolResultTokens } from './tokens.js'
 import {
   isPersistedReference,
   offloadReferenceForCompact,
   relocatePersistedReference,
 } from '../tool-storage/index.js'
-import { toolResultOutputToText } from '../../utils/tool-result-content.js'
+import {
+  countOutputImages,
+  isToolResultError,
+  toolResultOutputToText,
+} from '../../utils/tool-result-content.js'
 import {
   findLastCompactBoundaryIndex,
   getMessagesAfterCompactBoundary,
@@ -55,11 +49,6 @@ import {
 
 const MICRO_COMPACT_MARKER = '[Old tool result content cleared to save context]'
 
-const MICRO_COMPACT_INPUT_MARKER = {
-  _cleared: true,
-  note: 'Old tool input cleared to save context',
-}
-
 const CLEARABLE_TOOL_RESULTS = new Set<string>([
   BASH_TOOL_NAME,
   'shell',
@@ -67,6 +56,8 @@ const CLEARABLE_TOOL_RESULTS = new Set<string>([
   GLOB_TOOL_NAME,
   GREP_TOOL_NAME,
   FILE_READ_TOOL_NAME,
+  WRITE_FILE_TOOL_NAME,
+  EDIT_FILE_TOOL_NAME,
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME,
   // Browser YAML snapshots fill the window in a few dozen clicks; drop old
@@ -74,18 +65,31 @@ const CLEARABLE_TOOL_RESULTS = new Set<string>([
   ...BROWSER_TOOL_NAMES,
 ])
 
-const CLEARABLE_TOOL_INPUTS = new Set<string>([
-  WRITE_FILE_TOOL_NAME,
-  EDIT_FILE_TOOL_NAME,
-  'create_file',
-  'apply_patch',
-  'NotebookEdit',
-])
+const MIN_RESULT_CHARS = 64
+const OTHER_TOOL_MIN_CHARS = 2_000
 
-const CLEARABLE_MIN_CHARS = 2_000
-
-const MARKER_INPUT_JSON = JSON.stringify(MICRO_COMPACT_INPUT_MARKER)
-const MARKER_INPUT_COST = roughTokenCountEstimation(MARKER_INPUT_JSON)
+function compactableResult(
+  part: ToolResultPart,
+  text = toolResultOutputToText(part.output),
+) {
+  const images = countOutputImages(part.output)
+  const minChars = CLEARABLE_TOOL_RESULTS.has(part.toolName)
+    ? MIN_RESULT_CHARS
+    : OTHER_TOOL_MIN_CHARS
+  if (
+    (!images && text.length < minChars) ||
+    isToolResultError(part, text) ||
+    text === MICRO_COMPACT_MARKER ||
+    isPersistedReference(text)
+  )
+    return undefined
+  const tokens = estimateToolResultTokens(part.toolName, text, images)
+  return {
+    text,
+    savings: (replacement: string) =>
+      tokens - estimateToolResultTokens(part.toolName, replacement),
+  }
+}
 
 export interface MicroCompactResult {
   messages: Message[]
@@ -101,15 +105,22 @@ type ClearedToolResult = {
   replacement: string
 }
 
-type ClearedToolInput = {
-  messageUuid: string
-  toolCallId: string
+function replacementForSession(
+  sessionId: string,
+  saved: ClearedToolResult,
+): string {
+  if (!isPersistedReference(saved.replacement)) return saved.replacement
+  return relocatePersistedReference(
+    saved.replacement,
+    getToolResultFilePath(sessionId, saved.toolCallId),
+  )
 }
 
 type MicroCompactState = {
   boundaryUuid?: string
   results: Map<string, ClearedToolResult>
-  inputs: Map<string, ClearedToolInput>
+  /** Last usage measured before restoring legacy tool arguments or results. */
+  staleUsageThrough?: string
 }
 
 const sessionMicroCompactState = new Map<string, MicroCompactState>()
@@ -123,7 +134,9 @@ type PersistedMicroCompactState = {
   version: number
   boundaryUuid?: string
   results: ClearedToolResult[]
-  inputs: ClearedToolInput[]
+  staleUsageThrough?: string
+  /** Legacy v1 only. Never replay or write these input clears. */
+  inputs?: Pick<ClearedToolResult, 'messageUuid' | 'toolCallId'>[]
 }
 
 function currentBoundaryUuid(messages: readonly Message[]): string | undefined {
@@ -161,7 +174,7 @@ function persistState(sessionId: string): void {
       version: STATE_FILE_VERSION,
       boundaryUuid: state.boundaryUuid,
       results: [...state.results.values()],
-      inputs: [...state.inputs.values()],
+      staleUsageThrough: state.staleUsageThrough,
     }
     fs.mkdirSync(path.dirname(filePath), { recursive: true })
     tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
@@ -184,7 +197,10 @@ function persistState(sessionId: string): void {
   }
 }
 
-function loadState(sessionId: string): MicroCompactState | undefined {
+function loadState(
+  sessionId: string,
+  messages?: readonly Message[],
+): MicroCompactState | undefined {
   const cached = sessionMicroCompactState.get(sessionId)
   if (cached || loadedFromDisk.has(sessionId)) return cached
   const filePath = stateFilePath(sessionId)
@@ -201,6 +217,10 @@ function loadState(sessionId: string): MicroCompactState | undefined {
       loadedFromDisk.add(sessionId)
       return undefined
     }
+    // A stale snapshot must not mark the real boundary's migration as done.
+    if (messages && data.boundaryUuid !== currentBoundaryUuid(messages)) {
+      return undefined
+    }
     const state: MicroCompactState = {
       boundaryUuid: data.boundaryUuid,
       results: new Map(
@@ -209,15 +229,47 @@ function loadState(sessionId: string): MicroCompactState | undefined {
           r,
         ]),
       ),
-      inputs: new Map(
-        (data.inputs ?? []).map(r => [
-          stateKey(r.messageUuid, r.toolCallId),
-          r,
-        ]),
-      ),
+      staleUsageThrough: data.staleUsageThrough,
     }
     sessionMicroCompactState.set(sessionId, state)
     loadedFromDisk.add(sessionId)
+    if (messages) {
+      // Older projections could hide failed writes or inflate small receipts.
+      // Discard those entries once, along with obsolete argument clears.
+      const inputs = new Set(data.inputs?.map(r => r.messageUuid))
+      let restored = false
+      for (const message of messages) {
+        if (!message.uuid) continue
+        if (inputs.has(message.uuid)) restored = true
+        if (!isRoleMessage(message) || message.role !== 'tool') continue
+        for (const part of message.content) {
+          const key = stateKey(message.uuid, part.toolCallId)
+          const saved = state.results.get(key)
+          if (!saved) continue
+          const text = toolResultOutputToText(part.output)
+          if (text === saved.replacement || isPersistedReference(text)) continue
+          const original = compactableResult(part, text)
+          if (
+            !original ||
+            original.savings(replacementForSession(sessionId, saved)) <= 0
+          ) {
+            state.results.delete(key)
+            restored = true
+          }
+        }
+      }
+      // Pin the cutoff once so later requests can use fresh usage baselines.
+      if (restored) {
+        for (let i = messages.length - 1; i >= 0; i--) {
+          const m = messages[i]!
+          if (isRoleMessage(m) && m.role === 'assistant' && m.usage && m.uuid) {
+            state.staleUsageThrough = m.uuid
+            break
+          }
+        }
+        persistState(sessionId)
+      }
+    }
     return state
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -251,23 +303,23 @@ export function rebaseMicroCompactState(
   compactedMessages: readonly Message[],
 ): void {
   if (!sessionId) return
-  const state = loadState(sessionId)
-  if (!state) return
   if (preservedTail.length === 0) {
     dropState(sessionId)
     return
   }
+  // The preserved tail alone does not include the previous boundary.
+  const state = loadState(sessionId)
+  if (!state) return
   const kept = new Set(
     preservedTail.map(message => message.uuid).filter(Boolean) as string[],
   )
   for (const [key, value] of state.results) {
     if (!kept.has(value.messageUuid)) state.results.delete(key)
   }
-  for (const [key, value] of state.inputs) {
-    if (!kept.has(value.messageUuid)) state.inputs.delete(key)
-  }
+  // The new boundary already excludes usage from the preserved tail.
+  delete state.staleUsageThrough
   state.boundaryUuid = currentBoundaryUuid(compactedMessages)
-  if (state.results.size === 0 && state.inputs.size === 0) {
+  if (state.results.size === 0) {
     dropState(sessionId)
     return
   }
@@ -276,23 +328,29 @@ export function rebaseMicroCompactState(
 
 /**
  * Reapply prior micro-clears to a freshly reconstructed active model view.
- * A new compact boundary ends the projection lifetime.
+ * A reader can hold an older snapshot. Only a successful compaction may
+ * migrate or discard the session's projection.
  */
 export function applyMicroCompactProjection(
   messages: Message[],
   sessionId?: string,
 ): Message[] {
   if (!sessionId) return messages
-  const state = loadState(sessionId)
-  if (!state) return messages
-  if (state.boundaryUuid !== currentBoundaryUuid(messages)) {
-    dropState(sessionId)
+  const state = loadState(sessionId, messages)
+  if (!state || state.boundaryUuid !== currentBoundaryUuid(messages))
     return messages
-  }
 
+  const cutoff = state.staleUsageThrough
+    ? messages.findIndex(m => m.uuid === state.staleUsageThrough)
+    : -1
   let changed = false
-  const projected = messages.map(message => {
+  const projected = messages.map((message, index) => {
     if (!isRoleMessage(message) || !message.uuid) return message
+    if (index <= cutoff && message.role === 'assistant' && message.usage) {
+      // Only mask the projected copy; preserve accounting in the transcript.
+      changed = true
+      return { ...message, usage: undefined }
+    }
     if (message.role === 'tool') {
       let touched = false
       const content = message.content.map(part => {
@@ -301,10 +359,7 @@ export function applyMicroCompactProjection(
         )
         if (!cleared) return part
         touched = true
-        const replacement = relocatePersistedReference(
-          cleared.replacement,
-          getToolResultFilePath(sessionId, part.toolCallId),
-        )
+        const replacement = replacementForSession(sessionId, cleared)
         return {
           ...part,
           output: { type: 'text' as const, value: replacement },
@@ -313,23 +368,6 @@ export function applyMicroCompactProjection(
       if (touched) {
         changed = true
         return { ...message, content } as ToolMessage
-      }
-    }
-    if (message.role === 'assistant') {
-      let touched = false
-      const content = message.content.map(part => {
-        if (
-          part.type !== 'tool-call' ||
-          !state.inputs.has(stateKey(message.uuid!, part.toolCallId))
-        ) {
-          return part
-        }
-        touched = true
-        return { ...part, input: { ...MICRO_COMPACT_INPUT_MARKER } }
-      })
-      if (touched) {
-        changed = true
-        return { ...message, content } as AssistantMessage
       }
     }
     return message
@@ -386,8 +424,7 @@ function absFromToolUseResult(tur: unknown, cwd?: string): string | undefined {
 }
 
 /**
- * Ordered ids of every tool payload micro-compaction is allowed to clear —
- * clearable results plus clearable write inputs.
+ * Ordered ids of tool results micro-compaction is allowed to clear.
  *
  * Granularity is one id per tool call, not one per tool message. A step that
  * issues four parallel Reads lands in a single `tool` message, so counting
@@ -395,33 +432,34 @@ function absFromToolUseResult(tur: unknown, cwd?: string): string | undefined {
  * of it. Keeping the last N compactable tool ids avoids that.
  */
 function collectCompactableToolIds(messages: Message[]): string[] {
-  const ids: string[] = []
+  const ids = new Set<string>()
+  const eligible = new Set<string>()
   for (const m of messages) {
     if (!isRoleMessage(m)) continue
-    if (m.role === 'tool') {
-      for (const part of m.content) {
-        const text = toolResultOutputToText(part.output)
-        if (text === MICRO_COMPACT_MARKER || isPersistedReference(text))
-          continue
-        if (
-          CLEARABLE_TOOL_RESULTS.has(part.toolName) ||
-          text.length >= CLEARABLE_MIN_CHARS
-        ) {
-          ids.push(part.toolCallId)
-        }
-      }
-      continue
-    }
+    // Record invocation order before we know the size of MCP results.
+    // Short built-in receipts still count towards the recent-call window.
     if (m.role === 'assistant') {
       for (const part of m.content) {
         if (part.type !== 'tool-call') continue
-        if (!CLEARABLE_TOOL_INPUTS.has(part.toolName)) continue
-        if (JSON.stringify(part.input ?? {}) === MARKER_INPUT_JSON) continue
-        if (!ids.includes(part.toolCallId)) ids.push(part.toolCallId)
+        ids.add(part.toolCallId)
+        if (CLEARABLE_TOOL_RESULTS.has(part.toolName))
+          eligible.add(part.toolCallId)
+      }
+      continue
+    }
+    // Also support standalone results and large outputs from other tools.
+    if (m.role !== 'tool') continue
+    for (const part of m.content) {
+      ids.add(part.toolCallId)
+      if (
+        CLEARABLE_TOOL_RESULTS.has(part.toolName) ||
+        compactableResult(part)
+      ) {
+        eligible.add(part.toolCallId)
       }
     }
   }
-  return ids
+  return [...ids].filter(id => eligible.has(id))
 }
 
 export function microCompact(
@@ -436,10 +474,9 @@ export function microCompact(
     return { messages, tokensFreed: 0, cleared: 0, clearedReadAbsPaths: [] }
   }
 
-  // `slice(-0)` returns the whole array, so keep 0 has to be spelled out as
-  // "protect nothing" rather than falling through to slice.
-  const keepSet = new Set(keep > 0 ? compactableIds.slice(-keep) : [])
-  const clearSet = new Set(compactableIds.filter(id => !keepSet.has(id)))
+  const clearSet = new Set(
+    compactableIds.slice(0, compactableIds.length - keep),
+  )
   const readAbsById = collectReadAbsByToolCallId(messages, opts?.cwd)
   const clearedReadAbsPaths = new Set<string>()
 
@@ -449,26 +486,33 @@ export function microCompact(
   const out = messages.map((m, index) => {
     // The latest parallel batch can contain more calls than keepRecent.
     if (opts?.preserveFrom !== undefined && index >= opts.preserveFrom) return m
-    if (!isRoleMessage(m)) return m
-    if (m.role === 'tool')
-      return clearToolResults(
-        m,
+    if (!isRoleMessage(m) || m.role !== 'tool') return m
+    let touched = false
+    const content = m.content.map(part => {
+      if (!clearSet.has(part.toolCallId)) return part
+      const original = compactableResult(part)
+      if (!original) return part
+      const replacement = offloadReferenceForCompact(
         sessionId,
-        () => cleared++,
-        n => (tokensFreed += n),
-        readAbsById,
-        clearedReadAbsPaths,
-        opts?.cwd,
-        clearSet,
+        part.toolCallId,
+        part.toolName,
+        original.text,
+        MICRO_COMPACT_MARKER,
+        text => original.savings(text) > 0,
       )
-    if (m.role === 'assistant')
-      return clearToolInputs(
-        m,
-        () => cleared++,
-        n => (tokensFreed += n),
-        clearSet,
-      )
-    return m
+      if (!replacement) return part
+      if (part.toolName === FILE_READ_TOOL_NAME) {
+        const abs =
+          absFromToolUseResult(part.toolUseResult, opts?.cwd) ??
+          readAbsById.get(part.toolCallId)
+        if (abs) clearedReadAbsPaths.add(abs)
+      }
+      tokensFreed += original.savings(replacement)
+      cleared++
+      touched = true
+      return { ...part, output: { type: 'text' as const, value: replacement } }
+    })
+    return touched ? { ...m, content } : m
   })
 
   if (clearedReadAbsPaths.size > 0) {
@@ -480,7 +524,7 @@ export function microCompact(
   }
 
   return {
-    messages: out,
+    messages: cleared ? out : messages,
     tokensFreed,
     cleared,
     clearedReadAbsPaths: [...clearedReadAbsPaths],
@@ -493,12 +537,11 @@ function rememberMicroCompactProjection(
   projected: Message[],
 ): void {
   const boundaryUuid = currentBoundaryUuid(original)
-  let state = loadState(sessionId)
+  let state = loadState(sessionId, original)
   if (!state || state.boundaryUuid !== boundaryUuid) {
     state = {
       boundaryUuid,
       results: new Map(),
-      inputs: new Map(),
     }
     sessionMicroCompactState.set(sessionId, state)
   }
@@ -526,22 +569,6 @@ function rememberMicroCompactProjection(
           replacement: toolResultOutputToText(nextPart.output),
         })
       }
-    } else if (before.role === 'assistant' && after.role === 'assistant') {
-      for (let j = 0; j < before.content.length; j++) {
-        const priorPart = before.content[j]
-        const nextPart = after.content[j]
-        if (
-          priorPart?.type !== 'tool-call' ||
-          nextPart?.type !== 'tool-call' ||
-          priorPart === nextPart
-        ) {
-          continue
-        }
-        state.inputs.set(stateKey(before.uuid, priorPart.toolCallId), {
-          messageUuid: before.uuid,
-          toolCallId: priorPart.toolCallId,
-        })
-      }
     }
   }
   persistState(sessionId)
@@ -560,78 +587,4 @@ export function estimateAfterMicroCompact(
   let t = 0
   for (const m of messages) t += estimateMessageTokens(m)
   return t
-}
-
-// ── Internals ───────────────────────────────────────────
-
-function clearToolResults(
-  m: ToolMessage,
-  sessionId: string | undefined,
-  bumpCleared: () => void,
-  addFreed: (n: number) => void,
-  readAbsById: Map<string, string>,
-  clearedReadAbsPaths: Set<string>,
-  cwd: string | undefined,
-  clearSet: ReadonlySet<string>,
-): ToolMessage {
-  let touched = false
-  const newContent = m.content.map(part => {
-    if (!clearSet.has(part.toolCallId)) return part
-    const text = toolResultOutputToText(part.output)
-    const clearable =
-      CLEARABLE_TOOL_RESULTS.has(part.toolName) ||
-      text.length >= CLEARABLE_MIN_CHARS
-    if (!clearable) return part
-    if (text === MICRO_COMPACT_MARKER || isPersistedReference(text)) return part
-
-    if (part.toolName === FILE_READ_TOOL_NAME) {
-      const fromTur = absFromToolUseResult(part.toolUseResult, cwd)
-      const fromCall = readAbsById.get(part.toolCallId)
-      const abs = fromTur ?? fromCall
-      if (abs) clearedReadAbsPaths.add(abs)
-    }
-
-    const replacement = offloadReferenceForCompact(
-      sessionId,
-      part.toolCallId,
-      part.toolName,
-      text,
-      MICRO_COMPACT_MARKER,
-    )
-    const bytesPerToken = bytesPerTokenForToolResult(part.toolName)
-    addFreed(
-      Math.max(
-        0,
-        roughTokenCountEstimation(text, bytesPerToken) -
-          roughTokenCountEstimation(replacement, bytesPerToken),
-      ),
-    )
-    bumpCleared()
-    touched = true
-    return { ...part, output: { type: 'text' as const, value: replacement } }
-  })
-  return touched ? ({ ...m, content: newContent } as ToolMessage) : m
-}
-
-function clearToolInputs(
-  m: AssistantMessage,
-  bumpCleared: () => void,
-  addFreed: (n: number) => void,
-  clearSet: ReadonlySet<string>,
-): AssistantMessage {
-  let touched = false
-  const newContent = m.content.map(part => {
-    if (part.type !== 'tool-call') return part
-    if (!clearSet.has(part.toolCallId)) return part
-    if (!CLEARABLE_TOOL_INPUTS.has(part.toolName)) return part
-    const argsJson = JSON.stringify(part.input ?? {})
-    if (argsJson === MARKER_INPUT_JSON) return part
-    addFreed(
-      Math.max(0, roughTokenCountEstimation(argsJson) - MARKER_INPUT_COST),
-    )
-    bumpCleared()
-    touched = true
-    return { ...part, input: { ...MICRO_COMPACT_INPUT_MARKER } }
-  })
-  return touched ? ({ ...m, content: newContent } as AssistantMessage) : m
 }

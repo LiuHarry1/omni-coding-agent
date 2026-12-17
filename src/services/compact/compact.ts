@@ -5,6 +5,7 @@
  */
 import { generateText } from 'ai'
 import type {
+  CompactionConfig,
   IProvider,
   Message,
   RoleMessage,
@@ -12,6 +13,7 @@ import type {
   TodoItem,
 } from '../../core/types.js'
 import { createUserMessage } from '../../core/message-factory.js'
+import { extractTextFromAssistantContent } from '../../tools/AgentTool/finalizeAgentTool.js'
 import {
   isContextLengthError,
   isRateLimitError,
@@ -178,6 +180,8 @@ export interface CompactContext {
   instructions?: string
   /** Request-scoped provider; falls back to default provider when absent. */
   provider?: IProvider
+  compaction?: CompactionConfig
+  abortSignal?: AbortSignal
   /** Re-inject agent listings + invoked_skills after full compact. */
   enrichment?: CompactEnrichment
   /**
@@ -224,6 +228,7 @@ export async function compactConversation(
       initialEnd,
       !!ctx.blocked,
       async pending => {
+        ctx.abortSignal?.throwIfAborted()
         if (
           ctx.runAgent &&
           ctx.cacheSafeParams &&
@@ -232,6 +237,7 @@ export async function compactConversation(
           try {
             const result = await runForkedAgent({
               prompt,
+              abortSignal: ctx.abortSignal,
               runAgent: ctx.runAgent,
               cacheSafeParams: {
                 ...ctx.cacheSafeParams,
@@ -241,12 +247,25 @@ export async function compactConversation(
                 behavior: 'deny',
                 message: 'Tools are disabled during conversation compaction.',
               }),
+              querySource: 'compact',
+              compaction: ctx.compaction,
               forkLabel: 'full_compact',
               maxSteps: 1,
               cwd: ctx.cwd,
             })
-            if (result.text.trim()) return result.text
+            // A single-turn fork must end in a complete answer. A rejected
+            // tool call, its preamble or a truncated draft isn't a summary.
+            const last = result.messages.at(-1)
+            if (
+              result.text.trim() &&
+              last?.role === 'assistant' &&
+              !last.content.some(part => part.type === 'tool-call')
+            ) {
+              const text = extractTextFromAssistantContent(last.content)
+              if (formatCompactSummary(text)) return text
+            }
           } catch (forkError) {
+            ctx.abortSignal?.throwIfAborted()
             // A provider refusal is not an unavailable fork. Preserve its
             // status, avoid a second transport retry and let recovery decide.
             if (
@@ -263,10 +282,17 @@ export async function compactConversation(
             )
           }
         }
-        return generateSummaryFallback(pending, model, provider, prompt)
+        return generateSummaryFallback(
+          pending,
+          model,
+          provider,
+          prompt,
+          ctx.abortSignal,
+        )
       },
     ),
   )
+  ctx.abortSignal?.throwIfAborted()
   const formatted = formatCompactSummary(raw)
   if (!formatted) return null
   const summary = truncated
@@ -296,6 +322,7 @@ export async function compactConversation(
   const attachmentMessages = ctx.enrichment
     ? await buildPostCompactAttachmentMessages(ctx.cwd, ctx.enrichment)
     : []
+  ctx.abortSignal?.throwIfAborted()
   const lastMessage = messages[messages.length - 1]
   const lastUuid =
     lastMessage && 'uuid' in lastMessage ? lastMessage.uuid : undefined
@@ -413,6 +440,7 @@ async function generateSummaryFallback(
   model: string,
   provider: IProvider,
   system: string,
+  abortSignal?: AbortSignal,
 ): Promise<string> {
   const prepared = prepareMessagesForApi(messages, provider)
   const conversation =
@@ -421,6 +449,7 @@ async function generateSummaryFallback(
       : prepared
   const result = await generateText({
     model: provider.chatModel(model),
+    abortSignal,
     system,
     maxRetries: 0,
     maxOutputTokens: COMPACT_MAX_OUTPUT_TOKENS,
@@ -431,7 +460,7 @@ async function generateSummaryFallback(
       ),
     ],
   })
-  return result.text
+  return result.finishReason === 'stop' ? result.text : ''
 }
 
 // ── Format compact summary (strip analysis scratchpad) ──

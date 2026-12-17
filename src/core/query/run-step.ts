@@ -1,6 +1,5 @@
 import { streamText, type LanguageModel } from 'ai'
 import {
-  applyMicroCompactProjection,
   attachTokenUsage,
   compactIfNeeded,
   compactionLimits,
@@ -85,8 +84,7 @@ import {
   retryDelayMs,
   sleep,
 } from '../../services/llm/with-retry.js'
-import { applyCompactOutcome } from './pre-turn.js'
-import { getMessagesAfterCompactBoundary } from '../messages/compact-boundary.js'
+import { applyCompactOutcome, getQueryMessages } from './pre-turn.js'
 
 export interface RunStepArgs {
   /** Complete transcript. New assistant/tool messages are appended here. */
@@ -112,6 +110,7 @@ export interface RunStepArgs {
   canUseTool?: CanUseToolFn
   cwd?: string
   compaction?: AgentOptions['compaction']
+  querySource?: AgentOptions['querySource']
   sessionMemory?: AgentOptions['sessionMemory']
   sessionId?: string
   onFullCompaction?: AgentOptions['onFullCompaction']
@@ -232,12 +231,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
   let transientAttempt = 0
   let reactiveCompacted = false
   let requestStart = Date.now()
-  let activeModelMessages =
-    args.modelMessages ??
-    applyMicroCompactProjection(
-      getMessagesAfterCompactBoundary(messages),
-      sessionId,
-    )
+  let activeModelMessages = args.modelMessages ?? getQueryMessages(args)
 
   const toolAbortController = createAbortController()
   if (abortSignal) {
@@ -278,6 +272,22 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
     )
   }
   streamingExecutor = createStreamingExecutor()
+
+  function interrupted(): StreamResult {
+    appendUserInterruption(messages, wire, {
+      toolUse: false,
+      signal: abortSignal,
+      reason: abortReasonFromSignal(abortSignal),
+    })
+    return {
+      text: '',
+      toolCalls: [],
+      toolResults: [],
+      completedCleanly: false,
+      aborted: true,
+      abortPhase: 'streaming',
+    }
+  }
 
   while (true) {
     let delivered: StreamResult | undefined
@@ -518,19 +528,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         abortSignal?.aborted ||
         (err instanceof Error && err.name === 'AbortError')
       ) {
-        appendUserInterruption(messages, wire, {
-          toolUse: false,
-          signal: abortSignal,
-          reason: abortReasonFromSignal(abortSignal),
-        })
-        return {
-          text: '',
-          toolCalls: [],
-          toolResults: [],
-          completedCleanly: false,
-          aborted: true,
-          abortPhase: 'streaming',
-        }
+        return interrupted()
       }
       // No retry path (including reactive compaction or model fallback) may
       // replay a request once its output has reached the agent.
@@ -584,9 +582,9 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
           continue
         }
       }
-      // The summary caller owns prefix retries. Recursively compacting a
-      // summary here loses the original rejection and its measured excess.
-      if (logLabel === 'full_compact' && contextOverflow) {
+      // Only the summary caller can shorten its prefix. Memory forks must
+      // never reactively compact the parent session on a real API rejection.
+      if (args.querySource && contextOverflow) {
         streamingExecutor?.discard()
         throw err
       }
@@ -615,6 +613,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
           {
             force: true,
             aggressive: true,
+            abortSignal,
             enrichment: args.compactEnrichment,
             sessionMemory: args.sessionMemory,
             readFileState: args.readFileState,
@@ -625,6 +624,10 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
           provider,
           sessionId,
         )
+        if (abortSignal?.aborted) {
+          streamingExecutor?.discard()
+          return interrupted()
+        }
         if (recompacted.source === 'none') {
           streamingExecutor?.discard()
           return {
@@ -744,7 +747,7 @@ export async function runStep(args: RunStepArgs): Promise<StreamResult> {
         streamingExecutor = createStreamingExecutor()
         continue
       }
-      if (logLabel === 'full_compact') {
+      if (args.querySource === 'compact') {
         streamingExecutor?.discard()
         throw err
       }

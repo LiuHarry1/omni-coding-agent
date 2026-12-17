@@ -148,7 +148,8 @@ async function validateEdit(
   const read = editReadAccess(cwd, context, abs, modelId, !!worker)
   if (read === 'denied') return fail(READ_DENIED)
   const state = toolFileState(context)
-  const hasBase = hasEditBase(state.get(abs), worker?.environmentId)
+  const entry = state.get(abs)
+  const hasBase = hasEditBase(entry, worker?.environmentId)
   let content: string
   if (worker) {
     if (read !== 'direct' || !worker.readEditBase)
@@ -174,7 +175,8 @@ async function validateEdit(
   }
   const conflict = editConflict(state, abs, content, worker?.environmentId)
   if (conflict && (read !== 'direct' || !modelId)) return fail(conflict)
-  const plan = planEdit(content, input, !!conflict)
+  // Check conflicts against disk, but match edits against the fork's latest draft.
+  const plan = planEdit(entry?.editDraft?.content ?? content, input, !!conflict)
   if ('error' in plan) return fail(plan.error)
   if (conflict && modelId) {
     if (content.includes('\0'))

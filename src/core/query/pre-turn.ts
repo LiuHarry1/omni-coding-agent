@@ -1,6 +1,6 @@
 import {
-  applyMicroCompactProjection,
   compactIfNeeded,
+  getActiveModelMessages,
   isSummarizingCompactSource,
   tokenCountWithEstimation,
 } from '../../services/compact/index.js'
@@ -23,6 +23,21 @@ import type { CompactionConfig, SessionMemoryConfig } from '../types.js'
 import { agentLogTag, attachTodoReminderAfterCompaction } from './helpers.js'
 import { getMessagesAfterCompactBoundary } from '../messages/compact-boundary.js'
 
+/** A fork inherits the projected prefix, not the parent's live projection. */
+export function getQueryMessages({
+  messages,
+  querySource,
+  sessionId,
+}: {
+  messages: Message[]
+  querySource?: AgentOptions['querySource']
+  sessionId?: string
+}): Message[] {
+  return querySource
+    ? getMessagesAfterCompactBoundary(messages)
+    : getActiveModelMessages(messages, sessionId)
+}
+
 export function applyFullCompaction(
   messages: Message[],
   appendMessages: Message[],
@@ -36,10 +51,7 @@ export function applyFullCompaction(
   onFullCompaction?.(messages.slice(appendStart))
   // The preserved tail is rebuilt from raw history; its micro-clears must be
   // reapplied or the request carries every payload compaction just dropped.
-  return applyMicroCompactProjection(
-    getMessagesAfterCompactBoundary(messages),
-    sessionId,
-  )
+  return getActiveModelMessages(messages, sessionId)
 }
 
 /**
@@ -71,6 +83,7 @@ export function applyCompactOutcome(
 
 export async function preTurn(input: {
   messages: Message[]
+  abortSignal?: AbortSignal
   eventBus: AgentOptions['eventBus']
   wire: WireEmitter
   step: number
@@ -82,6 +95,7 @@ export async function preTurn(input: {
   autoCompactTracking: AutoCompactTrackingState
   sessionMemory?: SessionMemoryConfig
   sessionId?: string
+  querySource?: AgentOptions['querySource']
   onFullCompaction?: AgentOptions['onFullCompaction']
   compactEnrichment?: CompactEnrichment
   logLabel?: string
@@ -90,10 +104,9 @@ export async function preTurn(input: {
   systemPrompt: string
   tools: Record<string, AnyTool>
 }): Promise<Message[] | 'rapid_refill_breaker'> {
-  const activeMessages = applyMicroCompactProjection(
-    getMessagesAfterCompactBoundary(input.messages),
-    input.sessionId,
-  )
+  const activeMessages = getQueryMessages(input)
+  // compactIfNeeded also replays session state when auto-compaction is off.
+  if (input.querySource) return activeMessages
   const cacheSafeParams = input.runAgent
     ? createCacheSafeParams({
         systemPrompt: input.systemPrompt,
@@ -112,6 +125,7 @@ export async function preTurn(input: {
     input.cwd ?? process.cwd(),
     input.currentTodos,
     {
+      abortSignal: input.abortSignal,
       tracking: input.autoCompactTracking,
       enrichment: input.compactEnrichment,
       sessionMemory: input.sessionMemory,

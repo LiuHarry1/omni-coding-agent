@@ -157,6 +157,7 @@ describe('automatic compaction by API round', () => {
     const history = [prompt(), reply('prior'), ...tail]
     const outcome = await compact(history)
     expect(outcome.source).toBe('full')
+    expect(outcome.keptMessageCount).toBe(tail.length)
     expect(inputs[0]).not.toMatch(/payload-|screenshot|Only change CSS/)
     expect(outcome.appendMessages).toHaveLength(2)
     expect(JSON.stringify(outcome.appendMessages)).toContain(

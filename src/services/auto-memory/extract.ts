@@ -10,6 +10,7 @@
 import * as path from 'path'
 import type {
   AutoMemoryConfig,
+  CompactionConfig,
   IProvider,
   MemoryVocabulary,
   Message,
@@ -19,6 +20,7 @@ import { isRoleMessage } from '../../core/types.js'
 import { isUserQueuedMessage } from '../../utils/attachments/queued-commands.js'
 import { isInterruptMessage } from '../../utils/interrupt.js'
 import { isSystemReminderContent } from '../../utils/system-reminder.js'
+import { isToolResultError } from '../../utils/tool-result-content.js'
 import {
   createFilesystemPermissionContext,
   type FilesystemPermissionContext,
@@ -123,21 +125,6 @@ function getWrittenFilePath(block: {
     : undefined
 }
 
-function isSuccessfulToolResult(part: {
-  type: string
-  isError?: boolean
-  output?: { type?: string; value?: unknown }
-}): boolean {
-  if (part.type !== 'tool-result' || part.isError === true) return false
-  // Backward compatibility for transcripts persisted before isError was
-  // consistently recorded.
-  return !(
-    part.output?.type === 'text' &&
-    typeof part.output.value === 'string' &&
-    part.output.value.startsWith('Error:')
-  )
-}
-
 /**
  * Paths successfully written under memdir after the cursor. Requested,
  * denied, interrupted, or failed writes are excluded.
@@ -160,7 +147,7 @@ export function getSuccessfulMemoryWritePathsSince(
       }
     } else if (message.role === 'tool') {
       for (const part of message.content) {
-        if (isSuccessfulToolResult(part)) {
+        if (part.type === 'tool-result' && !isToolResultError(part)) {
           successfulResultIds.add(part.toolCallId)
         }
       }
@@ -294,6 +281,7 @@ export type ExtractAutoMemoryArgs = {
   provider: IProvider
   modelId: string
   config: AutoMemoryConfig
+  compaction?: CompactionConfig
   runAgent: RunAgentFn
   cwd: string
   force?: boolean
@@ -461,6 +449,8 @@ async function runAutoMemoryExtract(
           forkContextMessages: forkMessages,
         },
         canUseTool,
+        querySource: 'auto_memory',
+        compaction: args.compaction,
         forkLabel: force ? 'auto_memory_manual' : 'auto_memory',
         maxSteps: AUTO_MEMORY_MAX_STEPS,
         cwd,
@@ -501,6 +491,8 @@ async function runAutoMemoryExtract(
         model: modelId,
         forkContextMessages: forkMessages,
         canUseTool,
+        querySource: 'auto_memory',
+        compaction: args.compaction,
         forkLabel: force ? 'auto_memory_manual' : 'auto_memory',
         maxSteps: AUTO_MEMORY_MAX_STEPS,
         cwd,

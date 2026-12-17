@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import type { LanguageModel } from 'ai'
 import { compactConversation } from '../services/compact/compact.js'
 import { createCacheSafeParams } from '../core/forked-agent.js'
+import { DEFAULTS } from '../utils/settings/manager.js'
 import type {
   AgentOptions,
   AnyTool,
@@ -106,11 +107,10 @@ async function testCacheSafeFork(): Promise<void> {
     return '<analysis>scratch</analysis><summary>fork summary</summary>'
   }
 
-  const result = await compactConversation(
-    messages,
-    'main-model',
-    context(providerFor(fakeModel(() => 'unused')), runAgent, tools),
-  )
+  const result = await compactConversation(messages, 'main-model', {
+    ...context(providerFor(fakeModel(() => 'unused')), runAgent, tools),
+    compaction: { ...DEFAULTS.compaction, contextWindow: 262_144 },
+  })
 
   assert(result)
   assert.equal(result.summary, 'fork summary')
@@ -129,6 +129,8 @@ async function testCacheSafeFork(): Promise<void> {
   assert.equal(seen.options.model, 'main-model')
   assert.deepEqual(Object.keys(seen.options.tools), ['Bash'])
   assert.equal(seen.options.maxSteps, 1)
+  assert.equal(seen.options.querySource, 'compact')
+  assert.equal(seen.options.compaction?.contextWindow, 262_144)
   assert.equal(seen.options.compaction?.enabled, false)
   assert.equal(seen.options.sessionMemory, undefined)
   assert.equal((await seen.options.canUseTool?.('Bash', {}))?.behavior, 'deny')

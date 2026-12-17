@@ -145,7 +145,7 @@ async function api<T>(
   ) as Promise<T>
 }
 
-async function useTemporaryWorkspace(
+async function createTemporaryWorkspace(
   page: Page,
 ): Promise<{ name: string; workspace: string }> {
   const { workspace: root } = await api<{ workspace: string }>(
@@ -160,24 +160,29 @@ async function useTemporaryWorkspace(
     method: 'POST',
     body: { path: workspace },
   })
-  seedTemporaryModelSettings(workspace)
+  return { name, workspace }
+}
 
-  const chip = page.locator('.workspace-chip').first()
-  await chip.click()
-  const entry = page.locator('.workspace-dropdown .ws-entry', {
-    hasText: name,
-  })
-  await entry.waitFor({ state: 'visible' })
-  await entry.click()
-  await page.locator('.workspace-dropdown .ws-open-btn').click()
+async function openTemporaryWorkspace(
+  page: Page,
+  { name, workspace }: { name: string; workspace: string },
+): Promise<void> {
+  await page.locator('.workspace-chip').click()
+  await page
+    .getByRole('dialog', { name: 'Switch workspace' })
+    .getByRole('button', { name: /^Local folder/ })
+    .click()
+  const picker = page.getByRole('dialog', { name: 'Open local folder' })
+  await picker.getByRole('button', { name, exact: true }).click()
+  // Navigation is asynchronous: never confirm the parent directory.
+  await picker.getByTitle(workspace, { exact: true }).waitFor()
+  await picker.getByRole('button', { name: 'Open this folder' }).click()
   await page.waitForFunction(
     expected =>
       document.querySelector('.workspace-chip')?.getAttribute('title') ===
       expected,
     workspace,
   )
-
-  return { name, workspace }
 }
 
 async function createFreshSession(page: Page): Promise<string> {
@@ -462,8 +467,11 @@ async function run(): Promise<void> {
       return
     }
 
-    const temporary = await useTemporaryWorkspace(page)
+    const temporary = await createTemporaryWorkspace(page)
+    // Assign before seeding so a picker failure still cleans up model settings.
     temporaryWorkspace = temporary.workspace
+    seedTemporaryModelSettings(temporaryWorkspace)
+    await openTemporaryWorkspace(page, temporary)
     console.log(`temporary workspace: ${temporary.workspace}`)
 
     sessionId = await createFreshSession(page)

@@ -588,6 +588,8 @@ export interface AgentOptions {
   cwd?: string
   /** Request-scoped compaction settings. */
   compaction?: CompactionConfig
+  /** Internal fork purpose. Log labels never determine context policy. */
+  querySource?: 'fork' | 'session_memory' | 'compact' | 'auto_memory'
   /** Session-memory (background notes + compact prefer-read). */
   sessionMemory?: SessionMemoryConfig
   /**

@@ -107,6 +107,24 @@ function stepArgs(
   return { args, requests, messages }
 }
 
+it.each(['session_memory', 'compact'] as const)(
+  'propagates real context overflow from %s without compacting recursively',
+  async querySource => {
+    const error = refusal('context_length_exceeded')
+    const { args, requests } = stepArgs(
+      () => {
+        throw error
+      },
+      { querySource },
+    )
+    const reactive = vi.fn()
+    args.eventBus.on('compaction_reactive', reactive)
+    await expect(runStep(args)).rejects.toBe(error)
+    expect(requests).toHaveLength(1)
+    expect(reactive).not.toHaveBeenCalled()
+  },
+)
+
 it('does not replay an unchanged turn when reactive compaction cannot make room', async () => {
   const { args, requests } = stepArgs(() => {
     throw refusal('context_length_exceeded')

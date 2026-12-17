@@ -5,6 +5,7 @@
 import type {
   AgentLifecycleSnapshot,
   AutoMemoryConfig,
+  CompactionConfig,
   MemoryVocabulary,
   RunAgentFn,
   SessionMemoryConfig,
@@ -20,6 +21,7 @@ import {
 import { getActiveModelMessages } from '../services/compact/index.js'
 
 export function createMemoryLifecycleHooks(opts: {
+  compaction: CompactionConfig
   sessionMemory?: SessionMemoryConfig
   sessionMemoryModelId?: string
   sessionMemoryProvider?: IProvider
@@ -77,6 +79,7 @@ export function createMemoryLifecycleHooks(opts: {
           provider: sessionMemoryProvider ?? snap.provider,
           modelId: sessionMemoryModelId ?? snap.model,
           config: sessionMemory,
+          compaction: opts.compaction,
           runAgent,
           cwd: snap.cwd ?? process.cwd(),
           cacheSafeParams,
@@ -117,6 +120,7 @@ export function createMemoryLifecycleHooks(opts: {
           provider: autoMemoryProvider ?? snap.provider,
           modelId: autoMemoryModelId ?? snap.model,
           config: autoMemory,
+          compaction: opts.compaction,
           runAgent,
           cwd: snap.cwd ?? process.cwd(),
           cacheSafeParams,
