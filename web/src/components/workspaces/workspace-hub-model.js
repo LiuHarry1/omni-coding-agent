@@ -1,31 +1,55 @@
 export const WORKSPACE_CREATE_METHODS = Object.freeze({
   clone: {
     id: 'clone',
+    icon: 'git',
     label: 'Clone repository',
     description: 'Clone an HTTP or HTTPS Git repository into Baize Cloud.',
   },
   blank: {
     id: 'blank',
-    label: 'Blank cloud',
-    description: 'Start with an empty managed cloud workspace.',
+    icon: 'cloud',
+    label: 'Blank project',
+    description: 'Start with an empty managed cloud project.',
+  },
+  'new-folder': {
+    id: 'new-folder',
+    icon: 'new-folder',
+    label: 'New folder',
+    description: 'Choose a parent folder and name your new project.',
   },
   'local-folder': {
     id: 'local-folder',
-    label: 'Local folder',
+    icon: 'local',
+    label: 'Open folder',
     description: 'Open a folder from this computer.',
   },
   ssh: {
     id: 'ssh',
-    label: 'SSH host',
+    icon: 'ssh',
+    label: 'Connect via SSH',
     description: 'Connect to a folder on a configured or one-off SSH host.',
   },
 })
 
-export function resolveWorkspaceCreateMethods(manifest) {
+export function resolveWorkspaceCreateMethods(manifest, remote = true) {
   if (!manifest?.workspace?.enabled) return []
-  return (manifest.workspace.createMethods || [])
-    .map(id => WORKSPACE_CREATE_METHODS[id])
-    .filter(Boolean)
+  const allowed = manifest.workspace.createMethods || []
+  if (manifest.profile === 'cloud') {
+    return ['blank', 'clone']
+      .filter(id => allowed.includes(id))
+      .map(id => WORKSPACE_CREATE_METHODS[id])
+  }
+  // Both folder actions use the existing local-folder capability.
+  const methods = []
+  if (allowed.includes('local-folder')) {
+    methods.push(
+      WORKSPACE_CREATE_METHODS['new-folder'],
+      WORKSPACE_CREATE_METHODS['local-folder'],
+    )
+  }
+  if (remote && allowed.includes('ssh'))
+    methods.push(WORKSPACE_CREATE_METHODS.ssh)
+  return methods
 }
 
 export function isWorkspaceProfileLocked(
@@ -48,13 +72,12 @@ export function workspaceHandleKind(handle) {
   return handle?.environmentId === 'local' ? 'local' : 'environment'
 }
 
-function pathName(path) {
-  const normalized = String(path || '')
-    .replace(/\\/g, '/')
-    .replace(/\/+$/, '')
-  return (
-    normalized.split('/').filter(Boolean).at(-1) || normalized || 'Workspace'
-  )
+// Session hydration adds an environment prefix to the path, not a custom name.
+export function projectName(cwd, label) {
+  if (!cwd || (label && label !== cwd && !label.endsWith(`:${cwd}`)))
+    return label
+  const normalized = cwd.replace(/\\/g, '/').replace(/\/+$/, '')
+  return normalized.split('/').filter(Boolean).at(-1) || cwd
 }
 
 function recentHandle(value) {
@@ -78,10 +101,7 @@ export function buildDesktopWorkspaceItems({
   recentHandles = [],
 }) {
   const currentId = workspaceHandleId(handle)
-  const candidates = [
-    ...(handle ? [{ handle, label, lastUsedAt: Number.MAX_SAFE_INTEGER }] : []),
-    ...recentHandles,
-  ]
+  const candidates = [...(handle ? [{ handle, label }] : []), ...recentHandles]
   const seen = new Set()
   const items = []
 
@@ -105,10 +125,7 @@ export function buildDesktopWorkspaceItems({
       id,
       handle: candidateHandle,
       kind,
-      name:
-        candidateLabel === candidateHandle.cwd
-          ? pathName(candidateHandle.cwd)
-          : candidateLabel,
+      name: projectName(candidateHandle.cwd, candidateLabel),
       label: candidateLabel,
       current: id === currentId,
       lastUsedAt: Number.isFinite(candidate.lastUsedAt)
@@ -126,7 +143,7 @@ export function buildDesktopWorkspaceItems({
 export function cloudWorkspaceSource(workspace) {
   if (workspace?.source?.kind !== 'git') {
     return {
-      label: 'Cloud · Blank workspace',
+      label: 'Cloud · Blank project',
       detail: 'Created from an empty Git repository',
     }
   }

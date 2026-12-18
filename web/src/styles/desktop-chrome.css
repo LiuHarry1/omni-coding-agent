@@ -69,14 +69,6 @@ html.desktop-darwin:not(.desktop-fullscreen) .desktop-titlebar {
   border-color: transparent;
   color: var(--text-primary);
 }
-/* Keep search focusable from the toolbar and keyboard without a second field. */
-.session-search--compact:not(:focus-within):has(input:placeholder-shown) {
-  position: absolute;
-  clip-path: inset(50%);
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-}
 .app-body--desktop .header-title,
 .app-body--desktop .ws-view-tab.active {
   background: var(--bg-tertiary);

@@ -167,12 +167,12 @@ async function openTemporaryWorkspace(
   page: Page,
   { name, workspace }: { name: string; workspace: string },
 ): Promise<void> {
-  await page.locator('.workspace-chip').click()
-  await page
-    .getByRole('dialog', { name: 'Switch workspace' })
-    .getByRole('button', { name: /^Local folder/ })
-    .click()
-  const picker = page.getByRole('dialog', { name: 'Open local folder' })
+  const sidebar = page.locator('#session-panel')
+  if (!(await sidebar.isVisible()))
+    await page.locator('#session-toggle').click()
+  await sidebar.getByRole('button', { name: 'Add project' }).click()
+  await sidebar.getByRole('menuitem', { name: 'Open folder' }).click()
+  const picker = page.getByRole('dialog', { name: 'Open folder' })
   await picker.getByRole('button', { name, exact: true }).click()
   // Navigation is asynchronous: never confirm the parent directory.
   await picker.getByTitle(workspace, { exact: true }).waitFor()

@@ -65,6 +65,9 @@ import { clearPromptSections } from '../prompts/section-cache.js'
 import { clearReadFileState } from '../utils/read/read-file-state.js'
 
 const sessions = new Map<string, Session>()
+// Validate the actual binding event, before legacy runtime normalization can
+// turn a malformed relative path into an absolute path on the server.
+const desktopBindings = new WeakMap<Session, WorkspaceHandle | undefined>()
 /** UUID of the last message row written per session: the next row's parent. */
 const chainTips = new Map<string, string | null>()
 
@@ -275,6 +278,7 @@ export function setSessionWorkspace(
     environmentId: workspace.environmentId,
     cwd: normalizeWorkspacePath(workspace.cwd),
   }
+  const desktop = desktopHandle(bound)
 
   const from = locationFor(sessionId)
   const to = { ...from, projectKey: computeProjectKey(bound) }
@@ -305,6 +309,10 @@ export function setSessionWorkspace(
 
     // Even a throwing append can write a partial row, including on same-key binds.
     const size = fs.statSync(transcript).size
+    // Commit the pointer with the binding, including clearing it on rebind.
+    index.sessions[sessionId].desktopWorkspaceOffset = desktop
+      ? size
+      : undefined
     undo.push(() => fs.truncateSync(transcript, size))
     appendLine(
       sessionId,
@@ -329,6 +337,7 @@ export function setSessionWorkspace(
   // Publish the new location and binding only after the index commits.
   registerSessionLocation(sessionId, to)
   session.workspace = bound
+  desktopBindings.set(session, desktop)
 }
 
 /**
@@ -387,14 +396,71 @@ function isWorkspaceHandle(value: unknown): value is WorkspaceHandle {
   )
 }
 
+/** Project only known handles; never resolve a relative path against the host. */
+function desktopHandle(value: unknown): WorkspaceHandle | undefined {
+  if (!isWorkspaceHandle(value)) return
+  const { environmentId, cwd } = value
+  if (!cwd || cwd !== cwd.trim() || /[\r\n\0]/.test(cwd)) return
+  if (cwd.split(/[\\/]/).includes('..')) return
+  if (environmentId === 'local') {
+    if (!cwd.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(cwd)) return
+  } else {
+    if (!/^ssh:\w[\w.@-]*$/.test(environmentId)) return
+    if (cwd.includes('\\') || !/^(?:\/|~(?:\/|$))/.test(cwd)) return
+  }
+  return { environmentId, cwd }
+}
+
+type DesktopViewer = { ownerEmail?: string; pinnedCwd?: string }
+
+function addDesktopWorkspace(
+  info: SessionInfo,
+  viewer: DesktopViewer,
+  workspace?: WorkspaceHandle,
+): void {
+  if (
+    !workspace ||
+    info.ownerEmail !== viewer.ownerEmail ||
+    info.cloudWorkspaceId
+  )
+    return
+  if (
+    viewer.pinnedCwd !== undefined &&
+    (workspace.environmentId !== 'local' || workspace.cwd !== viewer.pinnedCwd)
+  )
+    return
+  info.desktopWorkspace = { ...workspace }
+}
+
+/** Only an index pointer, not an arbitrary early binding, confirms a partial head. */
+function readIndexedDesktopHandle(
+  fd: number,
+  head: Buffer,
+  offset: number,
+  size: number,
+): WorkspaceHandle | undefined {
+  if (!Number.isSafeInteger(offset) || offset <= 0 || offset >= size) return
+  // Include the preceding newline so a damaged pointer cannot select a
+  // nested JSON object inside a different event.
+  const start = offset - 1
+  let row = head.subarray(start)
+  if (row.indexOf('\n', 1) < 0) {
+    const buf = Buffer.alloc(Math.min(size - start, LIST_JSONL_HEAD_BYTES))
+    row = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, start))
+  }
+  const end = row.indexOf('\n', 1)
+  if (row[0] !== 10 || end < 0) return
+  const line = JSON.parse(row.toString('utf8', 1, end))
+  if (line?.type === 'workspace_bound') return desktopHandle(line.workspace)
+}
+
 function applyJsonlHeadToListInfo(
   info: SessionInfo,
   lines: string[],
   wholeFile: boolean,
-  legacyBinding: boolean,
-): void {
+): WorkspaceHandle | undefined {
   let messageCount = 0
-  let cloudWorkspaceId: string | null = null
+  let binding: WorkspaceHandle | undefined
   for (const raw of lines) {
     const trimmed = raw.trim()
     if (!trimmed) continue
@@ -402,22 +468,21 @@ function applyJsonlHeadToListInfo(
     try {
       line = JSON.parse(trimmed) as Record<string, unknown>
     } catch {
-      cloudWorkspaceId = null
+      binding = undefined
       continue
     }
     if (line.type === 'session_created') {
       if (typeof line.createdAt === 'number') info.createdAt = line.createdAt
-      if (typeof line.ownerEmail === 'string') info.ownerEmail = line.ownerEmail
+      info.ownerEmail =
+        typeof line.ownerEmail === 'string' ? line.ownerEmail : undefined
       const mode = modeFromIndexLine(line)
       if (mode) info.permissionMode = mode
       if (line.agentType === null || typeof line.agentType === 'string') {
         info.agentType = line.agentType
       }
-    } else if (line.type === 'workspace_bound' && wholeFile && legacyBinding) {
+    } else if (line.type === 'workspace_bound' && wholeFile) {
       // A partial head could predate a later rebind, even to local.
-      cloudWorkspaceId = isWorkspaceHandle(line.workspace)
-        ? parseCloudEnvironmentId(line.workspace.environmentId)
-        : null
+      binding = isWorkspaceHandle(line.workspace) ? line.workspace : undefined
     } else if (line.type === 'session_title') {
       if (typeof line.title === 'string' && line.title.trim()) {
         info.preview = line.title.trim()
@@ -450,21 +515,25 @@ function applyJsonlHeadToListInfo(
       }
     }
   }
-  if (cloudWorkspaceId) info.cloudWorkspaceId = cloudWorkspaceId
   // Truncated reads are a lower bound; keep a higher index cache if present.
   info.messageCount = wholeFile
     ? messageCount
     : Math.max(info.messageCount, messageCount)
+  return binding
 }
 
 function readSessionListMeta(
   id: string,
   entry: SessionIndexEntry,
-  home: string,
+  filePath: string,
+  size: number | undefined,
+  lastActivityAt: number,
+  desktopViewer?: DesktopViewer,
 ): SessionInfo {
   const info: SessionInfo = {
     id,
     createdAt: entry.createdAt,
+    lastActivityAt,
     messageCount:
       typeof entry.messageCount === 'number' && entry.messageCount >= 0
         ? entry.messageCount
@@ -478,10 +547,8 @@ function readSessionListMeta(
   ) {
     info.cloudWorkspaceId = entry.cloudWorkspaceId
   }
-  const filePath = getSessionJsonlPath(id, entry.projectKey, home)
-  if (!fs.existsSync(filePath)) return info
+  if (!size) return info
   try {
-    const size = fs.statSync(filePath).size
     const n = Math.min(size, LIST_JSONL_HEAD_BYTES)
     const fd = fs.openSync(filePath, 'r')
     try {
@@ -491,12 +558,27 @@ function readSessionListMeta(
       const lines = text.split('\n')
       const wholeFile = bytes === size
       if (!wholeFile) lines.pop()
-      applyJsonlHeadToListInfo(
-        info,
-        lines,
-        wholeFile,
-        entry.cloudWorkspaceId === undefined,
-      )
+      const binding = applyJsonlHeadToListInfo(info, lines, wholeFile)
+      if (entry.cloudWorkspaceId === undefined) {
+        const cloudId = parseCloudEnvironmentId(binding?.environmentId)
+        if (cloudId) info.cloudWorkspaceId = cloudId
+      }
+      if (desktopViewer && entry.cloudWorkspaceId == null) {
+        let workspace = desktopHandle(binding)
+        if (
+          !wholeFile &&
+          entry.cloudWorkspaceId === null &&
+          entry.desktopWorkspaceOffset !== undefined
+        ) {
+          workspace = readIndexedDesktopHandle(
+            fd,
+            buf.subarray(0, bytes),
+            entry.desktopWorkspaceOffset,
+            size,
+          )
+        }
+        addDesktopWorkspace(info, desktopViewer, workspace)
+      }
     } finally {
       fs.closeSync(fd)
     }
@@ -506,13 +588,14 @@ function readSessionListMeta(
   return info
 }
 
-function toSessionInfo(session: Session): SessionInfo {
+function toSessionInfo(session: Session, lastActivityAt: number): SessionInfo {
   const cloudWorkspaceId = parseCloudEnvironmentId(
     session.workspace?.environmentId,
   )
   return {
     id: session.id,
     createdAt: session.createdAt,
+    lastActivityAt,
     messageCount: session.messages.length,
     preview: extractPreview(session),
     permissionMode: session.permissionMode.mode,
@@ -525,13 +608,18 @@ function toSessionInfo(session: Session): SessionInfo {
 /**
  * List sessions. In SSO mode pass the requester's email to return only that
  * user's sessions; omit it (or run without auth) to list everything.
+ * Desktop paths are opt-in, independently of the history filter.
  *
  * Super (no owner filter) must not restoreFromDisk — that JSON.parse's every
  * tenant jsonl (hundreds of MB) on the HTTP event loop and stalls /health.
  */
-export function listSessions(ownerEmail?: string): SessionInfo[] {
+export function listSessions(
+  ownerEmail?: string,
+  desktopViewer?: DesktopViewer,
+): SessionInfo[] {
+  const currentHome = resolveAgentHome()
   const homes =
-    ownerEmail !== undefined ? [resolveAgentHome()] : listSessionAgentHomes()
+    ownerEmail !== undefined ? [currentHome] : listSessionAgentHomes()
 
   const infos: SessionInfo[] = []
   for (const home of homes) {
@@ -543,12 +631,38 @@ export function listSessions(ownerEmail?: string): SessionInfo[] {
         agentHome: home,
       })
       const live = sessions.get(id)
-      if (live) {
-        if (ownerEmail !== undefined && live.ownerEmail !== ownerEmail) continue
-        infos.push(toSessionInfo(live))
+      if (live && ownerEmail !== undefined && live.ownerEmail !== ownerEmail)
         continue
+      const viewer =
+        home === currentHome && entry.ownerEmail === desktopViewer?.ownerEmail
+          ? desktopViewer
+          : undefined
+      const filePath = getSessionJsonlPath(id, entry.projectKey, home)
+      let stat: fs.Stats | undefined
+      try {
+        stat = fs.statSync(filePath)
+      } catch {
+        // The transcript may have been removed; retain the index row.
       }
-      infos.push(readSessionListMeta(id, entry, home))
+      const createdAt = live?.createdAt ?? entry.createdAt
+      const lastActivityAt = Math.max(
+        Number.isFinite(createdAt) ? createdAt : 0,
+        Math.trunc(stat?.mtimeMs || 0),
+      )
+      const info = live
+        ? toSessionInfo(live, lastActivityAt)
+        : readSessionListMeta(
+            id,
+            entry,
+            filePath,
+            stat?.size,
+            lastActivityAt,
+            viewer,
+          )
+      if (ownerEmail !== undefined && info.ownerEmail !== ownerEmail) continue
+      if (viewer && live)
+        addDesktopWorkspace(info, viewer, desktopBindings.get(live))
+      infos.push(info)
     }
   }
 
@@ -876,15 +990,47 @@ function truncateTornTail(id: string, raw: string): void {
   }
 }
 
+// Old, long transcripts have no binding pointer. A normal open has already
+// replayed the whole file, so cache its final binding for future list reads.
+function rememberDesktopBinding(session: Session, rows: string[], row: number) {
+  const workspace = desktopBindings.get(session)
+  if (!workspace || row <= 0) return
+  try {
+    const { agentHome, projectKey } = locationFor(session.id)
+    const index = readSessionIndex(agentHome)
+    const entry = index.sessions[session.id]
+    if (
+      !entry ||
+      entry.desktopWorkspaceOffset !== undefined ||
+      entry.cloudWorkspaceId != null ||
+      entry.ownerEmail !== session.ownerEmail ||
+      entry.projectKey !== projectKey ||
+      computeProjectKey(workspace) !== projectKey
+    )
+      return
+    let offset = 0
+    for (let i = 0; i < row; i++) offset += Buffer.byteLength(rows[i]!) + 1
+    entry.desktopWorkspaceOffset = offset
+    entry.cloudWorkspaceId = null
+    writeSessionIndex(index, agentHome)
+  } catch (error) {
+    // The index hint is optional; a read-only volume must not block restore.
+    console.warn(`[session] could not cache workspace for ${session.id}`, error)
+  }
+}
+
 function restoreFromDisk(id: string): Session {
   const raw = fs.readFileSync(sessionPath(id), 'utf-8')
   const rows = raw.split('\n')
   const lines: ReturnType<typeof parseSessionJsonLine>[] = []
+  let lastBindingRow = -1
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index]!
     if (!row.trim()) continue
     try {
-      lines.push(parseSessionJsonLine(row))
+      const line = parseSessionJsonLine(row)
+      if (line.type === 'workspace_bound') lastBindingRow = index
+      lines.push(line)
     } catch (error) {
       const tornTail = index === rows.length - 1 && !raw.endsWith('\n')
       if (tornTail) {
@@ -951,6 +1097,7 @@ function restoreFromDisk(id: string): Session {
           : undefined
     } else if (line.type === 'workspace_bound') {
       const w = line.workspace
+      desktopBindings.set(session, desktopHandle(w))
       if (isWorkspaceHandle(w)) {
         // The session index already located this file; older events may also
         // carry a projectKey, which is ignored like any other diagnostic.
@@ -962,6 +1109,9 @@ function restoreFromDisk(id: string): Session {
     }
   }
 
+  if (lastBindingRow >= 0 && Buffer.byteLength(raw) > LIST_JSONL_HEAD_BYTES) {
+    rememberDesktopBinding(session, rows, lastBindingRow)
+  }
   for (const migration of replayed.migrations) {
     appendLine(id, {
       type: 'message_uuid_migrated',

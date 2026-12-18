@@ -5,9 +5,14 @@ import { useCloudWorkspaceStore } from '../stores/cloud-workspace-store.js'
 import { useWorkspaceContextStore } from '../stores/workspace-context-store.js'
 import { useCapabilitiesStore } from '../stores/capabilities-store.js'
 import { agentApi } from '../lib/api/agent.js'
-import { relativeTime } from '../lib/utils.js'
 import { getUser, isSuperUser } from '../lib/auth.js'
-import { canDeleteSession, groupSessions } from '../lib/session-navigation.js'
+import { filterProjects } from '../lib/session-navigation.js'
+import { useProjectGroups } from './workspaces/useProjects.js'
+import ProjectMenu from './workspaces/ProjectMenu.jsx'
+import useProjectCreation from './workspaces/useProjectCreation.js'
+import { workspaceHandleId } from './workspaces/workspace-hub-model.js'
+import ProjectCreateButton from './workspaces/ProjectCreateButton.jsx'
+import ProjectSection from './ProjectSection.jsx'
 
 function Icon({ path }) {
   return (
@@ -27,72 +32,119 @@ function Icon({ path }) {
   )
 }
 
-export function NewChatButton({ onNavigate }) {
-  const streaming = useChatStore(s => s.isStreaming)
+export function startNewChat() {
+  const chat = useChatStore.getState()
+  if (
+    chat.isStreaming ||
+    chat.sessionLoading ||
+    !confirmNavigation(chat, false)
+  )
+    return false
+  chat.clearSession()
+  return true
+}
+
+export function NewChatButton({ onNavigate, project, unavailable }) {
+  const busy = useChatStore(s => s.isStreaming || s.sessionLoading)
   return (
     <button
       type='button'
       className='icon-btn new-chat-btn'
-      disabled={streaming}
-      title='New chat'
+      disabled={busy || unavailable}
+      title={
+        unavailable
+          ? 'Project unavailable'
+          : project
+            ? `New chat in ${project}`
+            : 'New chat'
+      }
       aria-label='New chat'
       onClick={() => {
-        const chat = useChatStore.getState()
-        if (!confirmNavigation(chat, false)) return
-        chat.clearSession()
-        onNavigate?.()
+        if (startNewChat()) onNavigate?.()
       }}
     >
       <Icon path='M5 12h14M12 5v14' />
       <span>New chat</span>
+      {project && <small>{project}</small>}
     </button>
   )
+}
+
+function readExpansion(key) {
+  try {
+    const entries = JSON.parse(localStorage.getItem(key) || '[]')
+    return new Map(
+      entries.filter(
+        ([id, value]) => typeof id === 'string' && typeof value === 'boolean',
+      ),
+    )
+  } catch {
+    return new Map()
+  }
 }
 
 export default function SessionSidebar({
   visible = true,
   onNavigate,
-  showNewChat = true,
+  onManage,
   searchRef,
   children,
 }) {
-  const sessions = useChatStore(s => s.sessions)
+  const projects = useProjectGroups()
   const currentId = useChatStore(s => s.currentSessionId)
   const streaming = useChatStore(s => s.isStreaming)
+  const sessionLoading = useChatStore(s => s.sessionLoading)
   const loading = useChatStore(s => s.sessionsLoading)
   const error = useChatStore(s => s.sessionsError)
   const refresh = useChatStore(s => s.refreshSessions)
   const viewAll = useChatStore(s => s.sessionViewAll)
-  const cloud = useCapabilitiesStore(s => s.profile === 'cloud')
-  const workspaces = useCloudWorkspaceStore(s => s.workspaces)
-  const environmentId = useWorkspaceContextStore(s => s.handle?.environmentId)
+  const profile = useCapabilitiesStore(s => s.profile)
+  const { cloud, locked } = useProjectCreation()
+  const enabled = useCapabilitiesStore(s => s.manifest.workspace.enabled)
   const [query, setQuery] = useState('')
-  const [collapsed, setCollapsed] = useState(new Set())
   const [deleting, setDeleting] = useState(null)
   const [deleteError, setDeleteError] = useState(false)
-  const [now, setNow] = useState(() => new Date())
+  const [now, setNow] = useState(Date.now)
   const user = getUser()
   const showOwners = viewAll || isSuperUser(user)
+  const storageKey = `coding_agent_project_expansion:${profile}:${user?.email || ''}`
+  const [expansion, setExpansion] = useState(() => readExpansion(storageKey))
+  useEffect(() => setExpansion(readExpansion(storageKey)), [storageKey])
+
+  function expand(key, value) {
+    if (!key) return
+    const next = new Map(expansion)
+    for (const id of Array.isArray(key) ? key : [key]) next.set(id, value)
+    setExpansion(next)
+    try {
+      localStorage.setItem(storageKey, JSON.stringify([...next]))
+    } catch {
+      // Browsing projects still works with storage disabled.
+    }
+  }
+
   const groups = useMemo(
     () =>
-      groupSessions(sessions, {
-        cloud,
-        workspaces,
-        environmentId,
+      filterProjects(
+        projects
+          .filter(group => !group.hidden)
+          .sort(
+            (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)),
+          ),
         query,
-        now,
-      }),
-    [sessions, cloud, workspaces, environmentId, query, now],
+      ),
+    [projects, query],
   )
+  const currentProject = projects.find(group => group.current)
 
   useEffect(() => {
     if (!visible) return
     const refreshSidebar = () => {
-      setNow(new Date())
+      setNow(Date.now())
       void refresh()
     }
     refreshSidebar()
-    const timer = setInterval(() => setNow(new Date()), 60000)
+    const timer = setInterval(() => setNow(Date.now()), 60000)
     window.addEventListener('focus', refreshSidebar)
     return () => {
       clearInterval(timer)
@@ -100,19 +152,60 @@ export default function SessionSidebar({
     }
   }, [visible, refresh])
 
-  function pick(id, groupKey) {
+  function reveal(key) {
+    setQuery('')
+    expand(key, true)
+    onNavigate?.()
+  }
+
+  function newChat(group) {
+    // Cross-project selection uses the shared switch guard; do not clear
+    // the old chat (or prompt for its draft) twice.
+    if (group.current) {
+      if (!startNewChat()) return
+    } else if (cloud) {
+      if (!useCloudWorkspaceStore.getState().select(group.key)) return
+    } else if (
+      !useWorkspaceContextStore.getState().select(group.handle, {
+        label: group.label,
+        profile: 'desktop',
+      })
+    )
+      return
+    reveal(group.key)
+  }
+
+  function created(workspace) {
+    const id = cloud ? workspace.id : workspaceHandleId(workspace)
+    const project = projects.find(item => item.key === id)
+    if (project?.hidden) project.setPreferences({ hidden: false })
+    if (cloud) {
+      // The cloud store selects the project only when provisioning finishes.
+      setQuery('')
+      expand(workspace.id, true)
+      if (workspace.status === 'ready') onNavigate?.()
+      return
+    }
+    if (useChatStore.getState().currentSessionId && !startNewChat()) return
+    reveal(id)
+  }
+
+  function pick(id, group) {
     if (id !== currentId) {
       const chat = useChatStore.getState()
-      if (!confirmNavigation(chat)) return
-      void chat.switchSession(id)
+      if (!confirmNavigation(chat, !group.current)) return
+      const opened = chat.switchSession(id)
+      if (!group.kind) {
+        // Restoring a large legacy transcript can establish a binding that
+        // wasn't present in the lightweight list response.
+        void opened.then(() => {
+          const latest = useChatStore.getState()
+          if (latest.currentSessionId === id && !latest.sessionReadOnly)
+            void latest.refreshSessions({ force: true })
+        })
+      }
     }
-    // Keep a result selected through search visible when the query is cleared.
-    if (collapsed.has(groupKey)) {
-      const next = new Set(collapsed)
-      next.delete(groupKey)
-      setCollapsed(next)
-    }
-    onNavigate?.()
+    reveal(group.key)
   }
 
   async function remove(session) {
@@ -152,18 +245,22 @@ export default function SessionSidebar({
       hidden={!visible}
       tabIndex={-1}
     >
-      {visible && showNewChat && <NewChatButton onNavigate={onNavigate} />}
-      <label
-        className={`session-search${searchRef ? ' session-search--compact' : ''}`}
-      >
+      {visible && (
+        <NewChatButton
+          project={currentProject?.name}
+          unavailable={currentProject?.unavailable}
+          onNavigate={() => reveal(currentProject?.key)}
+        />
+      )}
+      <label className='session-search'>
         <Icon path='M17 10a7 7 0 1 1-14 0a7 7 0 0 1 14 0ZM15 15l6 6' />
         <input
           ref={searchRef}
           type='search'
           value={query}
-          aria-label='Search sessions'
+          aria-label='Search projects and chats'
           placeholder={
-            showOwners ? 'Search sessions or users' : 'Search sessions'
+            showOwners ? 'Projects, chats or users' : 'Search projects & chats'
           }
           onChange={event => setQuery(event.target.value)}
           onKeyDown={event => {
@@ -177,6 +274,48 @@ export default function SessionSidebar({
           }}
         />
       </label>
+      <div className='session-projects-heading'>
+        <h2>Projects</h2>
+        {visible && (
+          <>
+            <ProjectCreateButton onCreated={created} />
+            <ProjectMenu
+              label='Project options'
+              className='icon-btn project-actions'
+            >
+              <button type='button' role='menuitem' onClick={onManage}>
+                Manage projects
+              </button>
+              <button
+                type='button'
+                role='menuitem'
+                disabled={searching || !groups.length}
+                onClick={() =>
+                  expand(
+                    groups.map(group => group.key),
+                    true,
+                  )
+                }
+              >
+                Expand all
+              </button>
+              <button
+                type='button'
+                role='menuitem'
+                disabled={searching || !groups.length}
+                onClick={() =>
+                  expand(
+                    groups.map(group => group.key),
+                    false,
+                  )
+                }
+              >
+                Collapse all
+              </button>
+            </ProjectMenu>
+          </>
+        )}
+      </div>
       <nav
         className='session-list'
         aria-label='Session history'
@@ -196,76 +335,44 @@ export default function SessionSidebar({
         )}
         {!groups.length && !error && (
           <p role='status'>
-            {loading
-              ? 'Loading sessions…'
-              : searching
-                ? 'No matching sessions'
-                : 'Your conversations will appear here.'}
+            {loading ? (
+              'Loading sessions…'
+            ) : searching ? (
+              'No matching projects or chats'
+            ) : projects.length ? (
+              <button onClick={onManage}>Show hidden projects</button>
+            ) : (
+              'Your conversations will appear here.'
+            )}
           </p>
         )}
-        {groups.map(group => {
-          const expanded = !cloud || searching || !collapsed.has(group.key)
+        {groups.map((group, index) => {
+          const defaultOpen =
+            group.current ||
+            index < 2 ||
+            group.sessions.some(s => s.id === currentId)
+          const expanded =
+            searching || (expansion.get(group.key) ?? defaultOpen)
+          const unavailable = !group.current && (!enabled || locked)
           return (
-            <section key={group.key}>
-              {cloud ? (
-                <button
-                  className='session-group'
-                  aria-expanded={expanded}
-                  disabled={searching}
-                  onClick={() =>
-                    setCollapsed(previous => {
-                      const next = new Set(previous)
-                      if (!next.delete(group.key)) next.add(group.key)
-                      return next
-                    })
-                  }
-                >
-                  <Icon path={expanded ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6'} />
-                  <span title={group.name}>{group.name}</span>
-                  <small>{group.sessions.length}</small>
-                </button>
-              ) : (
-                <h2>{group.name}</h2>
-              )}
-              {expanded &&
-                group.sessions.map(session => {
-                  const title = session.preview || 'New chat'
-                  const active = currentId === session.id
-                  const owner = showOwners && session.ownerEmail
-                  return (
-                    <div className='session-row' key={session.id}>
-                      <button
-                        className='session-pick'
-                        aria-current={active || undefined}
-                        disabled={deleting === session.id}
-                        title={[
-                          title,
-                          owner,
-                          `${session.messageCount} messages`,
-                          relativeTime(session.createdAt),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                        onClick={() => pick(session.id, group.key)}
-                      >
-                        <span>{title}</span>
-                        {owner && <small>{owner}</small>}
-                      </button>
-                      {canDeleteSession(session, user, showOwners) && (
-                        <button
-                          className='icon-btn session-delete'
-                          aria-label={`Delete ${title}`}
-                          title='Delete session'
-                          disabled={Boolean(deleting) || (active && streaming)}
-                          onClick={() => remove(session)}
-                        >
-                          <Icon path='M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7' />
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
-            </section>
+            <ProjectSection
+              key={group.key}
+              group={group}
+              locked={locked}
+              currentId={currentId}
+              user={user}
+              showOwners={showOwners}
+              expanded={expanded}
+              searching={searching}
+              busy={streaming || sessionLoading || unavailable}
+              streaming={streaming}
+              now={now}
+              deleting={deleting}
+              onToggle={() => expand(group.key, !expanded)}
+              onNewChat={() => newChat(group)}
+              onPick={id => pick(id, group)}
+              onRemove={remove}
+            />
           )
         })}
       </nav>

@@ -1,68 +1,38 @@
 import { useEffect, useMemo, useState } from 'react'
-import {
-  authEnabled,
-  getUser,
-  isSuperUser,
-  remoteEnabled,
-} from '../../lib/auth.js'
-import { useCapabilitiesStore } from '../../stores/capabilities-store.js'
-import { useChatStore } from '../../stores/chat-store.js'
 import { useCloudWorkspaceStore } from '../../stores/cloud-workspace-store.js'
 import { useWorkspaceContextStore } from '../../stores/workspace-context-store.js'
 import ConfirmDialog from '../extensions/ConfirmDialog.jsx'
 import ModalShell from '../extensions/ModalShell.jsx'
 import StatusBadge from '../extensions/StatusBadge.jsx'
+import useProjectCreation from './useProjectCreation.js'
 import WorkspaceTypeIcon from './WorkspaceTypeIcon.jsx'
 import { APP_NAME } from '../../lib/brand.js'
+import { relativeTime } from '../../lib/utils.js'
+import ProjectActions from './ProjectActions.jsx'
+import ProjectCreateButton from './ProjectCreateButton.jsx'
+import { useProjects, searchProjects, projectLocation } from './useProjects.js'
 import {
-  buildCloudWorkspaceItems,
-  buildDesktopWorkspaceItems,
   groupCloudWorkspaceItems,
   isChatbotWorkspace,
-  isWorkspaceProfileLocked,
-  resolveWorkspaceCreateMethods,
 } from './workspace-hub-model.js'
 
-function ManagerToolbar({
-  query,
-  onQueryChange,
-  count,
-  showSearch,
-  createLabel,
-  createDisabled,
-  createTitle,
-  onCreate,
-}) {
+function ManagerToolbar({ query, onQueryChange, count, onCreated }) {
   return (
-    <div
-      className={`workspace-manager__toolbar ${showSearch ? '' : 'is-compact'}`}
-    >
-      {showSearch && (
-        <>
-          <label className='workspace-manager__search'>
-            <span aria-hidden='true'>⌕</span>
-            <input
-              type='search'
-              value={query}
-              placeholder='Search workspaces'
-              aria-label='Search workspaces'
-              onChange={event => onQueryChange(event.target.value)}
-            />
-          </label>
-          <span className='workspace-manager__count'>
-            {count} {count === 1 ? 'workspace' : 'workspaces'}
-          </span>
-        </>
-      )}
-      <button
-        type='button'
-        className='extensions-button extensions-button--primary'
-        disabled={createDisabled}
-        title={createTitle}
-        onClick={onCreate}
-      >
-        + {createLabel}
-      </button>
+    <div className='workspace-manager__toolbar'>
+      <label className='workspace-manager__search'>
+        <span aria-hidden='true'>⌕</span>
+        <input
+          type='search'
+          value={query}
+          placeholder='Search projects'
+          aria-label='Search projects'
+          onChange={event => onQueryChange(event.target.value)}
+        />
+      </label>
+      <span className='workspace-manager__count'>
+        {count} {count === 1 ? 'project' : 'projects'}
+      </span>
+      <ProjectCreateButton showLabel onCreated={onCreated} />
     </div>
   )
 }
@@ -73,101 +43,39 @@ function ManagerEmpty({ loading, query, children }) {
       {loading ? (
         <>
           <span className='spinner' aria-hidden='true' />
-          <p>Loading workspaces…</p>
+          <p>Loading projects…</p>
         </>
       ) : (
         <>
           <span aria-hidden='true'>◇</span>
-          <p>{query ? 'No workspaces match your search.' : children}</p>
+          <p>{query ? 'No projects match your search.' : children}</p>
         </>
       )}
     </div>
   )
 }
 
-function RenameWorkspaceDialog({ workspace, onClose }) {
-  const rename = useCloudWorkspaceStore(state => state.rename)
-  const [name, setName] = useState(workspace?.name || '')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
-
-  useEffect(() => {
-    setName(workspace?.name || '')
-    setBusy(false)
-    setError(null)
-  }, [workspace])
-
-  const submit = async event => {
-    event.preventDefault()
-    const nextName = name.trim()
-    if (!workspace || !nextName || nextName === workspace.name) return
-    setBusy(true)
-    setError(null)
-    try {
-      await rename(workspace.id, nextName)
-      onClose()
-    } catch (err) {
-      setError(err?.message || 'Could not rename this workspace')
-      setBusy(false)
-    }
-  }
-
+function ProjectActivity({ project }) {
+  const count = project.sessions.length
   return (
-    <ModalShell
-      open={Boolean(workspace)}
-      onClose={busy ? undefined : onClose}
-      title='Rename workspace'
-      size='small'
-      shouldCloseOnBackdrop={!busy}
-    >
-      <form className='extensions-form' onSubmit={submit}>
-        <label className='extensions-field'>
-          <span>Workspace name</span>
-          <input
-            autoFocus
-            value={name}
-            maxLength={80}
-            disabled={busy}
-            onChange={event => setName(event.target.value)}
-          />
-        </label>
-        {error && (
-          <div
-            className='extensions-alert extensions-alert--error'
-            role='alert'
-          >
-            {error}
-          </div>
-        )}
-        <div className='extensions-form__actions'>
-          <button
-            type='button'
-            className='extensions-button'
-            disabled={busy}
-            onClick={onClose}
-          >
-            Cancel
-          </button>
-          <button
-            type='submit'
-            className='extensions-button extensions-button--primary'
-            disabled={busy || !name.trim() || name.trim() === workspace?.name}
-          >
-            {busy ? 'Saving…' : 'Save name'}
-          </button>
-        </div>
-      </form>
-    </ModalShell>
+    <span className='workspace-manager-row__activity'>
+      {count} {count === 1 ? 'chat' : 'chats'}
+      {project.activity > 0 && (
+        <time title={new Date(project.activity).toLocaleString()}>
+          {' '}
+          · Last used {relativeTime(project.activity)}
+        </time>
+      )}
+      {project.hidden && ' · Hidden from sidebar'}
+      {project.pinned && ' · Pinned'}
+    </span>
   )
 }
 
 function CloudWorkspaceRow({
   workspace,
-  menuOpen,
   chatBusy,
-  onMenuToggle,
   onSelect,
-  onRename,
   onStop,
   onDelete,
 }) {
@@ -202,10 +110,12 @@ function CloudWorkspaceRow({
             className={`workspace-manager-row__meta ${
               workspace.source?.kind === 'git' ? 'is-path' : ''
             }`}
-            title={workspace.sourceDisplay.label}
+            title={workspace.cwd || workspace.sourceDisplay.label}
           >
             {workspace.sourceDisplay.label}
+            {workspace.cwd && ` · ${workspace.cwd}`}
           </span>
+          <ProjectActivity project={workspace} />
         </div>
         {workspace.current ? (
           <span className='workspace-manager-row__current'>
@@ -222,47 +132,27 @@ function CloudWorkspaceRow({
             Use
           </button>
         )}
-        <div
-          className='workspace-manager-row__menu'
-          onClick={event => event.stopPropagation()}
-        >
+        <ProjectActions project={workspace}>
           <button
             type='button'
-            className='workspace-manager-row__menu-trigger'
-            aria-label={`Actions for ${workspace.name}`}
-            aria-expanded={menuOpen}
-            aria-haspopup='menu'
-            onClick={onMenuToggle}
+            role='menuitem'
+            disabled={
+              !ready || chatBusy || workspace.runtimeStatus === 'stopped'
+            }
+            onClick={onStop}
           >
-            •••
+            Stop runtime
           </button>
-          {menuOpen && (
-            <div className='workspace-manager-row__menu-popover' role='menu'>
-              <button type='button' role='menuitem' onClick={onRename}>
-                Rename
-              </button>
-              <button
-                type='button'
-                role='menuitem'
-                disabled={
-                  !ready || chatBusy || workspace.runtimeStatus === 'stopped'
-                }
-                onClick={onStop}
-              >
-                Stop runtime
-              </button>
-              <button
-                type='button'
-                role='menuitem'
-                className='is-danger'
-                disabled={chatBusy && workspace.current}
-                onClick={onDelete}
-              >
-                Delete
-              </button>
-            </div>
-          )}
-        </div>
+          <button
+            type='button'
+            role='menuitem'
+            className='is-danger'
+            disabled={chatBusy && workspace.current}
+            onClick={onDelete}
+          >
+            Delete project
+          </button>
+        </ProjectActions>
       </div>
       {workspace.error && (
         <div className='workspace-manager-row__error' role='alert'>
@@ -273,11 +163,8 @@ function CloudWorkspaceRow({
   )
 }
 
-function CloudWorkspaceManager({ methods, onAddWorkspace }) {
-  const workspaces = useCloudWorkspaceStore(state => state.workspaces)
-  const currentId = useCloudWorkspaceStore(state => state.currentId)
-  const pendingId = useCloudWorkspaceStore(state => state.pendingId)
-  const limit = useCloudWorkspaceStore(state => state.limit)
+function CloudWorkspaceManager({ chatBusy, onCreated, onClose }) {
+  const items = useProjects()
   const chatbotLimit = useCloudWorkspaceStore(state => state.chatbotLimit)
   const loaded = useCloudWorkspaceStore(state => state.loaded)
   const enabled = useCloudWorkspaceStore(state => state.enabled)
@@ -286,11 +173,7 @@ function CloudWorkspaceManager({ methods, onAddWorkspace }) {
   const select = useCloudWorkspaceStore(state => state.select)
   const stop = useCloudWorkspaceStore(state => state.stop)
   const remove = useCloudWorkspaceStore(state => state.remove)
-  const isStreaming = useChatStore(state => state.isStreaming)
-  const sessionLoading = useChatStore(state => state.sessionLoading)
   const [query, setQuery] = useState('')
-  const [renaming, setRenaming] = useState(null)
-  const [menuId, setMenuId] = useState(null)
   const [confirmation, setConfirmation] = useState(null)
   const [pendingAction, setPendingAction] = useState(false)
   const [actionError, setActionError] = useState(null)
@@ -303,14 +186,14 @@ function CloudWorkspaceManager({ methods, onAddWorkspace }) {
     void Promise.resolve(request)
       .then(result => {
         if (active && result === false) {
-          setLoadError('Cloud workspace lifecycle is unavailable.')
+          setLoadError('Cloud projects are unavailable.')
         } else if (active) {
           setLoadError(null)
         }
       })
       .catch(err => {
         if (active) {
-          setLoadError(err?.message || 'Could not load cloud workspaces')
+          setLoadError(err?.message || 'Could not load cloud projects')
         }
       })
     return () => {
@@ -318,73 +201,29 @@ function CloudWorkspaceManager({ methods, onAddWorkspace }) {
     }
   }, [enabled, load, loaded, refresh])
 
-  useEffect(() => {
-    if (!menuId) return undefined
-    const closeMenu = event => {
-      if (event.type === 'keydown' && event.key !== 'Escape') return
-      setMenuId(null)
-    }
-    document.addEventListener('click', closeMenu)
-    document.addEventListener('keydown', closeMenu)
-    return () => {
-      document.removeEventListener('click', closeMenu)
-      document.removeEventListener('keydown', closeMenu)
-    }
-  }, [menuId])
-
-  const items = useMemo(
-    () => buildCloudWorkspaceItems(workspaces, currentId, pendingId),
-    [currentId, pendingId, workspaces],
-  )
-  const filteredItems = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    if (!needle) return items
-    return items.filter(workspace =>
-      `${workspace.name} ${workspace.sourceDisplay.label} ${workspace.cwd}`
-        .toLowerCase()
-        .includes(needle),
-    )
-  }, [items, query])
+  const filteredItems = searchProjects(items, query)
   const { own: ownItems, chatbot: chatbotItems } = useMemo(
     () => groupCloudWorkspaceItems(filteredItems),
     [filteredItems],
   )
   const chatbotVisible = chatbotOpen || Boolean(query.trim())
-  const chatBusy = isStreaming || sessionLoading
-  const ownWorkspaceCount = workspaces.filter(
-    workspace => !isChatbotWorkspace(workspace),
-  ).length
-  const atLimit = limit != null && ownWorkspaceCount >= limit
 
   const selectWorkspace = workspace => {
     setActionError(null)
-    if (select(workspace.id) !== true) {
-      setActionError('Wait for the current chat before changing workspace.')
-    }
+    if (select(workspace.id) === true) onClose()
   }
 
   const renderRow = workspace => (
     <CloudWorkspaceRow
       key={workspace.id}
       workspace={workspace}
-      menuOpen={menuId === workspace.id}
       chatBusy={chatBusy}
-      onMenuToggle={event => {
-        event.stopPropagation()
-        setMenuId(value => (value === workspace.id ? null : workspace.id))
-      }}
       onSelect={() => selectWorkspace(workspace)}
-      onRename={() => {
-        setMenuId(null)
-        setRenaming(workspace)
-      }}
       onStop={() => {
-        setMenuId(null)
         setActionError(null)
         setConfirmation({ type: 'stop', workspace })
       }}
       onDelete={() => {
-        setMenuId(null)
         setActionError(null)
         setConfirmation({ type: 'delete', workspace })
       }}
@@ -403,7 +242,7 @@ function CloudWorkspaceManager({ methods, onAddWorkspace }) {
       }
       setConfirmation(null)
     } catch (err) {
-      setActionError(err?.message || 'Workspace action failed')
+      setActionError(err?.message || 'Project action failed')
     } finally {
       setPendingAction(false)
     }
@@ -416,21 +255,7 @@ function CloudWorkspaceManager({ methods, onAddWorkspace }) {
           query={query}
           onQueryChange={setQuery}
           count={items.length}
-          showSearch={items.length > 7}
-          createLabel='Add workspace'
-          createDisabled={
-            !loaded || !enabled || atLimit || methods.length === 0
-          }
-          createTitle={
-            !loaded
-              ? 'Loading workspaces'
-              : !enabled
-                ? 'Cloud workspace lifecycle is unavailable'
-                : atLimit
-                  ? `Workspace limit of ${limit} reached`
-                  : 'Create workspace'
-          }
-          onCreate={onAddWorkspace}
+          onCreated={onCreated}
         />
         {actionError && !confirmation && (
           <div
@@ -451,7 +276,7 @@ function CloudWorkspaceManager({ methods, onAddWorkspace }) {
         <div className='workspace-manager__list thin-scrollbar'>
           {(!loaded || filteredItems.length === 0) && (
             <ManagerEmpty loading={!loaded} query={query}>
-              Create a blank workspace or clone a repository to get started.
+              Create a blank project or clone a repository to get started.
             </ManagerEmpty>
           )}
           {ownItems.map(renderRow)}
@@ -475,7 +300,7 @@ function CloudWorkspaceManager({ methods, onAddWorkspace }) {
               {chatbotVisible && (
                 <>
                   <p className='workspace-manager__group-note'>
-                    The chatbot deletes these workspaces when their task is
+                    The chatbot deletes these projects when their task is
                     archived or a while after it ends. Anything you add here is
                     deleted with them.
                   </p>
@@ -486,16 +311,12 @@ function CloudWorkspaceManager({ methods, onAddWorkspace }) {
           )}
         </div>
       </div>
-      <RenameWorkspaceDialog
-        workspace={renaming}
-        onClose={() => setRenaming(null)}
-      />
       <ConfirmDialog
         open={Boolean(confirmation)}
         title={
           confirmation?.type === 'delete'
-            ? 'Delete workspace?'
-            : 'Stop workspace runtime?'
+            ? 'Delete project?'
+            : 'Stop project runtime?'
         }
         message={
           confirmation?.type === 'delete' ? (
@@ -512,7 +333,7 @@ function CloudWorkspaceManager({ methods, onAddWorkspace }) {
           )
         }
         confirmLabel={
-          confirmation?.type === 'delete' ? 'Delete workspace' : 'Stop runtime'
+          confirmation?.type === 'delete' ? 'Delete project' : 'Stop runtime'
         }
         variant={confirmation?.type === 'delete' ? 'danger' : 'primary'}
         pending={pendingAction}
@@ -528,13 +349,6 @@ function CloudWorkspaceManager({ methods, onAddWorkspace }) {
 }
 
 function DesktopWorkspaceRow({ workspace, locked, chatBusy, onSelect }) {
-  const kindLabel =
-    workspace.kind === 'ssh'
-      ? 'SSH'
-      : workspace.kind === 'local'
-        ? 'Local'
-        : 'Environment'
-
   return (
     <article className='workspace-manager-row'>
       <div className='workspace-manager-row__main'>
@@ -544,13 +358,17 @@ function DesktopWorkspaceRow({ workspace, locked, chatBusy, onSelect }) {
         <div className='workspace-manager-row__copy'>
           <div className='workspace-manager-row__title'>
             <strong>{workspace.name}</strong>
+            {workspace.unavailable && (
+              <StatusBadge status='error'>Unavailable</StatusBadge>
+            )}
           </div>
           <span
             className='workspace-manager-row__meta is-path'
             title={workspace.handle.cwd}
           >
-            {kindLabel} · {workspace.handle.cwd}
+            {projectLocation(workspace)}
           </span>
+          <ProjectActivity project={workspace} />
         </div>
         {workspace.current ? (
           <span className='workspace-manager-row__current'>
@@ -560,66 +378,38 @@ function DesktopWorkspaceRow({ workspace, locked, chatBusy, onSelect }) {
           <button
             type='button'
             className='extensions-button workspace-manager-row__use'
-            disabled={locked || chatBusy}
+            disabled={locked || chatBusy || workspace.unavailable}
             title={
-              locked
-                ? 'This workspace is managed by your administrator'
-                : chatBusy
-                  ? 'Wait for the current chat to finish'
-                  : ''
+              workspace.unavailable
+                ? 'Project unavailable'
+                : locked
+                  ? 'This project is managed by your administrator'
+                  : chatBusy
+                    ? 'Wait for the current chat to finish'
+                    : ''
             }
             onClick={onSelect}
           >
             Use
           </button>
         )}
+        <ProjectActions project={workspace} locked={locked} />
       </div>
     </article>
   )
 }
 
-function DesktopWorkspaceManager({ methods, locked, onAddWorkspace }) {
-  const handle = useWorkspaceContextStore(state => state.handle)
-  const label = useWorkspaceContextStore(state => state.label)
-  const recentHandles = useWorkspaceContextStore(state => state.recentHandles)
+function DesktopWorkspaceManager({ chatBusy, locked, onCreated, onClose }) {
+  const items = useProjects()
   const select = useWorkspaceContextStore(state => state.select)
-  const isStreaming = useChatStore(state => state.isStreaming)
-  const sessionLoading = useChatStore(state => state.sessionLoading)
   const [query, setQuery] = useState('')
-  const [actionError, setActionError] = useState(null)
-  const remoteAvailable = remoteEnabled()
-  const availableMethods = useMemo(
-    () => methods.filter(method => method.id !== 'ssh' || remoteAvailable),
-    [methods, remoteAvailable],
-  )
-  const allItems = useMemo(
-    () => buildDesktopWorkspaceItems({ handle, label, recentHandles }),
-    [handle, label, recentHandles],
-  )
-  const items = useMemo(
-    () => (locked ? allItems.filter(item => item.current) : allItems),
-    [allItems, locked],
-  )
-  const filteredItems = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    if (!needle) return items
-    return items.filter(workspace =>
-      `${workspace.name} ${workspace.label} ${workspace.handle.cwd} ${workspace.handle.environmentId}`
-        .toLowerCase()
-        .includes(needle),
-    )
-  }, [items, query])
-  const chatBusy = isStreaming || sessionLoading
-
+  const filteredItems = searchProjects(items, query)
   const selectWorkspace = workspace => {
-    setActionError(null)
     const changed = select(workspace.handle, {
       label: workspace.label,
       profile: 'desktop',
     })
-    if (!changed) {
-      setActionError('Wait for the current chat before changing workspace.')
-    }
+    if (changed) onClose()
   }
 
   return (
@@ -629,32 +419,16 @@ function DesktopWorkspaceManager({ methods, locked, onAddWorkspace }) {
           query={query}
           onQueryChange={setQuery}
           count={items.length}
-          showSearch={items.length > 7}
-          createLabel='Add workspace'
-          createDisabled={locked || availableMethods.length === 0}
-          createTitle={
-            locked
-              ? 'This workspace is managed by your administrator'
-              : 'Add workspace'
-          }
-          onCreate={onAddWorkspace}
+          onCreated={onCreated}
         />
         {locked && (
           <div className='extensions-info-banner workspace-manager__alert'>
             <div>
-              <strong>Managed workspace</strong>
+              <strong>Managed project</strong>
               <span>
                 Your account is pinned to this server-managed directory.
               </span>
             </div>
-          </div>
-        )}
-        {actionError && (
-          <div
-            className='extensions-alert extensions-alert--error workspace-manager__alert'
-            role='alert'
-          >
-            {actionError}
           </div>
         )}
         <div className='workspace-manager__list thin-scrollbar'>
@@ -678,56 +452,40 @@ function DesktopWorkspaceManager({ methods, locked, onAddWorkspace }) {
   )
 }
 
-export default function WorkspaceManager({ open, onClose, onAddWorkspace }) {
-  const loaded = useCapabilitiesStore(state => state.loaded)
-  const manifest = useCapabilitiesStore(state => state.manifest)
-  const workspaceLabel = useWorkspaceContextStore(
-    state => state.label || state.cwd,
-  )
-  const methods = useMemo(
-    () => resolveWorkspaceCreateMethods(manifest),
-    [manifest],
-  )
-  const cloud = manifest.profile === 'cloud'
-  const locked = isWorkspaceProfileLocked(
-    manifest.profile,
-    authEnabled(),
-    isSuperUser(getUser()),
-  )
+export default function WorkspaceManager({ open, onClose, onCreated }) {
+  const { capabilitiesLoaded, manifest, cloud, locked, chatBusy } =
+    useProjectCreation()
   return (
     <ModalShell
       open={open}
       onClose={onClose}
-      title={'Workspaces'}
-      subtitle={
-        workspaceLabel
-          ? `Current: ${workspaceLabel}`
-          : 'Choose where chats and tools run.'
-      }
+      title='Manage projects'
       className='workspace-manager-modal'
       size='large'
     >
-      {!loaded ? (
+      {!capabilitiesLoaded ? (
         <div className='extensions-blank-state'>
           <span className='spinner' aria-hidden='true' />
-          <p>Loading workspace capabilities…</p>
+          <p>Loading project capabilities…</p>
         </div>
       ) : !manifest.workspace.enabled ? (
         <div className='extensions-blank-state'>
           <span className='extensions-blank-state__mark'>◇</span>
-          <h3>Workspace management is unavailable</h3>
+          <h3>Project management is unavailable</h3>
           <p>{manifest.workspace.reason || 'Disabled by server policy.'}</p>
         </div>
       ) : cloud ? (
         <CloudWorkspaceManager
-          methods={methods}
-          onAddWorkspace={onAddWorkspace}
+          chatBusy={chatBusy}
+          onClose={onClose}
+          onCreated={onCreated}
         />
       ) : (
         <DesktopWorkspaceManager
-          methods={methods}
+          chatBusy={chatBusy}
           locked={locked}
-          onAddWorkspace={onAddWorkspace}
+          onClose={onClose}
+          onCreated={onCreated}
         />
       )}
     </ModalShell>

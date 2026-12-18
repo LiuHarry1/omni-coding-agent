@@ -33,6 +33,9 @@ contextBridge.exposeInMainWorld('desktop', {
     },
   }),
   pickWorkspace: () => ipcRenderer.invoke('pick-workspace'),
+  ...(globalThis.location.protocol === 'http:' && {
+    openProjectFolder: cwd => ipcRenderer.invoke('open-project-folder', cwd),
+  }),
   getAgentUrl: () => ipcRenderer.invoke('get-agent-url'),
   setTitleBarTheme: theme => ipcRenderer.invoke('set-title-bar-theme', theme),
   factoryReset: async confirmation => {

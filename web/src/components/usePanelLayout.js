@@ -74,13 +74,20 @@ export function usePanelLayout({ accountOpen }) {
     }
   }, [drawer, dismissWorkspace, setOpen])
 
+  function openSessions() {
+    if (layout.workspaceDrawer) setOpen(false)
+    const fits = layout.workspaceDrawer
+      ? panelLayout(width, { sidebar: true, workspace: false, editing })
+          .sidebarFits
+      : layout.sidebarFits
+    if (fits) setSidebar(true)
+    else setOverlay(true)
+  }
+
   function toggleSessions() {
-    if (layout.sidebarFits) {
-      setSidebar(open => !open)
-    } else {
-      if (layout.workspaceDrawer) setOpen(false)
-      setOverlay(!leftDrawer)
-    }
+    if (layout.docked) setSidebar(false)
+    else if (leftDrawer) setOverlay(false)
+    else openSessions()
   }
 
   return {
@@ -89,6 +96,7 @@ export function usePanelLayout({ accountOpen }) {
     workspace,
     visible: layout.docked || leftDrawer,
     toggleSessions,
+    openSessions,
     closeSessions: () => setOverlay(false),
     toggleWorkspace: () => {
       setOverlay(false)

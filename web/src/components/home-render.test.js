@@ -39,17 +39,25 @@ const { useComposerStore } = await import('../stores/composer-store.js')
 const { useCapabilitiesStore } = await import('../stores/capabilities-store.js')
 const { useWorkspaceIdeStore } =
   await import('../stores/workspace-ide-store.js')
+const { useWorkspaceContextStore } =
+  await import('../stores/workspace-context-store.js')
+const { useCloudWorkspaceStore } =
+  await import('../stores/cloud-workspace-store.js')
 const { default: SessionSidebar } = await import('./SessionSidebar.jsx')
 const { default: ModePicker } = await import('./ModePicker.jsx')
 const { default: Header } = await import('./Header.jsx')
 const initial = useChatStore.getState()
 const initialCapabilities = useCapabilitiesStore.getState()
 const initialIde = useWorkspaceIdeStore.getState()
+const initialContext = useWorkspaceContextStore.getState()
+const initialCloud = useCloudWorkspaceStore.getState()
 afterEach(() => {
   vi.unstubAllGlobals()
   useWorkspaceIdeStore.setState(initialIde, true)
   useChatStore.setState(initial, true)
   useCapabilitiesStore.setState(initialCapabilities, true)
+  useCloudWorkspaceStore.setState(initialCloud, true)
+  useWorkspaceContextStore.setState(initialContext, true)
   useComposerStore.setState({ hasDraft: false, pending: null })
 })
 
@@ -120,16 +128,217 @@ describe('header panels', () => {
 
     show(true)
     expect(refreshSessions).toHaveBeenCalledTimes(1)
-    expect(document.querySelector('h2').textContent).toBe('Today')
+    expect(document.querySelector('h2').textContent).toBe('Projects')
+    expect(document.querySelector('time').textContent).toBe('5m')
     show(false)
     vi.setSystemTime(new Date(2026, 0, 2))
     focus()
     expect(refreshSessions).toHaveBeenCalledTimes(1)
     show(true)
     expect(refreshSessions).toHaveBeenCalledTimes(2)
-    expect(document.querySelector('h2').textContent).toBe('Yesterday')
+    expect(document.querySelector('time').textContent).toBe('6m')
     focus()
     expect(refreshSessions).toHaveBeenCalledTimes(3)
+  })
+
+  it('browses projects without switching chats and remembers expansion after remount', () => {
+    const storage = new Map()
+    vi.stubGlobal('localStorage', {
+      getItem: key => storage.get(key),
+      setItem: (key, value) => storage.set(key, value),
+    })
+    const desktopWorkspace = { environmentId: 'local', cwd: '/work/agent' }
+    const sessions = Array.from({ length: 5 }, (_, i) =>
+      session(String(i), { desktopWorkspace }),
+    )
+    useChatStore.setState({
+      sessions,
+      currentSessionId: '0',
+      refreshSessions: vi.fn(),
+    })
+    act(() => root.render(createElement(SessionSidebar)))
+    const count = () => document.querySelectorAll('.session-pick').length
+    expect(count()).toBe(3)
+    expect(document.querySelector('.session-more').textContent).toBe('More (2)')
+    act(() => document.querySelector('.session-more').click())
+    expect(count()).toBe(5)
+    act(() => document.querySelector('.session-group').click())
+    expect(count()).toBe(0)
+    expect(useChatStore.getState().currentSessionId).toBe('0')
+    expect(useWorkspaceContextStore.getState().handle).toBeNull()
+    act(() => root.render(createElement(SessionSidebar, { key: 'again' })))
+    expect(count()).toBe(0)
+    act(() => document.querySelector('.session-group').click())
+    expect(count()).toBe(3)
+  })
+
+  it('starts a project chat only after confirming a draft and dirty editor once', () => {
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal('confirm', confirm)
+    const first = { environmentId: 'local', cwd: '/work/first' }
+    const second = { environmentId: 'ssh:dev', cwd: '/work/second' }
+    useCapabilitiesStore.setState({
+      manifest: {
+        ...initialCapabilities.manifest,
+        workspace: { enabled: true, createMethods: [] },
+      },
+    })
+    useWorkspaceContextStore.setState({
+      handle: first,
+      cwd: first.cwd,
+      recentHandles: [second],
+    })
+    useWorkspaceIdeStore.setState({
+      fileContents: { '/work/first/data': { dirty: true } },
+    })
+    useComposerStore.setState({ hasDraft: true })
+    useChatStore.setState({
+      currentSessionId: 'A',
+      sessions: [session('A', { desktopWorkspace: first })],
+      refreshSessions: vi.fn(),
+    })
+    act(() => root.render(createElement(SessionSidebar)))
+    const startProject = () =>
+      act(() =>
+        document.querySelector('[aria-label="New chat in second"]').click(),
+      )
+    startProject()
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringMatching(/draft.*unsaved/),
+    )
+    expect(useWorkspaceContextStore.getState().handle).toEqual(first)
+    expect(useChatStore.getState().currentSessionId).toBe('A')
+    startProject()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(useWorkspaceContextStore.getState().handle).toEqual(second)
+    expect(useChatStore.getState().currentSessionId).toBeNull()
+    expect(document.querySelector('.new-chat-btn small').textContent).toBe(
+      'second',
+    )
+  })
+
+  it('shares history-only folders, pins and reversible hiding across project entry points', async () => {
+    vi.stubGlobal('requestAnimationFrame', () => 0)
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    const current = { environmentId: 'local', cwd: '/work/active' }
+    const historical = { environmentId: 'local', cwd: '/work/older' }
+    const stat = vi.fn(async url =>
+      new URL(url, 'http://localhost').searchParams.get('path') ===
+      historical.cwd
+        ? Response.json({ code: 'ENOENT' }, { status: 404 })
+        : Response.json({ type: 'dir' }),
+    )
+    vi.stubGlobal('fetch', stat)
+    useCapabilitiesStore.setState({
+      loaded: true,
+      profile: 'desktop',
+      manifest: {
+        ...initialCapabilities.manifest,
+        profile: 'desktop',
+        workspace: { enabled: true, createMethods: [] },
+      },
+    })
+    useWorkspaceContextStore.setState({
+      handle: current,
+      label: `This machine:${current.cwd}`,
+      cwd: current.cwd,
+      recentHandles: [],
+    })
+    const sessions = [
+      session('one', { desktopWorkspace: current }),
+      session('two', { desktopWorkspace: historical, createdAt: 1 }),
+    ]
+    useChatStore.setState({ sessions, refreshSessions: vi.fn() })
+    act(() => root.render(createElement(Header)))
+    const click = selector =>
+      act(() => document.querySelector(selector).click())
+    const menu = text =>
+      act(() => {
+        const items = [...document.querySelectorAll('[role="menuitem"]')]
+        items.find(item => item.textContent === text).click()
+      })
+    const names = selector =>
+      [...document.querySelectorAll(selector)].map(el => el.textContent)
+    const sidebar = () => names('.session-project .session-group span')
+    await act(async () => document.querySelector('#session-toggle').click())
+    expect(sidebar()).toEqual(['active', 'older'])
+    expect(names('.session-group small')).toEqual(['Unavailable'])
+    expect(document.querySelector('.project-create').disabled).toBe(true)
+    click('[aria-label="Actions for older"]')
+    menu('Pin project')
+    expect(sidebar()).toEqual(['older', 'active'])
+    click('[aria-label="Actions for older"]')
+    menu('Remove from sidebar')
+    expect(sidebar()).toEqual(['active'])
+    click('.workspace-chip')
+    expect(names('.workspace-quick-row strong')).toEqual(['active', 'older'])
+    expect(names('.workspace-quick-row:disabled strong')).toEqual(['older'])
+    click('.workspace-chip')
+    click('[aria-label="Project options"]')
+    menu('Manage projects')
+    expect(names('.workspace-manager-row__title strong')).toEqual([
+      'active',
+      'older',
+    ])
+    expect(document.querySelector('.workspace-manager').textContent).toContain(
+      'Hidden from sidebar',
+    )
+    click('.workspace-manager [aria-label="Actions for older"]')
+    menu('Show in sidebar')
+    expect(sidebar()).toEqual(['active', 'older'])
+    expect(document.querySelector('.workspace-manager-row__use').disabled).toBe(
+      true,
+    )
+    expect(
+      stat.mock.calls.filter(([url]) => url.includes('/environments/fs/stat?')),
+    ).toHaveLength(2)
+    expect(useChatStore.getState().sessions).toBe(sessions)
+    expect(useWorkspaceContextStore.getState().handle).toBe(current)
+  })
+
+  it('keeps empty Cloud projects visible and blocks new chats during imports', () => {
+    useCapabilitiesStore.setState({
+      profile: 'cloud',
+      manifest: {
+        ...initialCapabilities.manifest,
+        profile: 'cloud',
+        workspace: { enabled: true, createMethods: ['blank'] },
+      },
+    })
+    useChatStore.setState({ refreshSessions: vi.fn() })
+    const workspace = {
+      id: 'ready',
+      environmentId: 'cloud:ready',
+      name: 'Ready',
+      cwd: '/repo',
+      status: 'ready',
+    }
+    useCloudWorkspaceStore.setState({
+      loaded: true,
+      enabled: true,
+      workspaces: [
+        workspace,
+        {
+          ...workspace,
+          id: 'new',
+          environmentId: 'cloud:new',
+          name: 'New',
+          status: 'provisioning',
+        },
+      ],
+    })
+    act(() => root.render(createElement(SessionSidebar)))
+    expect(
+      document.querySelector('[aria-label="New is not ready"]').disabled,
+    ).toBe(true)
+    expect(document.querySelectorAll('.session-more')).toHaveLength(1)
+    act(() =>
+      document.querySelector('[aria-label="New chat in Ready"]').click(),
+    )
+    expect(useWorkspaceContextStore.getState().handle?.environmentId).toBe(
+      'cloud:ready',
+    )
+    expect(useCloudWorkspaceStore.getState().currentId).toBe('ready')
   })
 
   it.each([600, 1280])(
@@ -290,7 +499,7 @@ describe('the home page, below the composer', () => {
     const html = renderToStaticMarkup(createElement(SessionSidebar))
     expect(html).toContain('Session a')
     expect(html).toContain('aria-current="true"')
-    expect(html).toContain('aria-label="Search sessions"')
+    expect(html).toContain('aria-label="Search projects and chats"')
     expect(html).toContain('aria-label="New chat"')
   })
 

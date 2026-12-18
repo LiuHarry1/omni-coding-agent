@@ -10,7 +10,10 @@ import {
   useDesktopSso,
 } from '../lib/desktop.js'
 import { authEnabled, getUser, logout } from '../lib/auth.js'
-import SessionSidebar, { NewChatButton } from './SessionSidebar.jsx'
+import SessionSidebar, {
+  NewChatButton,
+  startNewChat,
+} from './SessionSidebar.jsx'
 import WorkspaceIDE from './workspace-ide/index.js'
 import BaizeLogo from './BaizeLogo.jsx'
 import WorkspaceManager from './workspaces/WorkspaceManager.jsx'
@@ -18,7 +21,9 @@ import WorkspaceQuickSwitcher from './workspaces/WorkspaceQuickSwitcher.jsx'
 import { useCloudWorkspaceStore } from '../stores/cloud-workspace-store.js'
 import { APP_NAME } from '../lib/brand.js'
 import { isHome } from '../lib/home.js'
-import { fileName } from '../lib/utils.js'
+import { projectName } from '../lib/session-navigation.js'
+import { useProjects, useFolderStatus } from './workspaces/useProjects.js'
+import { workspaceHandleId } from './workspaces/workspace-hub-model.js'
 
 export default function Header({ onOpenExtensions, children }) {
   const { sso, user: desktopUser } = useDesktopSso()
@@ -65,6 +70,29 @@ export default function Header({ onOpenExtensions, children }) {
 
   const [workspaceSwitcherOpen, setWorkspaceSwitcherOpen] = useState(false)
   const [workspaceManagerOpen, setWorkspaceManagerOpen] = useState(false)
+  const projects = useProjects()
+  const currentProject = projects.find(project => project.current)
+  useFolderStatus(
+    projects,
+    layout.visible || workspaceSwitcherOpen || workspaceManagerOpen,
+  )
+  const manageProjects = () => {
+    setWorkspaceSwitcherOpen(false)
+    setWorkspaceManagerOpen(true)
+  }
+  const projectCreated = workspace => {
+    const id = cloudProfile ? workspace.id : workspaceHandleId(workspace)
+    const project = projects.find(item => item.id === id)
+    if (project?.hidden) project.setPreferences({ hidden: false })
+    if (
+      !cloudProfile &&
+      useChatStore.getState().currentSessionId &&
+      !startNewChat()
+    )
+      return
+    setWorkspaceManagerOpen(false)
+    layout.closeSessions()
+  }
   const [signingOut, setSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState(null)
   const [resetOpen, setResetOpen] = useState(false)
@@ -179,10 +207,10 @@ export default function Header({ onOpenExtensions, children }) {
     </svg>
   )
 
-  const workspaceTitle = workspaceLabel || workspace || 'Select workspace'
-  const pathLabel = /^[A-Za-z]:[\\/]|^[\\/]/.test(workspaceTitle)
-    ? fileName(workspaceTitle.replace(/[\\/]+$/, '')) || workspaceTitle
-    : workspaceTitle
+  const pathLabel =
+    currentProject?.name ||
+    projectName(workspace, workspaceLabel) ||
+    'Select project'
   const userLabel =
     user?.username || user?.email || (desktopApp ? 'Desktop app' : '')
   const userInitial = userLabel.trim().charAt(0).toUpperCase() || 'U'
@@ -483,13 +511,14 @@ export default function Header({ onOpenExtensions, children }) {
               </>
             )}
           </div>
-          {!desktopChrome && !layout.visible && <NewChatButton />}
+          {!layout.visible && (
+            <NewChatButton unavailable={currentProject?.unavailable} />
+          )}
           {(!desktopChrome || currentTitle) && (
             <div className='header-title' title={currentTitle}>
               {currentTitle}
             </div>
           )}
-          {desktopChrome && <NewChatButton onNavigate={layout.closeSessions} />}
           <div className='header-right'>
             <div className='workspace-switcher-anchor' ref={workspaceMenuRef}>
               <button
@@ -498,12 +527,15 @@ export default function Header({ onOpenExtensions, children }) {
                   workspaceSwitcherOpen ? 'open' : ''
                 }`}
                 onClick={() => setWorkspaceSwitcherOpen(value => !value)}
-                aria-label={`Switch workspace: ${pathLabel}`}
+                aria-label={`Switch project: ${pathLabel}`}
                 title={
                   workspaceCapability.enabled
-                    ? workspaceLabel || workspace || 'Switch workspace'
+                    ? currentProject?.handle?.cwd ||
+                      workspaceLabel ||
+                      workspace ||
+                      'Switch project'
                     : workspaceCapability.reason ||
-                      'Workspace management unavailable'
+                      'Project management unavailable'
                 }
                 aria-haspopup='dialog'
                 aria-expanded={workspaceSwitcherOpen}
@@ -528,10 +560,7 @@ export default function Header({ onOpenExtensions, children }) {
               <WorkspaceQuickSwitcher
                 open={workspaceSwitcherOpen}
                 onClose={() => setWorkspaceSwitcherOpen(false)}
-                onManage={() => {
-                  setWorkspaceSwitcherOpen(false)
-                  setWorkspaceManagerOpen(true)
-                }}
+                onManage={manageProjects}
               />
             </div>
             {!layout.visible && actions}
@@ -541,7 +570,7 @@ export default function Header({ onOpenExtensions, children }) {
         <SessionSidebar
           visible={layout.visible}
           onNavigate={layout.closeSessions}
-          showNewChat={!desktopChrome}
+          onManage={manageProjects}
           searchRef={desktopChrome && layout.docked ? searchRef : null}
         >
           {layout.visible && actions}
@@ -568,10 +597,7 @@ export default function Header({ onOpenExtensions, children }) {
       <WorkspaceManager
         open={workspaceManagerOpen}
         onClose={() => setWorkspaceManagerOpen(false)}
-        onAddWorkspace={() => {
-          setWorkspaceManagerOpen(false)
-          requestAnimationFrame(() => setWorkspaceSwitcherOpen(true))
-        }}
+        onCreated={projectCreated}
       />
       {resetOpen && (
         <div

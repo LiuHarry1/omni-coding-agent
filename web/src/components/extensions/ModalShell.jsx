@@ -52,6 +52,7 @@ export default function ModalShell({
     const onKeyDown = event => {
       if (modalStack.at(-1) !== token) return
       if (event.key === 'Escape') {
+        if (event.target.closest?.('[role="menu"]')) return
         event.preventDefault()
         event.stopPropagation()
         onCloseRef.current?.()

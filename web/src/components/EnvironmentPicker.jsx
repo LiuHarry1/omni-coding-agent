@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { environmentsApi } from '../lib/api/environments.js'
-import { useChatStore } from '../stores/chat-store.js'
-import {
-  sameWorkspaceHandle,
-  useWorkspaceContextStore,
-} from '../stores/workspace-context-store.js'
+import { useWorkspaceContextStore } from '../stores/workspace-context-store.js'
+import { useProjects } from './workspaces/useProjects.js'
 
 /**
  * VS Code–style environment picker: list local + SSH hosts, connect, pick folder.
@@ -15,7 +12,7 @@ export default function EnvironmentPicker({ onBound, allowedKinds }) {
   const [busy, setBusy] = useState(false)
   const [browse, setBrowse] = useState(null) // { environmentId, dir, entries }
   const [manualHost, setManualHost] = useState('')
-  const workspaceLabel = useWorkspaceContextStore(s => s.label)
+  const current = useProjects().find(project => project.current)
   const selectWorkspace = useWorkspaceContextStore(s => s.select)
 
   const loadEnvs = useCallback(async () => {
@@ -82,56 +79,22 @@ export default function EnvironmentPicker({ onBound, allowedKinds }) {
     }
   }
 
-  const bindCurrentDir = async () => {
+  const selectCurrentDir = () => {
     if (!browse) return
     setBusy(true)
     setError(null)
     try {
-      let handle = {
+      const handle = {
         environmentId: browse.environmentId,
         cwd: browse.dir,
       }
-      let label = `${browse.displayName}:${browse.dir}`
-      const context = useWorkspaceContextStore.getState()
-      const chat = useChatStore.getState()
-      const switching = !sameWorkspaceHandle(context.handle, handle)
-      if (switching && (chat.isStreaming || chat.sessionLoading)) {
-        throw new Error('Wait for the current chat before changing workspace')
-      }
-
-      // A transcript must stay on its server-bound workspace. Selecting a
-      // different one first starts a new chat; an empty Session can be rebound.
-      if (switching && chat.bubbleOrder.length > 0) {
-        if (
-          !selectWorkspace(handle, {
-            label,
-            profile: 'desktop',
-          })
-        ) {
-          throw new Error('Could not change workspace')
-        }
-      } else if (chat.currentSessionId) {
-        const res = await environmentsApi.bindSessionWorkspace(
-          chat.currentSessionId,
-          handle,
+      const label = `${browse.displayName}:${browse.dir}`
+      // Adding an SSH project starts a new chat. Never rebind the open
+      // transcript (even an empty one) before the navigation guard runs.
+      if (!selectWorkspace(handle, { label, profile: 'desktop' })) {
+        throw new Error(
+          'Project switch canceled. Your current project is unchanged.',
         )
-        handle = res.workspace || handle
-        label = res.label || label
-        if (
-          !selectWorkspace(handle, {
-            label,
-            profile: 'desktop',
-          })
-        ) {
-          throw new Error('Could not change workspace')
-        }
-      } else if (
-        !selectWorkspace(handle, {
-          label,
-          profile: 'desktop',
-        })
-      ) {
-        throw new Error('Could not change workspace')
       }
       onBound?.(handle, label)
     } catch (err) {
@@ -236,15 +199,17 @@ export default function EnvironmentPicker({ onBound, allowedKinds }) {
               <button
                 type='button'
                 className='env-picker-go env-picker-go--primary'
-                onClick={bindCurrentDir}
+                onClick={selectCurrentDir}
               >
                 Open this folder
               </button>
             </div>
           </>
         )}
-        {workspaceLabel && (
-          <div className='env-picker-current'>Current: {workspaceLabel}</div>
+        {current && (
+          <div className='env-picker-current' title={current.handle?.cwd}>
+            Current: {current.name}
+          </div>
         )}
       </div>
     </div>

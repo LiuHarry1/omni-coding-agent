@@ -10,6 +10,7 @@ import { create } from 'zustand'
 import { agentApi } from '../lib/api/agent.js'
 import { getUser, isSuperUser } from '../lib/auth.js'
 import { confirmNavigation } from './confirm-navigation.js'
+import { useComposerStore } from './composer-store.js'
 import {
   setWorkspaceSwitchGuard,
   useWorkspaceContextStore,
@@ -1278,7 +1279,14 @@ setWorkspaceSwitchGuard(() => {
   const chat = useChatStore.getState()
   if (chat.isStreaming || chat.sessionLoading) return false
   if (!confirmNavigation(chat)) return false
-  if (chat.currentSessionId || chat.bubbleOrder.length > 0) chat.clearSession()
+  // Reset confirmed drafts (including attachments), but keep a mode picked
+  // before the first workspace was selected.
+  if (
+    chat.currentSessionId ||
+    chat.bubbleOrder.length ||
+    useComposerStore.getState().hasDraft
+  )
+    chat.clearSession()
   return true
 })
 

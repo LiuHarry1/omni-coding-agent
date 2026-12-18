@@ -21,6 +21,8 @@ export type SessionIndexEntry = {
   agentType?: string | null
   /** null records a non-cloud binding; absent on legacy or unbound rows. */
   cloudWorkspaceId?: string | null
+  /** Byte position of the last desktop workspace_bound row, never a raw path. */
+  desktopWorkspaceOffset?: number
 }
 
 export type SessionIndexFile = {

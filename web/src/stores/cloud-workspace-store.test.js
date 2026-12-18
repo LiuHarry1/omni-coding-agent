@@ -68,6 +68,7 @@ describe('cloud workspace context alignment', () => {
     chatState.clearSession.mockClear()
     chatState.refreshSessions.mockClear()
     chatState.currentSessionId = null
+    chatState.draftResetKey = 0
     chatState.bubbleOrder = []
     useCloudWorkspaceStore.setState({
       enabled: false,
@@ -77,6 +78,54 @@ describe('cloud workspace context alignment', () => {
       currentId: null,
       pendingId: null,
     })
+  })
+
+  it.each(['stay', 'switch', 'new draft', 'switch workspace'])(
+    'opens a sidebar import only if the user stays on the original chat: %s',
+    async action => {
+      vi.useFakeTimers()
+      try {
+        const store = useCloudWorkspaceStore.getState()
+        await store.load()
+        chatState.currentSessionId = 'a'
+        const project = {
+          ...workspaces[0],
+          id: 'new',
+          environmentId: 'cloud:new',
+        }
+        cloudWorkspacesApi.create.mockResolvedValue({
+          workspace: { ...project, status: 'provisioning' },
+        })
+        cloudWorkspacesApi.get.mockResolvedValue({ workspace: project })
+        await store.create({ name: 'New' }, { openWhenReady: true })
+        expect(useCloudWorkspaceStore.getState().currentId).toBe('one')
+        if (action === 'switch') chatState.currentSessionId = 'b'
+        if (action === 'new draft') chatState.draftResetKey++
+        if (action === 'switch workspace') store.select('two')
+        await vi.advanceTimersByTimeAsync(1600)
+        const expected =
+          action === 'stay'
+            ? 'new'
+            : action === 'switch workspace'
+              ? 'two'
+              : 'one'
+        expect(useCloudWorkspaceStore.getState()).toMatchObject({
+          currentId: expected,
+          pendingId: null,
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('opens an immediately ready blank project without polling', async () => {
+    await useCloudWorkspaceStore.getState().load()
+    const project = { ...workspaces[0], id: 'new', environmentId: 'cloud:new' }
+    cloudWorkspacesApi.create.mockResolvedValue({ workspace: project })
+    await useCloudWorkspaceStore.getState().create({}, { openWhenReady: true })
+    expect(useCloudWorkspaceStore.getState().currentId).toBe('new')
+    expect(cloudWorkspacesApi.get).not.toHaveBeenCalled()
   })
 
   it('aligns currentId when session context restores a cloud handle', async () => {

@@ -11,14 +11,17 @@ import {
   session as electronSession,
   shell,
 } from 'electron'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as http from 'node:http'
+import { createRequire } from 'node:module'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import brand from '../brand.json' with { type: 'json' }
 import manifest from '../package.json' with { type: 'json' }
+import { projectFolderPath } from './project-folders.mjs'
 import {
   buildAgentSpawnEnv,
   resolveAgentLaunch,
@@ -737,6 +740,37 @@ ipcMain.handle('pick-workspace', async event => {
   })
   if (canceled) return null
   return filePaths[0] ?? null
+})
+
+function requireProjectWindow(event) {
+  requireApp(event)
+  const url = URL.parse(event.senderFrame?.url)
+  if (
+    busy() ||
+    !trusted(event, 'app') ||
+    url?.origin !== getAgentUrl() ||
+    !['/', '/index.html'].includes(url.pathname)
+  )
+    throw new Error('Open folders from the desktop app')
+}
+
+ipcMain.handle('open-project-folder', async (event, cwd) => {
+  requireProjectWindow(event)
+  // Electron's patched fs treats .asar archives as directories.
+  const disk = createRequire(import.meta.url)('original-fs').promises
+  const folder = await projectFolderPath(cwd, disk)
+  requireProjectWindow(event)
+  if (process.platform === 'darwin') {
+    // Explicitly target Finder: macOS can launch directories like .app bundles.
+    await promisify(execFile)('/usr/bin/open', [
+      '-b',
+      'com.apple.finder',
+      folder,
+    ])
+    return
+  }
+  const error = await shell.openPath(folder)
+  if (error) throw new Error(error)
 })
 
 ipcMain.handle('get-agent-url', event => {

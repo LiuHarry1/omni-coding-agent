@@ -213,11 +213,22 @@ export function createExecutionRouter() {
         }
         if (!canUseEnvironment(req, environmentId)) return deny()
         await plane.registry.connect(environmentId)
-        const st = await plane.workspaces.stat(
-          { environmentId, cwd: filePath },
-          filePath,
-        )
-        sendJSON(res, 200, st)
+        try {
+          const st = await plane.workspaces.stat(
+            { environmentId, cwd: filePath },
+            filePath,
+          )
+          sendJSON(res, 200, st)
+        } catch (err) {
+          // A bare 404 can also mean the environment is hidden by policy.
+          const code = (err as NodeJS.ErrnoException)?.code
+          if (
+            environmentId !== 'local' ||
+            (code !== 'ENOENT' && code !== 'ENOTDIR')
+          )
+            throw err
+          sendJSON(res, 404, { error: 'Path not found', code })
+        }
         return true
       }
 

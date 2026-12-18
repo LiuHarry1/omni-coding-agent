@@ -833,6 +833,8 @@ export interface Session {
 export interface SessionInfo {
   id: string
   createdAt?: number
+  /** Transcript modification time in milliseconds, falling back to creation. */
+  lastActivityAt: number
   messageCount: number
   preview?: string
   permissionMode?: ExternalMode
@@ -842,6 +844,8 @@ export interface SessionInfo {
   ownerEmail?: string
   /** Confirmed cloud binding only; never expose the workspace path. */
   cloudWorkspaceId?: string
+  /** Only the desktop viewer's own confirmed local or SSH binding. */
+  desktopWorkspace?: import('../execution/types.js').WorkspaceHandle
 }
 
 // ── Server ──────────────────────────────────────

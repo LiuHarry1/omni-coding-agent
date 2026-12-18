@@ -1,28 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
-import {
-  authEnabled,
-  getUser,
-  isSuperUser,
-  remoteEnabled,
-} from '../../lib/auth.js'
 import { useCapabilitiesStore } from '../../stores/capabilities-store.js'
 import { useChatStore } from '../../stores/chat-store.js'
 import { useCloudWorkspaceStore } from '../../stores/cloud-workspace-store.js'
 import { useWorkspaceContextStore } from '../../stores/workspace-context-store.js'
 import StatusBadge from '../extensions/StatusBadge.jsx'
-import WorkspaceCreateDialog from './WorkspaceCreateDialog.jsx'
+import { useProjects, searchProjects, projectLocation } from './useProjects.js'
 import WorkspaceTypeIcon from './WorkspaceTypeIcon.jsx'
 import { APP_NAME } from '../../lib/brand.js'
 import {
-  buildCloudWorkspaceItems,
-  buildDesktopWorkspaceItems,
   groupCloudWorkspaceItems,
   isChatbotWorkspace,
-  isWorkspaceProfileLocked,
-  resolveWorkspaceCreateMethods,
 } from './workspace-hub-model.js'
 
 const CHATBOT_EXPANDED_KEY = 'coding_agent_ws_chatbot_expanded'
+const RECENT_LIMIT = 6
 
 function readChatbotExpanded() {
   try {
@@ -41,9 +32,7 @@ function writeChatbotExpanded(expanded) {
 }
 
 function workspaceMeta(item, cloud) {
-  if (!cloud) {
-    return `${item.kind === 'ssh' ? 'SSH' : 'Local'} · ${item.handle.cwd}`
-  }
+  if (!cloud) return projectLocation(item)
   if (item.pending) return 'Importing repository…'
   if (isChatbotWorkspace(item)) {
     return `${APP_NAME} Chatbot task · cleaned up automatically`
@@ -51,11 +40,11 @@ function workspaceMeta(item, cloud) {
   if (item.source?.kind === 'git') {
     return item.sourceDisplay.label.replace(/^Git · /, '')
   }
-  return 'Empty workspace'
+  return 'Empty project'
 }
 
 function WorkspaceRow({ item, cloud, busy, onSelect }) {
-  const unavailable = cloud && item.status !== 'ready'
+  const unavailable = item.unavailable || (cloud && item.status !== 'ready')
   const monoMeta = !cloud || item.source?.kind === 'git'
   const iconKind = cloud
     ? item.source?.kind === 'git'
@@ -63,19 +52,21 @@ function WorkspaceRow({ item, cloud, busy, onSelect }) {
       : 'cloud'
     : item.kind
   const meta = workspaceMeta(item, cloud)
+  const fullPath = cloud ? item.source?.url || item.cwd : item.handle.cwd
+  const reason = unavailable
+    ? item.pending
+      ? 'This project is not ready yet'
+      : 'This project is unavailable'
+    : busy && !item.current
+      ? 'Wait for the current chat to finish'
+      : ''
 
   return (
     <button
       type='button'
       className={`workspace-quick-row ${item.current ? 'is-current' : ''}`}
-      disabled={unavailable || (busy && !item.current)}
-      title={
-        unavailable
-          ? 'This workspace is not ready yet'
-          : busy && !item.current
-            ? 'Wait for the current chat to finish'
-            : item.name
-      }
+      disabled={Boolean(reason)}
+      title={reason || fullPath || item.name}
       aria-current={item.current ? 'true' : undefined}
       onClick={() => onSelect(item)}
     >
@@ -89,134 +80,81 @@ function WorkspaceRow({ item, cloud, busy, onSelect }) {
         <strong>{item.name}</strong>
         <span
           className={`workspace-quick-row__meta ${monoMeta ? 'is-path' : ''}`}
+          title={fullPath}
         >
           {meta}
         </span>
       </span>
-      {item.current ? (
+      {item.current && (
         <span className='workspace-quick-row__check' aria-label='Current'>
           <svg viewBox='0 0 16 16' aria-hidden='true'>
             <path d='M3.2 8.2 6.3 11.2 12.8 4.6' />
           </svg>
         </span>
-      ) : item.pending ? (
+      )}
+      {item.pending ? (
         <StatusBadge status='importing'>Importing</StatusBadge>
       ) : item.status === 'error' ? (
         <StatusBadge status='error'>Failed</StatusBadge>
-      ) : cloud && isChatbotWorkspace(item) ? (
+      ) : unavailable ? (
+        <span className='workspace-quick-row__tag'>Unavailable</span>
+      ) : !item.current && cloud && isChatbotWorkspace(item) ? (
         <span className='workspace-quick-row__tag'>Chatbot</span>
       ) : null}
     </button>
   )
 }
 
-function WorkspaceMethodRow({ method, disabled, title, onSelect }) {
-  const kind =
-    method.id === 'clone'
-      ? 'git'
-      : method.id === 'blank'
-        ? 'cloud'
-        : method.id === 'ssh'
-          ? 'ssh'
-          : 'local'
-
-  return (
-    <button
-      type='button'
-      className='workspace-quick-method'
-      disabled={disabled}
-      title={title}
-      onClick={() => onSelect(method.id)}
-    >
-      <span className='workspace-quick-row__icon' aria-hidden='true'>
-        <WorkspaceTypeIcon kind={kind} />
-      </span>
-      <span className='workspace-quick-row__copy'>
-        <strong>{method.label}</strong>
-        <span>{method.description}</span>
-      </span>
-    </button>
-  )
+export default function WorkspaceQuickSwitcher({ open, onClose, onManage }) {
+  if (!open) return null
+  return <ProjectSwitcher onClose={onClose} onManage={onManage} />
 }
 
-export default function WorkspaceQuickSwitcher({ open, onClose, onManage }) {
+function ProjectSwitcher({ onClose, onManage }) {
   const capabilitiesLoaded = useCapabilitiesStore(state => state.loaded)
   const manifest = useCapabilitiesStore(state => state.manifest)
-  const handle = useWorkspaceContextStore(state => state.handle)
-  const label = useWorkspaceContextStore(state => state.label)
-  const recentHandles = useWorkspaceContextStore(state => state.recentHandles)
+  const cloud = manifest.profile === 'cloud'
+  const chatBusy = useChatStore(
+    state => state.isStreaming || state.sessionLoading,
+  )
+  const items = useProjects()
   const selectDesktop = useWorkspaceContextStore(state => state.select)
-  const cloudWorkspaces = useCloudWorkspaceStore(state => state.workspaces)
-  const cloudCurrentId = useCloudWorkspaceStore(state => state.currentId)
-  const cloudPendingId = useCloudWorkspaceStore(state => state.pendingId)
-  const cloudLimit = useCloudWorkspaceStore(state => state.limit)
   const cloudLoaded = useCloudWorkspaceStore(state => state.loaded)
   const cloudEnabled = useCloudWorkspaceStore(state => state.enabled)
   const loadCloud = useCloudWorkspaceStore(state => state.load)
   const refreshCloud = useCloudWorkspaceStore(state => state.refresh)
   const selectCloud = useCloudWorkspaceStore(state => state.select)
-  const isStreaming = useChatStore(state => state.isStreaming)
-  const sessionLoading = useChatStore(state => state.sessionLoading)
-  const [createMethodId, setCreateMethodId] = useState(null)
   const [error, setError] = useState(null)
+  const [query, setQuery] = useState('')
   const [chatbotExpanded, setChatbotExpanded] = useState(readChatbotExpanded)
-  const cloud = manifest.profile === 'cloud'
-  const locked = isWorkspaceProfileLocked(
-    manifest.profile,
-    authEnabled(),
-    isSuperUser(getUser()),
-  )
-  const chatBusy = isStreaming || sessionLoading
 
-  const methods = useMemo(() => {
-    const resolved = resolveWorkspaceCreateMethods(manifest)
-    return resolved.filter(method => method.id !== 'ssh' || remoteEnabled())
-  }, [manifest])
-
-  const items = useMemo(
-    () =>
-      cloud
-        ? buildCloudWorkspaceItems(
-            cloudWorkspaces,
-            cloudCurrentId,
-            cloudPendingId,
-          )
-        : buildDesktopWorkspaceItems({ handle, label, recentHandles }).filter(
-            item => !locked || item.current,
-          ),
-    [
-      cloud,
-      cloudCurrentId,
-      cloudPendingId,
-      cloudWorkspaces,
-      handle,
-      label,
-      locked,
-      recentHandles,
-    ],
-  )
-
-  const { own: ownItems, chatbot: chatbotItems } = useMemo(
-    () =>
-      cloud ? groupCloudWorkspaceItems(items) : { own: items, chatbot: [] },
-    [cloud, items],
-  )
+  const search = query.trim()
+  const { own, chatbot } = useMemo(() => {
+    const matches = search ? searchProjects(items, search) : items
+    return cloud
+      ? groupCloudWorkspaceItems(matches)
+      : { own: matches, chatbot: [] }
+  }, [cloud, items, search])
+  const visible = search
+    ? own
+    : own.slice(0, RECENT_LIMIT + (own[0]?.current ? 1 : 0))
+  const showChatbot = chatbotExpanded || Boolean(search)
 
   const toggleChatbot = () => {
-    setChatbotExpanded(value => {
-      writeChatbotExpanded(!value)
-      return !value
-    })
+    writeChatbotExpanded(!chatbotExpanded)
+    setChatbotExpanded(!chatbotExpanded)
   }
 
   useEffect(() => {
-    if (!open) return
-    setError(null)
     if (!cloud || !capabilitiesLoaded || !manifest.workspace.enabled) return
+    let active = true
     const request = cloudLoaded && cloudEnabled ? refreshCloud() : loadCloud()
     void Promise.resolve(request).catch(err => {
-      setError(err?.message || 'Could not load workspaces')
+      if (active) setError(err?.message || 'Could not load projects')
     })
+    return () => {
+      active = false
+    }
   }, [
     capabilitiesLoaded,
     cloud,
@@ -224,7 +162,6 @@ export default function WorkspaceQuickSwitcher({ open, onClose, onManage }) {
     cloudLoaded,
     loadCloud,
     manifest.workspace.enabled,
-    open,
     refreshCloud,
   ])
 
@@ -240,168 +177,111 @@ export default function WorkspaceQuickSwitcher({ open, onClose, onManage }) {
           label: item.label,
           profile: 'desktop',
         })
-    if (selected === true) {
-      onClose()
-    } else {
-      setError('Wait for the current chat before changing workspace.')
-    }
+    // A false result means the navigation guard declined the switch.
+    if (selected === false) return
+    if (selected === true) onClose()
+    else setError('This project is no longer available.')
   }
 
-  const ownWorkspaceCount = cloudWorkspaces.filter(
-    workspace => !isChatbotWorkspace(workspace),
-  ).length
-  const atLimit = cloud && cloudLimit != null && ownWorkspaceCount >= cloudLimit
-  const createDisabled =
-    !capabilitiesLoaded ||
-    !manifest.workspace.enabled ||
-    methods.length === 0 ||
-    locked ||
-    atLimit
-  const createDisabledTitle = atLimit
-    ? `Workspace limit of ${cloudLimit} reached`
-    : locked
-      ? 'This workspace is managed by your administrator'
-      : ''
+  const renderRow = item => (
+    <WorkspaceRow
+      key={item.id}
+      item={item}
+      cloud={cloud}
+      busy={chatBusy}
+      onSelect={selectWorkspace}
+    />
+  )
 
   return (
-    <>
-      {open && (
-        <section
-          className='workspace-quick-switcher'
-          role='dialog'
-          aria-label='Switch workspace'
+    <section
+      className='workspace-quick-switcher'
+      role='dialog'
+      aria-label='Switch project'
+    >
+      <header className='workspace-quick-switcher__head'>
+        <strong>Projects</strong>
+        <button
+          type='button'
+          className='workspace-quick-switcher__close'
+          aria-label='Close project switcher'
+          onClick={onClose}
         >
-          <header className='workspace-quick-switcher__head'>
-            <div>
-              <strong>Workspaces</strong>
-              <span>The next chat runs here</span>
-            </div>
-            <button
-              type='button'
-              className='workspace-quick-switcher__close'
-              aria-label='Close workspace switcher'
-              onClick={onClose}
-            >
-              ×
-            </button>
-          </header>
+          ×
+        </button>
+      </header>
 
-          {!capabilitiesLoaded ? (
-            <div className='workspace-quick-switcher__state'>
-              <span className='spinner' aria-hidden='true' />
-              Loading workspaces…
-            </div>
-          ) : !manifest.workspace.enabled ? (
-            <div className='workspace-quick-switcher__state'>
-              {manifest.workspace.reason || 'Workspace management is disabled.'}
-            </div>
-          ) : (
-            <>
-              {items.length > 1 && (
-                <div className='workspace-quick-switcher__label'>Recent</div>
-              )}
-              <div className='workspace-quick-switcher__list thin-scrollbar'>
-                {ownItems.slice(0, 6).map(item => (
-                  <WorkspaceRow
-                    key={item.id}
-                    item={item}
-                    cloud={cloud}
-                    busy={chatBusy}
-                    onSelect={selectWorkspace}
-                  />
-                ))}
-                {items.length === 0 && (
-                  <p>Choose an option below to create your first workspace.</p>
-                )}
-                {chatbotItems.length > 0 && (
-                  <>
-                    <button
-                      type='button'
-                      className={`workspace-quick-group ${
-                        chatbotExpanded ? 'is-open' : ''
-                      }`}
-                      aria-expanded={chatbotExpanded}
-                      onClick={toggleChatbot}
-                    >
-                      <span className='workspace-quick-group__caret'>›</span>
-                      <span>From {APP_NAME} Chatbot</span>
-                      <span className='workspace-quick-group__count'>
-                        {chatbotItems.length}
-                      </span>
-                    </button>
-                    {chatbotExpanded &&
-                      chatbotItems.map(item => (
-                        <WorkspaceRow
-                          key={item.id}
-                          item={item}
-                          cloud={cloud}
-                          busy={chatBusy}
-                          onSelect={selectWorkspace}
-                        />
-                      ))}
-                  </>
-                )}
-              </div>
-              {methods.length > 0 && (
-                <>
-                  <div className='workspace-quick-switcher__label'>
-                    New workspace
-                  </div>
-                  <div className='workspace-quick-switcher__methods'>
-                    {methods.map(method => (
-                      <WorkspaceMethodRow
-                        key={method.id}
-                        method={method}
-                        disabled={createDisabled}
-                        title={createDisabledTitle}
-                        onSelect={methodId => {
-                          onClose()
-                          setCreateMethodId(methodId)
-                        }}
-                      />
-                    ))}
-                  </div>
-                </>
-              )}
-              {createDisabledTitle && (
-                <p className='workspace-quick-switcher__hint'>
-                  {createDisabledTitle}
-                </p>
-              )}
-            </>
+      {!capabilitiesLoaded ? (
+        <div className='workspace-quick-switcher__state'>
+          <span className='spinner' aria-hidden='true' />
+          Loading projects…
+        </div>
+      ) : !manifest.workspace.enabled ? (
+        <div className='workspace-quick-switcher__state'>
+          {manifest.workspace.reason || 'Project management is disabled.'}
+        </div>
+      ) : (
+        <>
+          <input
+            type='search'
+            className='workspace-quick-switcher__search'
+            placeholder='Search projects'
+            aria-label='Search projects'
+            autoFocus
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+          />
+          {!search && own.length > 1 && (
+            <div className='workspace-quick-switcher__label'>Recent</div>
           )}
-
-          {error && (
-            <div className='workspace-quick-switcher__error' role='alert'>
-              {error}
-            </div>
-          )}
-
-          <footer className='workspace-quick-switcher__footer'>
-            <button
-              type='button'
-              className='workspace-quick-switcher__manage'
-              onClick={() => {
-                onClose()
-                onManage()
-              }}
-            >
-              Manage workspaces
-              <span aria-hidden='true'>›</span>
-            </button>
-          </footer>
-        </section>
+          <div className='workspace-quick-switcher__list thin-scrollbar'>
+            {visible.map(renderRow)}
+            {!own.length && !chatbot.length && (
+              <p>{search ? 'No matching projects.' : 'No projects yet.'}</p>
+            )}
+            {chatbot.length > 0 && (
+              <>
+                <button
+                  type='button'
+                  className={`workspace-quick-group ${
+                    showChatbot ? 'is-open' : ''
+                  }`}
+                  aria-expanded={showChatbot}
+                  disabled={Boolean(search)}
+                  onClick={toggleChatbot}
+                >
+                  <span className='workspace-quick-group__caret'>›</span>
+                  <span>From {APP_NAME} Chatbot</span>
+                  <span className='workspace-quick-group__count'>
+                    {chatbot.length}
+                  </span>
+                </button>
+                {showChatbot && chatbot.map(renderRow)}
+              </>
+            )}
+          </div>
+        </>
       )}
 
-      <WorkspaceCreateDialog
-        open={Boolean(createMethodId)}
-        onClose={() => setCreateMethodId(null)}
-        methods={methods}
-        initialMethodId={createMethodId}
-        profile={cloud ? 'cloud' : 'desktop'}
-        startDir={handle?.environmentId === 'local' ? handle.cwd : '.'}
-        onCreated={() => setCreateMethodId(null)}
-      />
-    </>
+      {error && (
+        <div className='workspace-quick-switcher__error' role='alert'>
+          {error}
+        </div>
+      )}
+
+      <footer className='workspace-quick-switcher__footer'>
+        <button
+          type='button'
+          className='workspace-quick-switcher__manage'
+          onClick={() => {
+            onClose()
+            onManage()
+          }}
+        >
+          Manage projects
+          <span aria-hidden='true'>›</span>
+        </button>
+      </footer>
+    </section>
   )
 }

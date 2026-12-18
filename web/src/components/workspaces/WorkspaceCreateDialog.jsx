@@ -13,7 +13,14 @@ function joinDirectory(dir, name) {
   return `${String(dir).replace(/[\\/]$/, '')}${separator}${name}`
 }
 
-function CloudCreateForm({ methodId, onCancel, onCreated }) {
+function CloudCreateForm({
+  methodId,
+  onCancel,
+  onCreated,
+  busy,
+  setBusy,
+  inputRef,
+}) {
   const create = useCloudWorkspaceStore(state => state.create)
   const [repoUrl, setRepoUrl] = useState('')
   const [ref, setRef] = useState('')
@@ -22,7 +29,6 @@ function CloudCreateForm({ methodId, onCancel, onCreated }) {
   const [access, setAccess] = useState(null)
   const [probedUrl, setProbedUrl] = useState('')
   const [probing, setProbing] = useState(false)
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const urlRef = useRef('')
   const cloning = methodId === 'clone'
@@ -34,6 +40,13 @@ function CloudCreateForm({ methodId, onCancel, onCreated }) {
       (repoUrl.trim() &&
         access !== 'not-found' &&
         (!needsToken || gitToken.trim())))
+
+  useEffect(() => {
+    return () => {
+      // A probe finishing after Cancel must not continue into create().
+      urlRef.current = ''
+    }
+  }, [])
 
   const clearProbe = value => {
     urlRef.current = value.trim()
@@ -90,7 +103,7 @@ function CloudCreateForm({ methodId, onCancel, onCreated }) {
     }
     setBusy(true)
     try {
-      const workspace = await create({
+      const input = {
         ...(name.trim() ? { name: name.trim() } : {}),
         ...(cloning
           ? {
@@ -101,10 +114,11 @@ function CloudCreateForm({ methodId, onCancel, onCreated }) {
                 : {}),
             }
           : {}),
-      })
+      }
+      const workspace = await create(input, { openWhenReady: true })
       onCreated(workspace)
     } catch (err) {
-      setError(err?.message || 'Could not create this workspace')
+      setError(err?.message || 'Could not create this project')
       setBusy(false)
     }
   }
@@ -116,12 +130,13 @@ function CloudCreateForm({ methodId, onCancel, onCreated }) {
           <label className='extensions-field'>
             <span>Repository URL</span>
             <input
-              autoFocus
+              ref={inputRef}
               value={repoUrl}
               placeholder='https://git.example.com/team/repository.git'
               disabled={busy || probing}
               onChange={event => clearProbe(event.target.value)}
-              onBlur={() => {
+              onBlur={event => {
+                if (event.relatedTarget?.type === 'submit') return
                 const trimmed = repoUrl.trim()
                 if (trimmed && trimmed !== probedUrl) void runProbe(trimmed)
               }}
@@ -146,7 +161,7 @@ function CloudCreateForm({ methodId, onCancel, onCreated }) {
             </label>
           )}
           <details className='workspace-create__advanced'>
-            <summary>Branch and workspace name</summary>
+            <summary>Branch and project name</summary>
             <div className='workspace-create__advanced-fields'>
               <label className='extensions-field'>
                 <span>
@@ -177,7 +192,7 @@ function CloudCreateForm({ methodId, onCancel, onCreated }) {
       )}
       {!cloning && (
         <div className='workspace-create-callout'>
-          A blank workspace starts with an empty Git repository.
+          A blank project starts with an empty Git repository.
         </div>
       )}
       {!cloning && (
@@ -186,10 +201,10 @@ function CloudCreateForm({ methodId, onCancel, onCreated }) {
             Name <em>optional</em>
           </span>
           <input
-            autoFocus
+            ref={inputRef}
             value={name}
             maxLength={80}
-            placeholder='Blank workspace'
+            placeholder='Blank project'
             disabled={busy}
             onChange={event => setName(event.target.value)}
           />
@@ -220,40 +235,34 @@ function CloudCreateForm({ methodId, onCancel, onCreated }) {
               ? 'Creating…'
               : cloning
                 ? 'Clone repository'
-                : 'Create workspace'}
+                : 'Create project'}
         </button>
       </div>
     </form>
   )
 }
 
-function ElectronFolderPicker({ onCancel, onCreated }) {
-  const selectWorkspace = useWorkspaceContextStore(state => state.select)
-  const [busy, setBusy] = useState(false)
+function ElectronFolderPicker({ onCancel, onSelect, busy, setBusy }) {
   const [error, setError] = useState(null)
-
-  const choose = async () => {
+  const started = useRef(false)
+  const choose = useCallback(async () => {
     setBusy(true)
     setError(null)
     try {
       const dir = await pickWorkspaceDir()
-      if (!dir) {
-        setBusy(false)
-        return
-      }
-      const selected = selectWorkspace(
-        { environmentId: 'local', cwd: dir },
-        { label: dir, profile: 'desktop' },
-      )
-      if (!selected) {
-        throw new Error('Wait for the current chat before changing workspace')
-      }
-      onCreated({ environmentId: 'local', cwd: dir }, dir)
+      if (!dir) return onCancel()
+      onSelect(dir)
     } catch (err) {
       setError(err?.message || 'Could not open this folder')
       setBusy(false)
     }
-  }
+  }, [onCancel, onSelect, setBusy])
+
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    void choose()
+  }, [choose])
 
   return (
     <div className='workspace-create-form'>
@@ -287,23 +296,29 @@ function ElectronFolderPicker({ onCancel, onCreated }) {
   )
 }
 
-function LocalFolderBrowser({ startDir, onCancel, onCreated }) {
-  const selectWorkspace = useWorkspaceContextStore(state => state.select)
+function LocalFolderBrowser({
+  startDir,
+  creatingFolder,
+  onCancel,
+  onSelect,
+  busy,
+  setBusy,
+  inputRef,
+}) {
   const [directory, setDirectory] = useState(null)
-  const [busy, setBusy] = useState(true)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [newFolderName, setNewFolderName] = useState('')
-  const [creatingFolder, setCreatingFolder] = useState(false)
 
   const loadDirectory = useCallback(async dir => {
-    setBusy(true)
+    setLoading(true)
     setError(null)
     try {
       setDirectory(await workspaceApi.listDir(dir || '.'))
     } catch (err) {
       setError(err?.message || 'Could not browse this directory')
     } finally {
-      setBusy(false)
+      setLoading(false)
     }
   }, [])
 
@@ -311,33 +326,36 @@ function LocalFolderBrowser({ startDir, onCancel, onCreated }) {
     void loadDirectory(startDir || '.')
   }, [loadDirectory, startDir])
 
-  const selectDirectory = dir => {
-    const selected = selectWorkspace(
-      { environmentId: 'local', cwd: dir },
-      { label: dir, profile: 'desktop' },
-    )
-    if (!selected) {
-      setError('Wait for the current chat before changing workspace')
-      return false
-    }
-    onCreated({ environmentId: 'local', cwd: dir }, dir)
-    return true
-  }
-
-  const createFolder = async () => {
+  const submit = async event => {
+    event.preventDefault()
+    if (loading || busy || !directory) return
     const name = newFolderName.trim()
-    if (!name || /[\\/]/.test(name) || name === '.' || name === '..') {
+    if (
+      creatingFolder &&
+      (!name || /[\\/]/.test(name) || name === '.' || name === '..')
+    ) {
       setError('Enter a folder name without slashes')
       return
     }
-    const target = joinDirectory(directory.dir, name)
+    if (
+      creatingFolder &&
+      directory.entries?.some(entry => entry.name === name)
+    ) {
+      setError('That name is already in use. Choose another folder name.')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
-      await workspaceApi.createFolder(target)
-      if (!selectDirectory(target)) setBusy(false)
+      let target = directory.dir
+      if (creatingFolder) {
+        target = joinDirectory(target, name)
+        const result = await workspaceApi.createFolder(target)
+        target = result?.path || target
+      }
+      onSelect(target)
     } catch (err) {
-      setError(err?.message || 'Could not create this folder')
+      setError(err?.message || 'Could not open this folder')
       setBusy(false)
     }
   }
@@ -347,52 +365,33 @@ function LocalFolderBrowser({ startDir, onCancel, onCreated }) {
     []
 
   return (
-    <div className='workspace-folder-browser'>
+    <form className='workspace-folder-browser' onSubmit={submit}>
       <div className='workspace-folder-browser__toolbar'>
         <button
           type='button'
           className='extensions-button extensions-button--compact'
           disabled={
-            busy || !directory?.parent || directory.parent === directory.dir
+            loading ||
+            busy ||
+            !directory?.parent ||
+            directory.parent === directory.dir
           }
           onClick={() => void loadDirectory(directory.parent)}
         >
           Up
         </button>
         <code title={directory?.dir}>{directory?.dir || startDir || '.'}</code>
-        <button
-          type='button'
-          className='extensions-button extensions-button--compact'
-          disabled={busy || !directory}
-          onClick={() => setCreatingFolder(value => !value)}
-        >
-          + Folder
-        </button>
       </div>
       {creatingFolder && (
         <div className='workspace-folder-browser__new'>
           <input
-            autoFocus
+            ref={inputRef}
             value={newFolderName}
+            aria-label='Folder name'
             placeholder='Folder name'
             disabled={busy}
             onChange={event => setNewFolderName(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                void createFolder()
-              }
-              if (event.key === 'Escape') setCreatingFolder(false)
-            }}
           />
-          <button
-            type='button'
-            className='extensions-button extensions-button--compact'
-            disabled={busy || !newFolderName.trim()}
-            onClick={() => void createFolder()}
-          >
-            Create
-          </button>
         </div>
       )}
       {error && (
@@ -401,14 +400,17 @@ function LocalFolderBrowser({ startDir, onCancel, onCreated }) {
         </div>
       )}
       <div className='workspace-folder-browser__list thin-scrollbar'>
-        {busy && !directory && <div className='extensions-empty'>Loading…</div>}
-        {!busy && entries.length === 0 && (
+        {loading && !directory && (
+          <div className='extensions-empty'>Loading…</div>
+        )}
+        {!loading && entries.length === 0 && (
           <div className='extensions-empty'>No subfolders</div>
         )}
         {entries.map(entry => (
           <button
             key={entry.path}
             type='button'
+            disabled={loading || busy}
             onClick={() => void loadDirectory(entry.path)}
           >
             <span aria-hidden='true'>▸</span>
@@ -426,27 +428,51 @@ function LocalFolderBrowser({ startDir, onCancel, onCreated }) {
           Cancel
         </button>
         <button
-          type='button'
+          type='submit'
           className='extensions-button extensions-button--primary'
-          disabled={busy || !directory}
-          onClick={() => selectDirectory(directory.dir)}
+          disabled={
+            loading ||
+            busy ||
+            !directory ||
+            (creatingFolder && !newFolderName.trim())
+          }
         >
-          Open this folder
+          {creatingFolder
+            ? busy
+              ? 'Creating…'
+              : 'Create folder'
+            : 'Open this folder'}
         </button>
       </div>
-    </div>
+    </form>
   )
 }
 
-function DesktopCreateMethod({ methodId, startDir, onCancel, onCreated }) {
-  if (methodId === 'local-folder') {
-    return isDesktop() ? (
-      <ElectronFolderPicker onCancel={onCancel} onCreated={onCreated} />
+function DesktopCreateMethod({ methodId, onCancel, onCreated, ...props }) {
+  const selectWorkspace = useWorkspaceContextStore(state => state.select)
+  const selectDirectory = dir => {
+    const handle = { environmentId: 'local', cwd: dir }
+    if (!selectWorkspace(handle, { label: dir, profile: 'desktop' })) {
+      throw new Error(
+        'Project switch canceled. Your current project is unchanged.',
+      )
+    }
+    onCreated(handle)
+  }
+
+  if (methodId === 'local-folder' || methodId === 'new-folder') {
+    return methodId === 'local-folder' && isDesktop() ? (
+      <ElectronFolderPicker
+        {...props}
+        onCancel={onCancel}
+        onSelect={selectDirectory}
+      />
     ) : (
       <LocalFolderBrowser
-        startDir={startDir}
+        {...props}
+        creatingFolder={methodId === 'new-folder'}
         onCancel={onCancel}
-        onCreated={onCreated}
+        onSelect={selectDirectory}
       />
     )
   }
@@ -470,98 +496,42 @@ function DesktopCreateMethod({ methodId, startDir, onCancel, onCreated }) {
 
   return (
     <div className='extensions-blank-state'>
-      <p>This workspace method is not available in the desktop profile.</p>
+      <p>This project type is not available in the desktop profile.</p>
     </div>
   )
 }
 
 export default function WorkspaceCreateDialog({
-  open,
   onClose,
-  methods,
-  initialMethodId,
+  method,
   profile,
   startDir,
   onCreated,
 }) {
-  const [methodId, setMethodId] = useState(
-    initialMethodId || methods[0]?.id || '',
-  )
-
-  useEffect(() => {
-    if (!open) return
-    const requested = methods.find(method => method.id === initialMethodId)
-    setMethodId(requested?.id || methods[0]?.id || '')
-  }, [initialMethodId, methods, open])
-
-  const activeMethod =
-    methods.find(method => method.id === methodId) || methods[0]
-  const directMethod = Boolean(
-    initialMethodId && methods.some(method => method.id === initialMethodId),
-  )
-  const titleByMethod = {
-    clone: 'Clone repository',
-    blank: 'Create cloud workspace',
-    'local-folder': 'Open local folder',
-    ssh: 'Connect with SSH',
-  }
-  const title = directMethod
-    ? titleByMethod[activeMethod?.id] || 'Add workspace'
-    : 'Add workspace'
+  const [busy, setBusy] = useState(false)
+  const inputRef = useRef(null)
+  const Form = profile === 'cloud' ? CloudCreateForm : DesktopCreateMethod
 
   return (
     <ModalShell
-      open={open}
-      onClose={onClose}
-      title={title}
-      subtitle={
-        activeMethod?.description ||
-        (profile === 'cloud'
-          ? 'Create an isolated repository and runtime.'
-          : 'Choose where chats and tools run.')
-      }
+      open
+      onClose={busy ? undefined : onClose}
+      initialFocusRef={inputRef}
+      title={method.label}
+      subtitle={method.description}
       size='small'
       className='workspace-create-modal'
     >
       <div className='workspace-create'>
-        {!directMethod && methods.length > 1 && (
-          <div
-            className='extensions-segmented workspace-create__methods'
-            role='tablist'
-            aria-label='Workspace method'
-          >
-            {methods.map(method => (
-              <button
-                key={method.id}
-                type='button'
-                role='tab'
-                aria-selected={method.id === activeMethod?.id}
-                className={method.id === activeMethod?.id ? 'is-active' : ''}
-                onClick={() => setMethodId(method.id)}
-              >
-                {method.label}
-              </button>
-            ))}
-          </div>
-        )}
-        {profile === 'cloud' && activeMethod ? (
-          <CloudCreateForm
-            key={activeMethod.id}
-            methodId={activeMethod.id}
-            onCancel={onClose}
-            onCreated={onCreated}
-          />
-        ) : (
-          activeMethod && (
-            <DesktopCreateMethod
-              key={activeMethod.id}
-              methodId={activeMethod.id}
-              startDir={startDir}
-              onCancel={onClose}
-              onCreated={onCreated}
-            />
-          )
-        )}
+        <Form
+          methodId={method.id}
+          startDir={startDir}
+          inputRef={inputRef}
+          busy={busy}
+          setBusy={setBusy}
+          onCancel={onClose}
+          onCreated={onCreated}
+        />
       </div>
     </ModalShell>
   )

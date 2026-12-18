@@ -69,7 +69,11 @@ describe('session list cloud bindings', () => {
 
     function check() {
       expect(list(alice)).toEqual([
-        { ...original, cloudWorkspaceId: 'abcdefgh' },
+        {
+          ...original,
+          lastActivityAt: expect.any(Number),
+          cloudWorkspaceId: 'abcdefgh',
+        },
       ])
       expect(list(bob).map(row => row.id)).toEqual([other])
       const all = list()

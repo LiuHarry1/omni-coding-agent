@@ -5,7 +5,10 @@ import { createWorkspaceRouter } from './workspace/router.js'
 import { createSkillsApi } from './skills-api.js'
 import { canUseEnvironment, createExecutionRouter } from './routes/execution.js'
 import { createCloudWorkspacesRouter } from './routes/cloud-workspaces.js'
-import { createCapabilitiesRouter } from './routes/capabilities.js'
+import {
+  createCapabilitiesRouter,
+  resolveRuntimeProfile,
+} from './routes/capabilities.js'
 import { createMarketplaceRouter } from './marketplace/router.js'
 import {
   createExtensionConfigRouter,
@@ -118,7 +121,7 @@ import {
 import {
   createSession,
   getSession,
-  listSessions,
+  sessionListForRequest,
   deleteSession,
   appendModeChange,
   appendAgentChange,
@@ -176,6 +179,7 @@ export function createRouter({ staticDir }: RouterOptions) {
   const executionRouter = createExecutionRouter()
   const cloudWorkspacesRouter = createCloudWorkspacesRouter()
   const capabilitiesRouter = createCapabilitiesRouter()
+  const runtimeProfile = resolveRuntimeProfile(process.env)
   const marketplaceRouter = createMarketplaceRouter()
   const userConfigRouter = createUserConfigRouter()
   const extensionConfigRouter = createExtensionConfigRouter()
@@ -370,15 +374,7 @@ export function createRouter({ staticDir }: RouterOptions) {
         return
       }
       if (method === 'GET' && url === '/sessions') {
-        // SSO: regular users see only their sessions; super see all.
-        const owner =
-          isAuthEnabled() && !isSuperUser(authed.user)
-            ? authed.user?.email
-            : undefined
-        sendJSON(res, 200, {
-          sessions: listSessions(owner),
-          view_all: isSuperUser(authed.user),
-        })
+        sendJSON(res, 200, sessionListForRequest(authed, runtimeProfile))
         return
       }
       if (method === 'DELETE' && url?.startsWith('/sessions/')) {

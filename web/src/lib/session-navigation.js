@@ -1,65 +1,118 @@
-const days = ['Today', 'Yesterday', 'Previous 7 days', 'Older']
+import {
+  buildCloudWorkspaceItems,
+  buildDesktopWorkspaceItems,
+  workspaceHandleId,
+} from '../components/workspaces/workspace-hub-model.js'
+export { projectName } from '../components/workspaces/workspace-hub-model.js'
 
-// Compare calendar dates, not elapsed hours: a local day can be 23 or 25 hours.
-function calendarDay(date) {
-  return (
-    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000
-  )
+export function sessionActivity(session) {
+  return session.lastActivityAt || session.createdAt || 0
 }
 
+// A project is an existing workspace. Include both empty workspaces and
+// historical desktop folders that have aged out of the recent picker.
 export function groupSessions(
   sessions,
   {
     cloud = false,
     workspaces = [],
-    environmentId,
+    currentId,
+    pendingId,
+    handle,
+    label,
+    recentHandles = [],
+    locked = false,
+    user,
+    viewAll = false,
     query = '',
-    now = new Date(),
   } = {},
 ) {
-  const search = query.trim().toLowerCase()
-  const today = calendarDay(now)
   const groups = new Map()
+  const own = session => canDeleteSession(session, user, viewAll)
   if (cloud) {
-    for (const ws of workspaces) {
+    const selected = workspaces.find(
+      ws => handle && ws.environmentId === handle.environmentId,
+    )
+    for (const ws of buildCloudWorkspaceItems(
+      workspaces,
+      selected?.id ?? currentId,
+      pendingId,
+    )) {
       if (!ws.id || !ws.name || ws.status === 'deleted') continue
       groups.set(ws.id, {
+        ...ws,
         key: ws.id,
-        name: ws.name,
-        current: Boolean(environmentId && ws.environmentId === environmentId),
+        kind: ws.source?.kind === 'git' ? 'git' : 'cloud',
+        activity: ws.lastUsedAt || ws.createdAt || 0,
         sessions: [],
       })
     }
-    groups.set(null, {
-      key: 'other-sessions',
-      name: 'Other sessions',
-      sessions: [],
-    })
   } else {
-    for (const name of days) groups.set(name, { key: name, name, sessions: [] })
-  }
-  for (const session of sessions) {
-    if (
-      search &&
-      ![session.preview || 'New chat', session.ownerEmail].some(value =>
-        value?.toLowerCase().includes(search),
-      )
+    const historical = sessions.filter(own).map(s => s.desktopWorkspace)
+    const items = buildDesktopWorkspaceItems({
+      handle,
+      label,
+      recentHandles: locked ? [] : [...recentHandles, ...historical],
+    })
+    const lastUsed = new Map(
+      recentHandles.map(item => [workspaceHandleId(item), item.lastUsedAt]),
     )
-      continue
-    if (cloud) {
-      const group = groups.get(session.cloudWorkspaceId) ?? groups.get(null)
-      group.sessions.push(session)
-    } else {
-      const age = today - calendarDay(new Date(session.createdAt))
-      const index = age <= 0 ? 0 : age === 1 ? 1 : age <= 7 ? 2 : 3
-      groups.get(days[index]).sessions.push(session)
+    for (const item of items) {
+      groups.set(item.id, {
+        ...item,
+        key: item.id,
+        activity: lastUsed.get(item.id) || 0,
+        sessions: [],
+      })
     }
   }
-  const visible = [...groups.values()].filter(group => group.sessions.length)
-  for (const group of visible)
-    group.sessions.sort((a, b) => b.createdAt - a.createdAt)
-  if (cloud) visible.sort((a, b) => Number(!!b.current) - Number(!!a.current))
-  return visible
+  const other = { key: 'other-chats', name: 'Other chats', sessions: [] }
+  for (const session of sessions) {
+    const key = cloud
+      ? session.cloudWorkspaceId
+      : workspaceHandleId(session.desktopWorkspace)
+    const group = (own(session) && groups.get(key)) || other
+    group.sessions.push(session)
+  }
+  const projects = [...groups.values()]
+  for (const group of [...projects, other]) {
+    group.sessions.sort((a, b) => sessionActivity(b) - sessionActivity(a))
+    if (group.kind && group.sessions.length) {
+      group.activity = Math.max(
+        group.activity,
+        sessionActivity(group.sessions[0]),
+      )
+    }
+  }
+  projects.sort(
+    (a, b) => b.activity - a.activity || Number(b.current) - Number(a.current),
+  )
+  if (other.sessions.length) projects.push(other)
+  return filterProjects(projects, query)
+}
+
+export function filterProjects(projects, query) {
+  const search = query.trim().toLowerCase()
+  if (!search) return projects
+  return projects.flatMap(group => {
+    if (matchesProject(group, search)) return [group]
+    const sessions = group.sessions.filter(session =>
+      [session.preview || 'New chat', session.ownerEmail].some(value =>
+        value?.toLowerCase().includes(search),
+      ),
+    )
+    return sessions.length ? [{ ...group, sessions }] : []
+  })
+}
+
+export function matchesProject(group, search) {
+  return [
+    group.name,
+    group.handle?.cwd,
+    group.handle?.environmentId,
+    group.cwd,
+    group.sourceDisplay?.label,
+  ].some(value => value?.toLowerCase().includes(search))
 }
 
 export function canDeleteSession(session, user, viewAll) {

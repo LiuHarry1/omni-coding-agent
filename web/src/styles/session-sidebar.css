@@ -13,8 +13,19 @@
   gap: 9px;
   height: 36px;
   font-size: 13px;
-  background: var(--bg-primary);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+  background: var(--bg-tertiary);
+  border-color: transparent;
+}
+.session-sidebar .new-chat-btn small {
+  min-width: 0;
+  flex: 1;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 400;
 }
 .session-search {
   display: flex;
@@ -55,19 +66,47 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
-.session-list section + section {
-  margin-top: 14px;
+.session-projects-heading,
+.session-project-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
-.session-list h2,
+.session-projects-heading {
+  margin: 0 0 4px 8px;
+  gap: 3px;
+}
+.session-projects-heading h2 {
+  font: 550 12px var(--font-sans);
+  color: var(--text-secondary);
+}
+.session-list section + section {
+  margin-top: 3px;
+}
+.session-list section + .session-other {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.session-project-head {
+  border-radius: 7px;
+}
+.session-project-head:hover,
+.session-project-head:focus-within {
+  background: var(--bg-tertiary);
+}
 .session-group {
   display: flex;
   align-items: center;
-  min-height: 30px;
-  padding: 0 10px;
-  font: 600 12px var(--font-sans);
-  color: var(--text-secondary);
+  min-height: 33px;
+  min-width: 0;
+  gap: 6px;
+  padding: 0 4px;
+  font: 500 13px var(--font-sans);
+  color: var(--text-primary);
 }
 .session-group,
+.session-more,
 .session-pick {
   cursor: pointer;
   width: 100%;
@@ -76,26 +115,67 @@
   background: none;
   text-align: left;
 }
-.session-group {
-  padding-left: 5px;
-  gap: 4px;
-  color: var(--text-tier-2);
-}
-.session-group:disabled {
+.session-group:disabled,
+.session-more:disabled {
   cursor: default;
 }
 .session-group svg {
   flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.session-group svg:nth-child(2) {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  fill: none;
+}
+.session-project-head.is-current .session-group {
+  font-weight: 650;
+}
+.session-project-head.is-current .session-group svg:nth-child(2) {
+  color: var(--accent);
+}
+.session-project-head .project-chat {
+  flex: none;
+  padding: 4px;
+  color: var(--text-secondary);
+}
+.session-project-head .project-chat:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-primary);
+}
+@media (hover: hover) and (pointer: fine) {
+  .session-project-head:not(:hover, :focus-within) > .icon-btn {
+    width: 0;
+    padding: 0;
+    border-width: 0;
+    opacity: 0;
+    overflow: hidden;
+  }
 }
 .session-group small {
   margin-left: auto;
+  font-size: 10px;
   padding: 1px 5px;
   border-radius: 6px;
   background: var(--bg-tertiary);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
-.session-group:not(:disabled):hover,
+.session-project-history {
+  margin: 0 0 5px 29px;
+  padding-left: 5px;
+  border-left: 1px solid var(--border);
+}
+.session-more {
+  padding: 6px 8px;
+  color: var(--text-secondary);
+  font: 12px/1.5 var(--font-sans);
+}
+.session-more:not(:disabled):hover,
 .session-row:hover .session-pick {
   background: var(--bg-tertiary);
 }
@@ -103,13 +183,23 @@
   position: relative;
 }
 .session-pick {
-  display: block;
-  padding: 8px 10px;
-  font: 13px/1.4 var(--font-sans);
-  color: var(--text-primary);
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 6px;
+  padding: 6px 8px;
+  font: 12.5px/1.5 var(--font-sans);
+  color: var(--text-tier-2);
 }
-.session-group ~ .session-row .session-pick {
-  padding-left: 25px;
+.session-pick time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.session-row:is(:hover, :focus-within)
+  .session-pick:has(+ .session-delete)
+  time {
+  visibility: hidden;
 }
 .session-row .session-pick[aria-current] {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
@@ -125,6 +215,7 @@
   white-space: nowrap;
 }
 .session-pick small {
+  grid-column: 1 / -1;
   color: var(--text-secondary);
 }
 .session-delete {
@@ -139,9 +230,6 @@
 .session-row:is(:hover, :focus-within) .session-delete {
   opacity: 1;
   pointer-events: auto;
-}
-.session-row:is(:hover, :focus-within) .session-pick:has(+ .session-delete) {
-  padding-right: 32px;
 }
 .session-delete:hover {
   color: var(--red);

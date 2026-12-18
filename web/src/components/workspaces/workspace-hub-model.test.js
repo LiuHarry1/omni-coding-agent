@@ -9,17 +9,19 @@ import {
 } from './workspace-hub-model.js'
 
 describe('workspace hub capability profile', () => {
-  it('renders only create methods declared by the workspace capability', () => {
+  it('orders project actions by profile and limits them to declared capabilities', () => {
     expect(
       resolveWorkspaceCreateMethods({
+        profile: 'cloud',
         workspace: {
           enabled: true,
           createMethods: ['clone', 'blank'],
         },
       }).map(method => method.id),
-    ).toEqual(['clone', 'blank'])
+    ).toEqual(['blank', 'clone'])
     expect(
       resolveWorkspaceCreateMethods({
+        profile: 'cloud',
         workspace: {
           enabled: true,
           createMethods: ['clone'],
@@ -32,15 +34,27 @@ describe('workspace hub capability profile', () => {
 
     expect(
       resolveWorkspaceCreateMethods({
+        profile: 'desktop',
         workspace: {
           enabled: true,
           createMethods: ['local-folder', 'ssh'],
         },
       }).map(method => method.id),
-    ).toEqual(['local-folder', 'ssh'])
+    ).toEqual(['new-folder', 'local-folder', 'ssh'])
+
+    expect(
+      resolveWorkspaceCreateMethods(
+        {
+          profile: 'desktop',
+          workspace: { enabled: true, createMethods: ['ssh', 'clone'] },
+        },
+        false,
+      ),
+    ).toEqual([])
 
     expect(
       resolveWorkspaceCreateMethods({
+        profile: 'cloud',
         workspace: {
           enabled: false,
           createMethods: ['clone'],
@@ -89,7 +103,7 @@ describe('desktop workspace handles', () => {
       id: workspaceHandleId(current),
       current: true,
       kind: 'ssh',
-      name: 'Dev:/srv/current',
+      name: 'current',
     })
     expect(items[1]).toMatchObject({
       current: false,
@@ -137,7 +151,7 @@ describe('cloud workspace records', () => {
       current: false,
       pending: true,
       sourceDisplay: {
-        label: 'Cloud · Blank workspace',
+        label: 'Cloud · Blank project',
       },
     })
   })

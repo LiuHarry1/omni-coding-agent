@@ -106,7 +106,7 @@ export const useCloudWorkspaceStore = create((set, get) => {
     return true
   }
 
-  const poll = async (id, { selectWhenReady = false } = {}) => {
+  const poll = async (id, onReady) => {
     if (polling.has(id)) return
     polling.add(id)
     try {
@@ -126,9 +126,7 @@ export const useCloudWorkspaceStore = create((set, get) => {
         if (ws.status === 'provisioning') continue
         if (get().pendingId === id) {
           set({ pendingId: null })
-        }
-        if (ws.status === 'ready' && selectWhenReady) {
-          get().select(id)
+          if (ws.status === 'ready') onReady?.()
         }
         return
       }
@@ -265,17 +263,40 @@ export const useCloudWorkspaceStore = create((set, get) => {
       return true
     },
 
-    /** @param {{name?: string, repoUrl?: string, ref?: string}} input */
-    create: async input => {
+    create: async (input, { openWhenReady = false } = {}) => {
+      const { currentSessionId, draftResetKey } = useChatStore.getState()
+      const handle = useWorkspaceContextStore.getState().handle
       const { workspace } = await cloudWorkspacesApi.create(input)
+      const open = () => {
+        // An import can take minutes. Never replace a chat the user has
+        // navigated to while it was running, even on the same project.
+        const chat = useChatStore.getState()
+        if (
+          !sameWorkspaceHandle(
+            handle,
+            useWorkspaceContextStore.getState().handle,
+          ) ||
+          chat.currentSessionId !== currentSessionId ||
+          chat.draftResetKey !== draftResetKey ||
+          chat.isStreaming ||
+          chat.sessionLoading
+        )
+          return
+        if (
+          openWhenReady ||
+          (!handle && !chat.currentSessionId && !chat.bubbleOrder.length)
+        ) {
+          get().select(workspace.id)
+        }
+      }
       upsert(workspace)
-      set({ pendingId: workspace.id })
-      const chat = useChatStore.getState()
-      const selectWhenReady =
-        !useWorkspaceContextStore.getState().handle &&
-        !chat.currentSessionId &&
-        chat.bubbleOrder.length === 0
-      void poll(workspace.id, { selectWhenReady })
+      if (workspace.status === 'provisioning') {
+        set({ pendingId: workspace.id })
+        void poll(workspace.id, open)
+      } else {
+        set({ pendingId: null })
+        if (workspace.status === 'ready') open()
+      }
       return workspace
     },
 
