@@ -135,13 +135,13 @@ async function main(): Promise<void> {
     assert.equal(readData.file.numLines, 2)
     assert.equal(readData.file.totalLines, 5)
 
-    const unchanged = await run(FILE_READ_TOOL_NAME, {
+    const repeated = await run(FILE_READ_TOOL_NAME, {
       file_path: 'src/alpha.ts',
       offset: 2,
       limit: 2,
     })
-    assert.match(unchanged.result, /unchanged/i)
-    assert.equal(toolData<{ type: string }>(unchanged).type, 'file_unchanged')
+    assert.equal(repeated.result, read.result)
+    assert.deepEqual(toolData(repeated), readData)
 
     const missingRead = await run(FILE_READ_TOOL_NAME, {
       file_path: 'missing.txt',

@@ -16,7 +16,6 @@ import {
   ReadOutputSchema,
   type ReadOutput,
   recordReadInState,
-  shouldDedupRead,
   formatFileNotFoundMessage,
 } from '../../utils/read/index.js'
 import { toolFileState } from '../../utils/read/read-file-state.js'
@@ -33,12 +32,6 @@ import {
   filePathFromInput,
   policyFromContext,
 } from '../../utils/permissions/filesystem.js'
-
-function unchanged(file_path: string): DualChannelToolResult<ReadOutput> {
-  return {
-    data: { type: 'file_unchanged', file: { filePath: file_path } },
-  }
-}
 
 /** FileReadTool — dual-channel: `{ data: ReadOutput }` + mapper. */
 export const definition: ToolDefinition = {
@@ -151,8 +144,7 @@ export const definition: ToolDefinition = {
           )
           return { data }
         }
-        // Local worker still has real disk mtime — use the FS path below for
-        // dedup + images/PDF. Only remote environments use Worker RPC.
+        // Only remote environments use Worker RPC.
         // Agent-host harness files (tool-results, uploads, …) are not in the
         // workspace; `readsFromAgentHost` sends them to the FS path below.
         if (execution && execution.environmentId !== 'local') {
@@ -206,11 +198,7 @@ export const definition: ToolDefinition = {
           return `Error: ${formatFileNotFoundMessage(cwd, resolved.abs, resolved.displayPath)}`
         }
 
-        // Text-only dedup (images/PDF/pages always re-fetch).
-        if (!pages && shouldDedupRead(state, resolved.abs, offset, limit)) {
-          return unchanged(file_path)
-        }
-
+        // Snapshots protect edits, but never replace an explicit Read or its budget checks.
         try {
           if (!needsNonTextRead(resolved.abs)) {
             return await readText(resolved.abs, resolved.displayPath)

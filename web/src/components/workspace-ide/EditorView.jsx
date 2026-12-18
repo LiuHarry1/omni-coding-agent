@@ -271,14 +271,12 @@ function StatusBar({
   saveError,
   onSave,
 }) {
+  const details = `${languageLabel(filePath)} · ${lineCount.toLocaleString()} lines · ${charCount.toLocaleString()} chars · UTF-8`
   return (
     <div className='editor-statusbar'>
-      <span>{lineCount.toLocaleString()} lines</span>
-      <span>{charCount.toLocaleString()} chars</span>
-      <span className='editor-statusbar-sep'>·</span>
-      <span>{languageLabel(filePath)}</span>
-      <span className='editor-statusbar-sep'>·</span>
-      <span>UTF-8</span>
+      <span className='editor-statusbar-details' title={details}>
+        {details}
+      </span>
       {truncated && (
         <>
           <span className='editor-statusbar-sep'>·</span>

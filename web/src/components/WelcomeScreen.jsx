@@ -1,40 +1,30 @@
 import { useChatStore } from '../stores/chat-store.js'
 import { useComposerStore } from '../stores/composer-store.js'
-import { useSessionSwitcherStore } from '../stores/session-switcher-store.js'
-import BaizeLogo from './BaizeLogo.jsx'
-import {
-  homeStarters,
-  recentHeading,
-  recentMeta,
-  recentSessions,
-} from '../lib/home.js'
+import { homeStarters } from '../lib/home.js'
 import { useCapabilitiesStore } from '../stores/capabilities-store.js'
-import { getUser } from '../lib/auth.js'
-import { useDesktopSso } from '../lib/desktop.js'
 
-function StarterIcon({ prompt }) {
-  const lower = prompt.toLowerCase()
+function StarterIcon({ icon }) {
   const props = {
     className: 'home-starters__icon',
-    width: 14,
-    height: 14,
+    width: 17,
+    height: 17,
     viewBox: '0 0 24 24',
     fill: 'none',
     stroke: 'currentColor',
-    strokeWidth: 1.9,
+    strokeWidth: 1.7,
     strokeLinecap: 'round',
     strokeLinejoin: 'round',
     'aria-hidden': 'true',
   }
 
-  if (lower.includes('test') || lower.includes('fix')) {
+  if (icon === 'tools') {
     return (
       <svg {...props}>
         <path d='M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z' />
       </svg>
     )
   }
-  if (lower.includes('page') && lower.includes('summarize')) {
+  if (icon === 'browser') {
     return (
       <svg {...props}>
         <circle cx='12' cy='12' r='10' />
@@ -43,7 +33,7 @@ function StarterIcon({ prompt }) {
       </svg>
     )
   }
-  if (lower.includes('app') || lower.includes('computer')) {
+  if (icon === 'desktop') {
     return (
       <svg {...props}>
         <rect x='2' y='3' width='20' height='14' rx='2' />
@@ -52,7 +42,7 @@ function StarterIcon({ prompt }) {
       </svg>
     )
   }
-  if (lower.includes('repository') || lower.includes('explain')) {
+  if (icon === 'book') {
     return (
       <svg {...props}>
         <path d='M4 19.5A2.5 2.5 0 0 1 6.5 17H20' />
@@ -60,7 +50,30 @@ function StarterIcon({ prompt }) {
       </svg>
     )
   }
-  if (lower.includes('find') || lower.includes('where')) {
+  if (icon === 'draft') {
+    return (
+      <svg {...props}>
+        <path d='M13 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-8' />
+        <path d='M17 3a2.12 2.12 0 0 1 3 3l-9 9-4 1 1-4Z' />
+      </svg>
+    )
+  }
+  if (icon === 'issue') {
+    return (
+      <svg {...props}>
+        <circle cx='12' cy='12' r='9' />
+        <path d='M12 7v6m0 4h.01' />
+      </svg>
+    )
+  }
+  if (icon === 'code') {
+    return (
+      <svg {...props}>
+        <path d='M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16' />
+      </svg>
+    )
+  }
+  if (icon === 'search') {
     return (
       <svg {...props}>
         <circle cx='11' cy='11' r='8' />
@@ -77,31 +90,13 @@ function StarterIcon({ prompt }) {
   )
 }
 
-function SessionIcon() {
-  return (
-    <svg
-      className='home-recent__icon'
-      width='14'
-      height='14'
-      viewBox='0 0 24 24'
-      fill='none'
-      stroke='currentColor'
-      strokeWidth='2'
-      strokeLinecap='round'
-      strokeLinejoin='round'
-      aria-hidden='true'
-    >
-      <path d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' />
-    </svg>
-  )
-}
-
 /**
  * The home page, above the composer. Someone else's empty conversation has
  * no composer under it, so it only says so.
  */
 export default function WelcomeScreen() {
   const readOnly = useChatStore(s => s.sessionReadOnly)
+  const cloud = useCapabilitiesStore(s => s.profile === 'cloud')
 
   if (readOnly) {
     return (
@@ -113,93 +108,142 @@ export default function WelcomeScreen() {
 
   return (
     <div className='home-hero'>
-      <BaizeLogo size='md' />
-      <h1 className='home-hero__title'>What should we work on?</h1>
+      <div>
+        <h1 className='home-hero__title'>
+          {cloud ? 'What are we working on?' : 'How can I help today?'}
+        </h1>
+        <p className='home-hero__sub'>
+          {cloud
+            ? 'Develop SmarTest 8 and Memory Test programs or automate a task.'
+            : 'Your personal AI assistant for everyday work in your browser and desktop apps.'}
+        </p>
+      </div>
+      <svg
+        className='home-hero__signal'
+        viewBox='0 0 144 72'
+        fill='none'
+        aria-hidden='true'
+      >
+        <defs>
+          <pattern
+            id='signal-grid'
+            width='12'
+            height='12'
+            patternUnits='userSpaceOnUse'
+          >
+            <circle cx='6' cy='6' r='1' fill='currentColor' opacity='.23' />
+          </pattern>
+        </defs>
+        <rect width='144' height='72' fill='url(#signal-grid)' />
+        {cloud ? (
+          <g strokeWidth='2' strokeLinecap='round' strokeLinejoin='round'>
+            <path stroke='currentColor' d='M6 30H30V6H54V30H78V6H102V30H126' />
+            <path
+              stroke='var(--specialist)'
+              d='M18 66H54V42H78V66H102V42H138'
+            />
+            <circle cx='126' cy='30' r='3' fill='currentColor' />
+            <circle cx='18' cy='66' r='3' fill='var(--specialist)' />
+          </g>
+        ) : (
+          <g
+            stroke='currentColor'
+            strokeWidth='2'
+            strokeLinecap='round'
+            strokeLinejoin='round'
+          >
+            <rect
+              x='24'
+              y='8'
+              width='78'
+              height='52'
+              rx='6'
+              fill='var(--bg-primary)'
+            />
+            <path d='M24 21h78M32 15h1m5 0h1m5 0h1' />
+            <path d='M36 33h34M36 41h24M36 49h13' opacity='.55' />
+            <g stroke='var(--specialist)'>
+              <path d='M82 37l33 12-14 5-5 13Z' fill='var(--bg-primary)' />
+              <path d='M116 18h12m-6-6v12m-8 4 4-4' />
+            </g>
+          </g>
+        )}
+      </svg>
     </div>
   )
 }
 
-/**
- * The home page, below the composer: a few tasks to start from, then the
- * sessions to go back to. A starter only fills the box.
- */
-export function HomeStart() {
-  const switchSession = useChatStore(s => s.switchSession)
-  const sessions = useChatStore(s => s.sessions)
-  const currentSessionId = useChatStore(s => s.currentSessionId)
-  const openSwitcher = useSessionSwitcherStore(s => s.setOpen)
-  const hasDraft = useComposerStore(s => s.hasDraft)
+/** Starter chips fill the composer without sending. */
+export function HomeStart({ onOpenExtensions }) {
+  const profile = useCapabilitiesStore(s => s.profile)
+  const hideStarters = useComposerStore(s => s.hasDraft && profile !== 'cloud')
   const fill = useComposerStore(s => s.fill)
-  const starters = useCapabilitiesStore(s => homeStarters(s.profile))
-  const recent = recentSessions(sessions, { currentSessionId })
-  const { sso, user } = useDesktopSso()
-  const me = sso ? user : getUser()
+  const starters = homeStarters(profile)
+  const skillsEnabled = useCapabilitiesStore(
+    s => s.manifest.extensions.sections.skills.enabled,
+  )
 
   return (
     <div className='home-start'>
-      {/* Hidden, not removed, once there is a draft: the group is centred,
-          so dropping the row would shift the composer on the first keystroke. */}
+      {/* Cloud keeps the examples available for switching before sending. */}
       {starters.length > 0 && (
         <div
-          className={`home-starters${hasDraft ? ' home-starters--hidden' : ''}`}
+          className={`home-starters${hideStarters ? ' home-starters--hidden' : ''}`}
           role='group'
           aria-label='Example tasks'
-          aria-hidden={hasDraft || undefined}
+          aria-hidden={hideStarters || undefined}
         >
-          {starters.map(prompt => (
+          <h2 className='home-section__label'>Quick start</h2>
+          {starters.map(item => (
             <button
-              key={prompt}
+              key={item.label}
               type='button'
-              tabIndex={hasDraft ? -1 : undefined}
+              tabIndex={hideStarters ? -1 : undefined}
               className='home-starters__chip'
-              onClick={() => fill(prompt)}
+              title={item.prompt !== item.label ? item.prompt : undefined}
+              onClick={() => fill(item.prompt)}
             >
-              <StarterIcon prompt={prompt} />
-              <span className='home-starters__label'>{prompt}</span>
+              <StarterIcon icon={item.icon} />
+              <span className='home-starters__label'>{item.label}</span>
+              {item.needsToken ? (
+                <span className='home-starters__hint'>Token required</span>
+              ) : null}
+              <svg
+                className='home-starters__arrow'
+                width='14'
+                height='14'
+                viewBox='0 0 16 16'
+                fill='none'
+                stroke='currentColor'
+                strokeWidth='1.5'
+                strokeLinecap='round'
+                strokeLinejoin='round'
+                aria-hidden='true'
+              >
+                <path d='M4 12l8-8M4 4h8v8' />
+              </svg>
             </button>
           ))}
         </div>
       )}
-      {recent.length > 0 && (
-        <section className='home-section' aria-labelledby='home-recent-label'>
-          <div className='home-section__head'>
-            <h2 className='home-section__label' id='home-recent-label'>
-              {recentHeading(recent)}
-            </h2>
+      {skillsEnabled && (
+        <details className='home-setup'>
+          <summary>WeShare &amp; WeTrack setup</summary>
+          <p>
+            Open{' '}
             <button
               type='button'
-              className='home-section__link'
-              onClick={e => {
-                // The list closes on a click outside it, and this is one.
-                e.stopPropagation()
-                openSwitcher(true)
-              }}
+              onClick={onOpenExtensions}
+              aria-haspopup='dialog'
             >
-              View all
-              <span className='home-section__count'>{sessions.length}</span>
-            </button>
-          </div>
-          <ul className='home-recent'>
-            {recent.map(s => {
-              const meta = recentMeta(s, { email: me?.email })
-              return (
-                <li key={s.id}>
-                  <button
-                    type='button'
-                    className='home-recent__item'
-                    onClick={() => switchSession(s.id)}
-                  >
-                    <SessionIcon />
-                    <span className='home-recent__title'>
-                      {s.preview || 'New Chat'}
-                    </span>
-                    {meta && <span className='home-recent__meta'>{meta}</span>}
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
+              AI Extensions
+            </button>{' '}
+            → <strong>Skills</strong>. Select <code>weshare-manager</code> or{' '}
+            <code>wetrack-manager</code>, then open <strong>Files</strong> →{' '}
+            <code>.env</code>. Enter your access token and click{' '}
+            <strong>Save</strong>.
+          </p>
+        </details>
       )}
     </div>
   )

@@ -32,12 +32,21 @@ function initialShowHidden() {
   return localStorage.getItem(STORAGE_KEY_SHOW_HIDDEN) === '1'
 }
 
+function viewportWidth() {
+  return typeof window !== 'undefined' ? window.innerWidth : 1400
+}
+
+function defaultWidth() {
+  return Math.round(viewportWidth() * 0.6)
+}
+
+function clampWidth(value, min, max) {
+  return Math.max(min, Math.min(Math.floor(max), Math.round(value)))
+}
+
 function initialWidth() {
   const saved = parseInt(localStorage.getItem(STORAGE_KEY_WIDTH) || '0', 10)
-  if (saved && saved > 200) return saved
-  return Math.round(
-    (typeof window !== 'undefined' ? window.innerWidth : 1400) * 0.6,
-  )
+  return Math.max(360, saved > 200 ? saved : defaultWidth())
 }
 
 function initialTreeWidth() {
@@ -50,7 +59,7 @@ function initialTreeWidth() {
 }
 
 /**
- * State for the left-side Workspace IDE panel: visibility, splitter width,
+ * State for the right-side Workspace IDE panel: visibility, splitter width,
  * file tree expansion + cache, editor tabs, and per-file content cache.
  *
  * Lives in its own zustand store rather than the chat store because none
@@ -149,27 +158,27 @@ export const useWorkspaceIdeStore = create((set, get) => ({
   open: false,
   /** Width in pixels — persisted in localStorage. */
   width: initialWidth(),
-  /** File tree column width when editor is open — persisted in localStorage. */
+  /** Shared by the tree-only panel and the editor's tree column. */
   treeWidth: initialTreeWidth(),
 
+  setOpen: open => set(s => (s.open === open ? s : { open })),
   toggle: () => set(s => ({ open: !s.open })),
 
-  setTreeWidth: w => {
-    const ideW = get().width
-    const minW = 120
-    const maxW = Math.max(minW + 120, ideW - 200)
-    const clamped = Math.max(minW, Math.min(maxW, Math.round(w)))
+  // Use the rendered body width for a split, the dock limit for tree-only.
+  // A double-click omits the requested width to restore the default.
+  setTreeWidth: (w = DEFAULT_TREE_WIDTH, available) => {
+    const { openFiles, openDiffs, width } = get()
+    const split = openFiles.length > 0 || openDiffs.length > 0
+    const body = available ?? width
+    const clamped = split
+      ? clampWidth(w, 120, Math.min(body * 0.48, body - 200))
+      : clampWidth(w, 248, available ?? viewportWidth())
     localStorage.setItem(STORAGE_KEY_TREE_WIDTH, String(clamped))
     set({ treeWidth: clamped })
   },
 
-  setWidth: w => {
-    const minW = 360
-    const maxW = Math.max(
-      minW + 200,
-      (typeof window !== 'undefined' ? window.innerWidth : 1400) - 360,
-    )
-    const clamped = Math.max(minW, Math.min(maxW, Math.round(w)))
+  setWidth: (w = defaultWidth(), limit = viewportWidth()) => {
+    const clamped = clampWidth(w, 360, limit)
     localStorage.setItem(STORAGE_KEY_WIDTH, String(clamped))
     set({ width: clamped })
   },
@@ -549,6 +558,7 @@ export const useWorkspaceIdeStore = create((set, get) => ({
     const workspaceKey = get().workspaceKey
     const fs = ideFs()
     set(s => ({
+      open: true,
       openFiles: s.openFiles.includes(filePath)
         ? s.openFiles
         : [...s.openFiles, filePath],
@@ -624,6 +634,7 @@ export const useWorkspaceIdeStore = create((set, get) => ({
   // ── Diff tabs ────────────────────────────────────────
   openDiff: relPath => {
     set(s => ({
+      open: true,
       openDiffs: s.openDiffs.includes(relPath)
         ? s.openDiffs
         : [...s.openDiffs, relPath],

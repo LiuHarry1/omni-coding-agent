@@ -1,8 +1,22 @@
 import { wrapInSystemReminder } from '../system-reminder.js'
 
-/** Model-facing stub when Read would re-fetch unchanged content (dedup hit). */
+/** Legacy transcript output only. Explicit Reads now return current contents. */
 export const FILE_UNCHANGED_STUB =
   'File unchanged since last read. Refer to the earlier Read result or Restored File Contents in the conversation summary.'
+
+/** Old BaiX and Claude Code placeholders point to a Read that may be gone. */
+export function isFileUnchangedStub(content: string): boolean {
+  return (
+    content.startsWith(FILE_UNCHANGED_STUB) ||
+    content.startsWith(
+      'File unchanged since last read. The content from the earlier Read tool_result in this conversation is still current — refer to that instead of re-reading.',
+    ) ||
+    content.startsWith(
+      'Wasted call — file unchanged since your last Read. Refer to that earlier tool_result instead.',
+    ) ||
+    content.startsWith('<system-reminder>This file is already in your context')
+  )
+}
 
 /** Model-facing stub when the file exists but has no bytes/lines. */
 export const EMPTY_FILE_READ_REMINDER =

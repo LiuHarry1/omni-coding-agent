@@ -113,6 +113,17 @@ async def summary(
     )
 
 
+def _grouped_usage_query(key: ColumnElement):
+    return select(
+        key.label("key"),
+        func.count(UsageRecord.id).label("calls"),
+        func.coalesce(func.sum(UsageRecord.input_tokens), 0).label("input_tokens"),
+        func.coalesce(func.sum(UsageRecord.output_tokens), 0).label("output_tokens"),
+        func.coalesce(func.sum(UsageRecord.total_tokens), 0).label("total_tokens"),
+        func.coalesce(func.sum(UsageRecord.cost_usd), 0.0).label("cost_usd"),
+    ).group_by(key).order_by(key)
+
+
 @router.get("/usage", response_model=list[GroupedUsageRow])
 async def grouped_usage(
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -126,17 +137,8 @@ async def grouped_usage(
 ) -> list[GroupedUsageRow]:
     if client_type == "desktop" and group_by == "user":
         return []
-    key = _group_column(group_by)
-    stmt = select(
-        key.label("key"),
-        func.count(UsageRecord.id),
-        func.coalesce(func.sum(UsageRecord.input_tokens), 0),
-        func.coalesce(func.sum(UsageRecord.output_tokens), 0),
-        func.coalesce(func.sum(UsageRecord.total_tokens), 0),
-        func.coalesce(func.sum(UsageRecord.cost_usd), 0.0),
-    )
+    stmt = _grouped_usage_query(_group_column(group_by)).limit(limit)
     stmt = _apply_filters(stmt, start, end, user, client_type, version)
-    stmt = stmt.group_by(key).order_by(key).limit(limit)
     rows = (await db.execute(stmt)).all()
     return [
         GroupedUsageRow(
@@ -149,6 +151,25 @@ async def grouped_usage(
         )
         for r in rows
     ]
+
+
+async def desktop_breakdown(db: AsyncSession, group_by: Literal["user", "version"],
+                            version: str | None = None) -> list[dict]:
+    usage = _grouped_usage_query(_group_column(group_by)).limit(1000)
+    usage = _apply_filters(usage, None, None, None, "desktop", version)
+    # Count questions independently, including turns with no usage record.
+    event_key = (func.coalesce(Event.app_version, "unknown") if group_by == "version"
+                 else func.coalesce(Event.user_email, "anonymous"))
+    counts = select(event_key, func.count()).where(Event.type == USER_QUESTION_EVENT).group_by(event_key)
+    counts = _apply_filters(counts, None, None, None, "desktop", version, Event)
+    rows = {}
+    for row in (await db.execute(usage)).mappings():
+        # Normalize MySQL Decimal sums before embedding the breakdown in dashboard JSON.
+        totals = GroupedUsageRow.model_validate(row)
+        rows[totals.key] = {**totals.model_dump(), "cost_usd": round(totals.cost_usd, 6), "questions": 0}
+    for key, n in await db.execute(counts):
+        rows.setdefault(key, {"key": key})["questions"] = n
+    return list(rows.values())
 
 
 @router.get("/users", response_model=list[GroupedUsageRow])

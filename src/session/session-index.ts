@@ -4,6 +4,7 @@
  */
 import * as fs from 'fs'
 import * as path from 'path'
+import { randomUUID } from 'crypto'
 import { getSessionIndexPath, type SessionLocation } from './paths.js'
 import { getAppDirName } from '../utils/app-dir.js'
 import { resolveAgentHome } from '../utils/workspace/request-scope.js'
@@ -18,6 +19,8 @@ export type SessionIndexEntry = {
   messageCount?: number
   permissionMode?: string
   agentType?: string | null
+  /** null records a non-cloud binding; absent on legacy or unbound rows. */
+  cloudWorkspaceId?: string | null
 }
 
 export type SessionIndexFile = {
@@ -94,7 +97,7 @@ function recoverSessionIndex(
 ): SessionIndexFile {
   const backup = `${filePath}.corrupt.${Date.now()}`
   try {
-    fs.renameSync(filePath, backup)
+    fs.copyFileSync(filePath, backup)
   } catch {
     // Preserve the original when backup is not possible.
   }
@@ -135,14 +138,19 @@ export function writeSessionIndex(
   const home = resolveAgentHome(agentHome)
   const filePath = getSessionIndexPath(home)
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  const tmp = `${filePath}.${randomUUID()}.tmp`
   const body = JSON.stringify(index, null, 2) + '\n'
-  fs.writeFileSync(tmp, body, 'utf-8')
   try {
+    fs.writeFileSync(tmp, body, 'utf-8')
+    // The previous index must remain readable if replacement fails.
     fs.renameSync(tmp, filePath)
-  } catch {
-    fs.rmSync(filePath, { force: true })
-    fs.renameSync(tmp, filePath)
+  } catch (error) {
+    try {
+      fs.rmSync(tmp, { force: true })
+    } catch (cleanupError) {
+      console.warn(`[session-index] failed to remove ${tmp}`, cleanupError)
+    }
+    throw error
   }
 }
 
@@ -153,7 +161,7 @@ export function upsertSessionIndexEntry(
 ): void {
   const home = resolveAgentHome(agentHome)
   const index = readSessionIndex(home)
-  index.sessions[sessionId] = entry
+  index.sessions[sessionId] = { ...index.sessions[sessionId], ...entry }
   writeSessionIndex(index, home)
 }
 

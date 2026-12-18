@@ -39,3 +39,25 @@ export function pickerBlurb(whenToUse, fallback = '') {
   const m = t.match(/^(.+?[.!?])(?:\s|$)/)
   return m ? m[1] : t.length > 96 ? `${t.slice(0, 96)}…` : t
 }
+
+/** All rectangles use viewport coordinates. The area already excludes the panel gutters. */
+export function pickerHintPosition(area, menu, row, tip, gap) {
+  if (row.bottom <= menu.top || row.top >= menu.bottom) return null
+  if (tip.height > area.bottom - area.top) return null
+
+  const centered = (row.top + row.bottom - tip.height) / 2
+  const top = Math.max(area.top, Math.min(centered, area.bottom - tip.height))
+  const right = menu.right + gap
+  if (right + tip.width <= area.right) return { left: right, top }
+  const left = menu.left - gap - tip.width
+  if (left >= area.left) return { left, top }
+
+  // The stacked tip shares the menu's width, already clamped to the panel.
+  const above = menu.top - area.top
+  const below = area.bottom - menu.bottom
+  if (Math.max(above, below) < tip.height + gap) return null
+  return {
+    left: menu.left,
+    top: above > below ? menu.top - gap - tip.height : menu.bottom + gap,
+  }
+}

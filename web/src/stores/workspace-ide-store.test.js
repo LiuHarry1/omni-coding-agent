@@ -50,6 +50,70 @@ function client(overrides = {}) {
   }
 }
 
+describe('workspace IDE visibility and sizing', () => {
+  const { getState, getInitialState, setState } = useWorkspaceIdeStore
+
+  beforeEach(() => {
+    setState(getInitialState())
+    values.clear()
+    mocks.clients.set('local', client())
+  })
+
+  it('starts closed and accepts repeated explicit open/close requests', () => {
+    expect(getState().open).toBe(false)
+    for (const open of [true, false]) {
+      getState().setOpen(open)
+      getState().setOpen(open)
+      expect(getState().open).toBe(open)
+    }
+  })
+
+  it('reveals new and cached file and diff tabs without duplicating them', async () => {
+    for (let i = 0; i < 2; i++) {
+      getState().setOpen(false)
+      await getState().openFile('/a.js')
+      expect(getState()).toMatchObject({
+        open: true,
+        activeKind: 'file',
+        openFiles: ['/a.js'],
+      })
+      getState().setOpen(false)
+      getState().openDiff('a.js')
+      expect(getState()).toMatchObject({
+        open: true,
+        activeKind: 'diff',
+        openDiffs: ['a.js'],
+      })
+    }
+    expect(mocks.clients.get('local').getFile).toHaveBeenCalledTimes(1)
+    expect(mocks.clients.get('local').gitDiff).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists independent tree-only and editor widths within dock limits', () => {
+    const { setWidth, setTreeWidth } = getState()
+    setWidth(100, 500)
+    setTreeWidth(100, 500)
+    expect(getState()).toMatchObject({ width: 360, treeWidth: 248 })
+    setTreeWidth(720, 620)
+    setWidth(900, 700)
+    expect(getState()).toMatchObject({ width: 700, treeWidth: 620 })
+    expect(values.get('coding_agent_ide_width')).toBe('700')
+    expect(values.get('coding_agent_ide_tree_width')).toBe('620')
+  })
+
+  it('protects both columns using the visible split width, even for a diff alone', () => {
+    setState({ width: 940, openDiffs: ['a.js'] })
+    const { setTreeWidth } = getState()
+    setTreeWidth(500, 600)
+    expect(getState().treeWidth).toBe(288)
+    setTreeWidth(500, 359)
+    expect(getState().treeWidth).toBe(159)
+    setTreeWidth(1, 359)
+    expect(getState().treeWidth).toBe(120)
+    expect(values.get('coding_agent_ide_tree_width')).toBe('120')
+  })
+})
+
 describe('workspace IDE environment isolation', () => {
   beforeEach(() => {
     mocks.clients.clear()

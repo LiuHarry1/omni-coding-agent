@@ -12,8 +12,10 @@ import {
   FILE_READ_TOOL_NAME,
   WRITE_FILE_TOOL_NAME,
 } from '../../constants/tool_names.js'
+import { isFileUnchangedStub } from '../../utils/read/boundary-reminders.js'
 import { recordReadInState } from '../../utils/read/read-file-state.js'
 import type { ReadFileState } from '../../utils/read/types.js'
+import { toolResultOutputToText } from '../../utils/tool-result-content.js'
 
 export type FileRestoreBudget = {
   maxFiles: number
@@ -33,12 +35,13 @@ export type FileRestoreConfig = FileRestoreBudget & {
 function* recentFilePaths(
   messages: readonly Message[],
   includeChanges: boolean,
+  skipIds?: ReadonlySet<string>,
 ) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
     if (!isRoleMessage(m) || m.role !== 'assistant') continue
     for (const part of m.content) {
-      if (part.type !== 'tool-call') continue
+      if (part.type !== 'tool-call' || skipIds?.has(part.toolCallId)) continue
       const changed =
         part.toolName === EDIT_FILE_TOOL_NAME ||
         part.toolName === WRITE_FILE_TOOL_NAME
@@ -57,7 +60,25 @@ export function extractRecentlyReadFiles(
 ): string[] {
   const files = new Set<string>()
   if (maxFiles <= 0) return []
-  for (const file of recentFilePaths(messages, false)) {
+  // A legacy stub in the preserved tail cannot stand in for a compacted Read.
+  const stubIds = new Set<string>()
+  for (const message of messages) {
+    if (!isRoleMessage(message) || message.role !== 'tool') continue
+    for (const result of message.content) {
+      if (result.toolName !== FILE_READ_TOOL_NAME) continue
+      const data = result.toolUseResult
+      if (
+        (data &&
+          typeof data === 'object' &&
+          'type' in data &&
+          data.type === 'file_unchanged') ||
+        isFileUnchangedStub(toolResultOutputToText(result.output))
+      ) {
+        stubIds.add(result.toolCallId)
+      }
+    }
+  }
+  for (const file of recentFilePaths(messages, false, stubIds)) {
     files.add(file)
     if (files.size >= maxFiles) break
   }

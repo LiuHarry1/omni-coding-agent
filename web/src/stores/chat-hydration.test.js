@@ -6,6 +6,8 @@ const { streamChatTurn, streamDurableRun, agentApi } = vi.hoisted(() => ({
   streamDurableRun: vi.fn(),
   agentApi: {
     listSessions: vi.fn(async () => ({ sessions: [] })),
+    forkSession: vi.fn(),
+    getAgents: vi.fn(),
     getSessionMessages: vi.fn(),
     getScheduledTasks: vi.fn(async () => ({ tasks: [] })),
     setSessionMode: vi.fn(async () => ({})),
@@ -41,10 +43,12 @@ const { useWorkspaceContextStore } =
 
 function deferred() {
   let resolve
-  const promise = new Promise(res => {
+  let reject
+  const promise = new Promise((res, rej) => {
     resolve = res
+    reject = rej
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
 function tokenFor(payload) {
@@ -56,6 +60,9 @@ describe('chat hydration guards', () => {
     values.clear()
     streamChatTurn.mockReset()
     streamDurableRun.mockReset()
+    agentApi.listSessions.mockReset()
+    agentApi.forkSession.mockReset()
+    agentApi.getAgents.mockReset()
     agentApi.getSessionMessages.mockReset()
     agentApi.getScheduledTasks.mockReset()
     agentApi.uploadChatAttachments.mockReset()
@@ -63,12 +70,18 @@ describe('chat hydration guards', () => {
     agentApi.setSessionMode.mockClear()
     agentApi.setSessionAgent.mockClear()
     useWorkspaceContextStore.getState().clear()
+    useChatStore.getState().setSessions([])
     useChatStore.setState({
       currentSessionId: null,
       sessionLoading: false,
       sessionReadOnly: false,
       viewingOwnerEmail: null,
       sessions: [],
+      sessionViewAll: false,
+      sessionsLoading: false,
+      sessionsError: null,
+      liveNeeded: false,
+      draftResetKey: 0,
       bubbleOrder: [],
       bubblesById: {},
       restoredDraft: null,
@@ -82,9 +95,216 @@ describe('chat hydration guards', () => {
       agentType: null,
       agentPicker: null,
       agentPickerFor: null,
+      agentPickerPrimaries: [],
       agentPickerLoaded: false,
       draftSelectionChosen: false,
     })
+  })
+
+  it('shares list reads and ignores a superseded snapshot after deletion', async () => {
+    const old = deferred()
+    const latest = deferred()
+    agentApi.listSessions
+      .mockReturnValueOnce(old.promise)
+      .mockReturnValueOnce(latest.promise)
+    const { refreshSessions } = useChatStore.getState()
+    const pending = refreshSessions()
+    expect(refreshSessions()).toBe(pending)
+    expect(agentApi.listSessions).toHaveBeenCalledOnce()
+    expect(useChatStore.getState().sessionsLoading).toBe(true)
+
+    const forced = refreshSessions({ force: true })
+    latest.resolve({ sessions: [{ id: 'kept' }], view_all: true })
+    await forced
+    old.resolve({ sessions: [{ id: 'deleted' }], view_all: false })
+    await pending
+    expect(useChatStore.getState()).toMatchObject({
+      sessions: [{ id: 'kept' }],
+      sessionViewAll: true,
+      sessionsLoading: false,
+      sessionsError: null,
+    })
+  })
+
+  it('lists a new turn once before it finishes, even if we switch away', async () => {
+    const old = deferred()
+    const turn = deferred()
+    const sessions = [{ id: 'new' }, { id: 'old' }]
+    agentApi.listSessions
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce({ sessions })
+    streamChatTurn.mockReturnValueOnce(turn.promise)
+    agentApi.getSessionMessages.mockResolvedValue({ messages: [] })
+    const { refreshSessions, sendMessage, switchSession } =
+      useChatStore.getState()
+    const stale = refreshSessions()
+    const sending = sendMessage('new conversation')
+    const { onOpen, onEvent, signal } = streamChatTurn.mock.calls[0][0]
+    onOpen({ sessionId: 'new', runId: 'run' })
+    onEvent({ type: 'system', subtype: 'init', session_id: 'new' })
+    expect(agentApi.listSessions).toHaveBeenCalledTimes(2)
+    expect(signal.aborted).toBe(false)
+    expect(agentApi.getSessionMessages).not.toHaveBeenCalled()
+    await switchSession('old')
+    old.resolve({ sessions: [{ id: 'old' }] })
+    turn.resolve({ sessionId: 'new' })
+    await Promise.all([stale, sending])
+    expect(useChatStore.getState()).toMatchObject({
+      sessions,
+      currentSessionId: 'old',
+    })
+  })
+
+  it('does not reuse a pre-fork list request for the new session', async () => {
+    useChatStore.setState({ currentSessionId: 'old' })
+    const old = deferred()
+    const sessions = [{ id: 'fork' }, { id: 'old' }]
+    agentApi.listSessions
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce({ sessions })
+    agentApi.forkSession.mockResolvedValue({ session_id: 'fork' })
+    agentApi.getSessionMessages.mockResolvedValue({ messages: [] })
+    const { refreshSessions, forkFrom } = useChatStore.getState()
+    const stale = refreshSessions()
+    const fork = forkFrom('message')
+    await Promise.resolve()
+    old.resolve({ sessions: [{ id: 'old' }] })
+    await Promise.all([stale, fork])
+    expect(useChatStore.getState()).toMatchObject({
+      sessions,
+      currentSessionId: 'fork',
+    })
+  })
+
+  it('retains the last good list and draft on error and clears errors on retry', async () => {
+    const draft = { id: 'draft', text: 'keep me' }
+    useChatStore.setState({
+      sessions: [{ id: 'A' }],
+      sessionViewAll: true,
+      restoredDraft: draft,
+    })
+    const old = deferred()
+    const next = deferred()
+    agentApi.listSessions
+      .mockReturnValueOnce(old.promise)
+      .mockReturnValueOnce(next.promise)
+    const { refreshSessions } = useChatStore.getState()
+    const pending = refreshSessions()
+    const forced = refreshSessions({ force: true })
+    old.reject(new Error('stale failure'))
+    await pending
+    expect(useChatStore.getState()).toMatchObject({
+      sessionsLoading: true,
+      sessionsError: null,
+    })
+    next.reject(new Error('offline'))
+    await forced
+    expect(useChatStore.getState()).toMatchObject({
+      sessions: [{ id: 'A' }],
+      sessionViewAll: true,
+      sessionsLoading: false,
+      sessionsError: 'offline',
+      restoredDraft: draft,
+      draftResetKey: 0,
+    })
+    const retry = refreshSessions()
+    expect(useChatStore.getState().sessionsError).toBeNull()
+    await retry
+    expect(useChatStore.getState().sessionViewAll).toBe(false)
+  })
+
+  it.each(['history', '404'])(
+    'ignores stale %s after A → B → A and shares the active load',
+    async stale => {
+      const first = deferred()
+      const second = deferred()
+      const last = deferred()
+      agentApi.getSessionMessages
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+        .mockReturnValueOnce(last.promise)
+      const { switchSession } = useChatStore.getState()
+      const a = switchSession('A')
+      const b = switchSession('B')
+      const latest = switchSession('A')
+      const duplicate = switchSession('A')
+      expect(agentApi.getSessionMessages).toHaveBeenCalledTimes(3)
+      second.resolve({ messages: [] })
+      await b
+      expect(useChatStore.getState().sessionLoading).toBe(true)
+      last.resolve({
+        messages: [{ id: 'new', type: 'user', content: 'latest' }],
+        mode: 'ask',
+      })
+      await Promise.all([latest, duplicate])
+      if (stale === '404') first.reject({ status: 404 })
+      else {
+        first.resolve({
+          messages: [],
+          mode: 'plan',
+          active_run: { run_id: 'old', status: 'running' },
+        })
+      }
+      await a
+      expect(useChatStore.getState()).toMatchObject({
+        currentSessionId: 'A',
+        bubbleOrder: ['new'],
+        sessionLoading: false,
+        agentMode: 'ask',
+        draftResetKey: 0,
+      })
+      expect(values.get('coding_agent_session_id')).toBe('A')
+      expect(streamDurableRun).not.toHaveBeenCalled()
+    },
+  )
+
+  it('resets a blank draft on new chat and invalidates pending hydration', async () => {
+    const history = deferred()
+    agentApi.getSessionMessages.mockReturnValueOnce(history.promise)
+    const { switchSession, clearSession } = useChatStore.getState()
+    const pending = switchSession('A')
+    clearSession()
+    expect(useChatStore.getState().draftResetKey).toBe(1)
+    useChatStore.setState({ restoredDraft: { id: 'draft', text: 'draft' } })
+    await switchSession(null)
+    history.resolve({ messages: [{ type: 'user', id: 'old', content: 'A' }] })
+    await pending
+    expect(useChatStore.getState()).toMatchObject({
+      currentSessionId: null,
+      sessionLoading: false,
+      restoredDraft: null,
+      draftResetKey: 2,
+      bubbleOrder: [],
+    })
+    expect(values.has('coding_agent_session_id')).toBe(false)
+  })
+
+  it('ignores detached turn metadata without resetting a new-session draft', async () => {
+    const turn = deferred()
+    streamChatTurn.mockReturnValueOnce(turn.promise)
+    agentApi.getSessionMessages.mockResolvedValueOnce({
+      messages: [],
+      mode: 'ask',
+    })
+    const sending = useChatStore.getState().sendMessage('first turn')
+    const { signal, onOpen } = streamChatTurn.mock.calls[0][0]
+    const draft = { id: 'draft', text: 'next message' }
+    useChatStore.setState({ restoredDraft: draft })
+    onOpen({ sessionId: 'A', runId: 'run-A' })
+    await useChatStore.getState().switchSession('A')
+    expect(useChatStore.getState().restoredDraft).toBe(draft)
+    expect(useChatStore.getState().draftResetKey).toBe(0)
+    expect(signal.aborted).toBe(false)
+    await useChatStore.getState().switchSession('B')
+    expect(signal.aborted).toBe(true)
+    turn.resolve({ sessionId: 'A', permissionMode: 'plan', agentType: 'old' })
+    await sending
+    expect(useChatStore.getState()).toMatchObject({
+      currentSessionId: 'B',
+      agentMode: 'ask',
+      agentType: null,
+    })
+    expect(values.get('coding_agent_session_id')).toBe('B')
   })
 
   it('does not submit while session hydration is active', async () => {
@@ -243,6 +463,120 @@ describe('chat hydration guards', () => {
     }
   })
 
+  it('waits for ownership on startup and invalidates late workspace restores on read-only navigation', async () => {
+    values.set(
+      'coding_agent_auth_token',
+      tokenFor({ sub: 'super@example.com', role: 'super' }),
+    )
+    const workspace = deferred()
+    const fetchWorkspace = vi.fn(() => workspace.promise)
+    vi.stubGlobal('fetch', fetchWorkspace)
+    const list = deferred()
+    agentApi.listSessions.mockReturnValueOnce(list.promise)
+    agentApi.getSessionMessages.mockResolvedValue({ messages: [], mode: 'ask' })
+    useWorkspaceContextStore.getState().apply({
+      environmentId: 'local',
+      cwd: '/keep',
+    })
+    useChatStore.setState({ currentSessionId: 'mine', sessionLoading: true })
+    try {
+      const { refreshSessions, switchSession } = useChatStore.getState()
+      const loading = refreshSessions()
+      const own = switchSession('mine')
+      expect(agentApi.listSessions).toHaveBeenCalledOnce()
+      expect(fetchWorkspace).not.toHaveBeenCalled()
+      list.resolve({
+        view_all: true,
+        sessions: [
+          { id: 'mine', ownerEmail: 'super@example.com' },
+          { id: 'foreign', ownerEmail: 'owner@example.com' },
+        ],
+      })
+      await loading
+      expect(fetchWorkspace).toHaveBeenCalledOnce()
+      await switchSession('foreign')
+      workspace.resolve({
+        ok: true,
+        json: async () => ({
+          workspace: { environmentId: 'local', cwd: '/stale' },
+        }),
+      })
+      await own
+      expect(fetchWorkspace).toHaveBeenCalledOnce()
+      expect(useWorkspaceContextStore.getState().cwd).toBe('/keep')
+      expect(useChatStore.getState()).toMatchObject({
+        currentSessionId: 'foreign',
+        sessionReadOnly: true,
+        viewingOwnerEmail: 'owner@example.com',
+        sessionLoading: false,
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(['own', 'foreign', 'leave'])(
+    'resolves missing ownership on retry without replaying history: %s',
+    async scenario => {
+      const email = 'super@example.com'
+      values.set(
+        'coding_agent_auth_token',
+        tokenFor({ sub: email, role: 'super' }),
+      )
+      const ownerEmail = scenario === 'foreign' ? 'other@example.com' : email
+      agentApi.listSessions
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ sessions: [] })
+        .mockResolvedValueOnce({ sessions: [{ id: 'A', ownerEmail }] })
+      agentApi.getSessionMessages.mockResolvedValue({
+        messages: [{ type: 'user', id: 'u', content: 'text' }],
+      })
+      agentApi.getScheduledTasks.mockResolvedValue({ tasks: [{ id: 'timer' }] })
+      const workspace = deferred()
+      const sync = vi.fn(() => workspace.promise)
+      const original = useWorkspaceContextStore.getState().syncFromSession
+      useWorkspaceContextStore.setState({ syncFromSession: sync })
+      try {
+        const { switchSession, refreshSessions, clearSession } =
+          useChatStore.getState()
+        await switchSession('A')
+        await refreshSessions()
+        expect(useChatStore.getState().sessionReadOnly).toBe(true)
+        expect(sync).not.toHaveBeenCalled()
+        const retry = refreshSessions()
+        await Promise.resolve()
+        expect(useChatStore.getState().sessionReadOnly).toBe(true)
+        if (scenario === 'leave') clearSession()
+        workspace.resolve({ environmentId: 'local', cwd: '/own' })
+        await retry
+        expect(agentApi.getSessionMessages).toHaveBeenCalledOnce()
+        if (scenario === 'leave') {
+          expect(sync).toHaveBeenCalledWith('A')
+          expect(useChatStore.getState()).toMatchObject({
+            currentSessionId: null,
+            liveNeeded: false,
+          })
+        } else if (scenario === 'foreign') {
+          expect(sync).not.toHaveBeenCalled()
+          expect(agentApi.getScheduledTasks).not.toHaveBeenCalled()
+          expect(useChatStore.getState()).toMatchObject({
+            viewingOwnerEmail: ownerEmail,
+            sessionReadOnly: true,
+          })
+        } else {
+          expect(sync).toHaveBeenCalledWith('A')
+          expect(useChatStore.getState()).toMatchObject({
+            bubbleOrder: ['u'],
+            sessionReadOnly: false,
+            liveNeeded: true,
+          })
+        }
+      } finally {
+        useWorkspaceContextStore.setState({ syncFromSession: original })
+      }
+    },
+  )
+
   it("loads another user's session read-only without restoring its workspace", async () => {
     values.set(
       'coding_agent_auth_token',
@@ -278,6 +612,14 @@ describe('chat hydration guards', () => {
 
       await state.sendMessage('must not mutate foreign session')
       expect(streamChatTurn).not.toHaveBeenCalled()
+      state.applyAgentPicker({
+        modes: ['plan'],
+        default: { mode: 'plan' },
+      })
+      state.setAgentMode('plan')
+      state.setAgentType(null)
+      expect(agentApi.setSessionMode).not.toHaveBeenCalled()
+      expect(agentApi.setSessionAgent).not.toHaveBeenCalled()
     } finally {
       useWorkspaceContextStore.setState({ syncFromSession: originalSync })
     }
@@ -604,6 +946,46 @@ describe('chat hydration guards', () => {
     default: { mode: 'plan', agentType: null },
   }
 
+  it('ignores a stale picker after unbinding and validates the draft on bind', async () => {
+    const previous = deferred()
+    const next = deferred()
+    agentApi.getAgents
+      .mockReturnValueOnce(previous.promise)
+      .mockReturnValueOnce(next.promise)
+    const { loadAgentPicker, cycleAgentMode } = useChatStore.getState()
+    const { profile } = useWorkspaceContextStore.getState()
+    useWorkspaceContextStore.setState({ profile: 'cloud' })
+    try {
+      const pending = loadAgentPicker({
+        environmentId: 'cloud:old',
+        cwd: '/old',
+      })
+      await loadAgentPicker(null)
+      cycleAgentMode()
+      previous.resolve({
+        picker: { modes: ['plan'], default: { mode: 'plan' } },
+      })
+      await pending
+      expect(useChatStore.getState()).toMatchObject({
+        agentMode: 'ask',
+        agentPickerFor: null,
+        agentPickerLoaded: true,
+      })
+      const bound = loadAgentPicker({ environmentId: 'cloud:new', cwd: '/new' })
+      cycleAgentMode()
+      expect(useChatStore.getState().agentMode).toBe('ask')
+      next.resolve({ picker: allModes })
+      await bound
+      expect(useChatStore.getState()).toMatchObject({
+        agentMode: 'ask',
+        agentPickerFor: 'cloud:new\u0000/new',
+        agentPickerLoaded: true,
+      })
+    } finally {
+      useWorkspaceContextStore.setState({ profile })
+    }
+  })
+
   it('starts an untouched new chat at the picker default', () => {
     useChatStore.getState().applyAgentPicker(allModes)
     expect(useChatStore.getState().agentMode).toBe('plan')
@@ -666,6 +1048,40 @@ describe('chat hydration guards', () => {
     await useChatStore.getState().switchSession('ask-session')
     expect(useChatStore.getState().agentMode).toBe('ask')
     expect(agentApi.setSessionMode).not.toHaveBeenCalled()
+  })
+
+  it('isolates old callbacks when revisiting the same durable run', async () => {
+    const prior = deferred()
+    const current = deferred()
+    streamDurableRun
+      .mockReturnValueOnce(prior.promise)
+      .mockReturnValueOnce(current.promise)
+    agentApi.getSessionMessages.mockImplementation(async id => ({
+      messages: [],
+      active_run: id === 'A' ? { run_id: 'run', status: 'running' } : null,
+    }))
+    const { switchSession } = useChatStore.getState()
+    await switchSession('A')
+    const [old] = streamDurableRun.mock.calls[0]
+    await switchSession('B')
+    await switchSession('A')
+    expect(old.signal.aborted).toBe(true)
+    old.onReconnecting()
+    old.onEvent({ type: 'system', subtype: 'init', session_id: 'stale' })
+    prior.resolve()
+    await prior.promise
+    expect(useChatStore.getState()).toMatchObject({
+      currentSessionId: 'A',
+      currentRunId: 'run',
+      runConnectionStatus: 'connected',
+      isStreaming: true,
+    })
+    const [latest] = streamDurableRun.mock.calls[1]
+    latest.onReconnecting()
+    expect(useChatStore.getState().runConnectionStatus).toBe('reconnecting')
+    current.resolve()
+    await current.promise
+    expect(useChatStore.getState().isStreaming).toBe(false)
   })
 
   it('hydrates the transcript then resumes an active run after checkpoint_seq', async () => {

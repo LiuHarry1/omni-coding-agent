@@ -5,7 +5,7 @@
  * would teach the model to repeat an invalid call on subsequent turns.
  *
  * When Read results are cleared, matching entries are dropped from
- * `readFileState` so file_unchanged dedup cannot stub against cleared content.
+ * `readFileState` so cleared text is no longer treated as visible to the model.
  */
 import * as fs from 'fs'
 import * as path from 'path'

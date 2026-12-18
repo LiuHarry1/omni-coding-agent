@@ -51,8 +51,29 @@ describe('model-facing Read pages', () => {
         signal,
         room,
       )
-    return { read, snapshot: () => toolFileState(context).get(file) }
+    return { file, read, snapshot: () => toolFileState(context).get(file) }
   }
+
+  it('returns fresh text for repeated whole and ranged Reads even at the same mtime', async () => {
+    const { file, read, snapshot } = setup('first\nsecond')
+    fs.utimesSync(file, 100, 100)
+    const whole = await read()
+    expect(whole.result).toContain('second')
+    expect((await read()).result).toBe(whole.result)
+
+    const range = { offset: 1, limit: 1 }
+    const first = await read(range)
+    expect(first.result).toContain('first')
+    expect(first.result).not.toContain('second')
+    expect((await read(range)).result).toBe(first.result)
+
+    fs.writeFileSync(file, 'fresh\nsecond')
+    fs.utimesSync(file, 100, 100)
+    expect((await read(range)).result).toContain('fresh')
+    expect(snapshot()).toMatchObject({ content: 'fresh', offset: 1, limit: 1 })
+    expect((await read()).result).toContain('second')
+    expect(snapshot()?.content).toBe('fresh\nsecond')
+  })
 
   it('returns 3001 short lines, including explicitly requested ranges over 2000', async () => {
     const { read } = setup('x\n'.repeat(3000) + 'END')
@@ -91,9 +112,9 @@ describe('model-facing Read pages', () => {
       (await read({ allow_large: true }, new ReadBudget(80_000))).result,
     ).toContain('lines 1-1401')
     expect(snapshot()?.content).toBe(text)
-    expect((await read()).toolUseResult).toMatchObject({
-      type: 'file_unchanged',
-    })
+    // A previous allow_large request must not bypass the current read budget.
+    expect((await read()).result).toBe(first.result)
+    expect(snapshot()?.isPartialView).toBe(true)
   })
 
   it('does not split a surrogate pair or suggest skipping an unfinished line', async () => {

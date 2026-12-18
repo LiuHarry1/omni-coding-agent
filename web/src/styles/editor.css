@@ -228,6 +228,12 @@
   flex-shrink: 0;
   min-height: 24px;
 }
+.editor-statusbar-details {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .editor-statusbar-sep { opacity: 0.4; }
 .editor-statusbar-warn { color: var(--orange); }
 .editor-statusbar-spacer { flex: 1; }

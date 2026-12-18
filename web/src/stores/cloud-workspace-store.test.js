@@ -123,6 +123,9 @@ describe('cloud workspace context alignment', () => {
     await useCloudWorkspaceStore.getState().remove('one')
 
     expect(chatState.clearSession).toHaveBeenCalledOnce()
+    expect(chatState.refreshSessions).toHaveBeenCalledExactlyOnceWith({
+      force: true,
+    })
     expect(useCloudWorkspaceStore.getState().currentId).toBe('two')
     expect(useWorkspaceContextStore.getState().handle).toEqual({
       environmentId: 'cloud:two',

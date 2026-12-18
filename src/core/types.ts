@@ -776,7 +776,7 @@ export interface Session {
   ownerEmail?: string
   /** Tool names discovered via `tool_search` �?activated in subsequent turns. */
   discoveredTools?: Set<string>
-  /** Tracks files read for @-mention dedup + Read tool_unchanged (mtime-based). */
+  /** File snapshots for @-mention deduplication and Edit/Write validation. */
   readFileState?: import('../utils/read/types.js').ReadFileState
   /**
    * The main agent's open todo list, kept by TodoWrite. Empty once every item
@@ -840,6 +840,8 @@ export interface SessionInfo {
   agentType?: string | null
   /** Present when SSO mode records session ownership (shown to super users). */
   ownerEmail?: string
+  /** Confirmed cloud binding only; never expose the workspace path. */
+  cloudWorkspaceId?: string
 }
 
 // ── Server ──────────────────────────────────────

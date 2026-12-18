@@ -1,6 +1,6 @@
 @import './base.css';
 @import './header.css';
-@import './session-switcher.css';
+@import './session-sidebar.css';
 @import './chat.css';
 @import './tools/index.css';
 @import './bg-terminals.css';
@@ -13,3 +13,4 @@
 @import './workspace-hub.css';
 @import './file-tree.css';
 @import './editor.css';
+@import './desktop-chrome.css';

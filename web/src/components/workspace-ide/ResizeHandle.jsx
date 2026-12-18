@@ -1,67 +1,66 @@
 import { useEffect, useRef } from 'react'
 
 /**
- * Vertical drag bar for resizing panels.
- *
- * - mode "absolute" (default): onResize(clientX) — used for the IDE's right
- *   edge (width = distance from viewport left).
- * - mode "delta": onResize(startSize + deltaX) — used between tree/editor.
- *
- * While dragging, window-level mousemove/mouseup keep the drag smooth when
- * the cursor leaves the handle; a page-wide class locks col-resize + blocks
- * text selection. Movement is RAF-throttled.
+ * Resize from the visible width, not the saved preference: either the dock
+ * limit or the tree's CSS max-width may already be constraining the panel.
+ * Calling onResize without a width restores the corresponding default.
  */
 export default function ResizeHandle({
   onResize,
-  onReset,
-  mode = 'absolute',
-  getSize,
+  targetRef,
+  edge = 'right',
   className = 'workspace-ide-resize',
 }) {
-  const dragging = useRef(false)
-  const rafId = useRef(0)
-  const latestX = useRef(0)
-  const startX = useRef(0)
-  const startSize = useRef(0)
-
-  useEffect(() => () => cancelAnimationFrame(rafId.current), [])
+  const stopDrag = useRef(null)
+  useEffect(() => () => stopDrag.current?.(), [])
 
   const handleMouseDown = e => {
+    if (e.button !== 0) return
     e.preventDefault()
-    dragging.current = true
+    stopDrag.current?.()
+    const target = targetRef.current
+    let previousX = e.clientX
+    let latestX = previousX
+    let frame = null
     document.body.classList.add('is-resizing-ide')
-    startX.current = e.clientX
-    startSize.current = getSize?.() ?? 0
 
-    const onMove = ev => {
-      latestX.current = ev.clientX
-      if (rafId.current) return
-      rafId.current = requestAnimationFrame(() => {
-        rafId.current = 0
-        if (!dragging.current) return
-        if (mode === 'delta') {
-          onResize(startSize.current + (latestX.current - startX.current))
-        } else {
-          onResize(latestX.current)
-        }
-      })
+    const applyDelta = () => {
+      frame = null
+      const delta = latestX - previousX
+      previousX = latestX
+      if (!delta) return
+      // Rebase each frame so reversing direction at a bound works immediately.
+      const width = target.getBoundingClientRect().width
+      onResize(width + (edge === 'left' ? -delta : delta))
     }
-    const onUp = () => {
-      dragging.current = false
+    const onMove = ev => {
+      latestX = ev.clientX
+      if (frame === null) frame = requestAnimationFrame(applyDelta)
+    }
+    const cleanup = () => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      stopDrag.current = null
       document.body.classList.remove('is-resizing-ide')
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
+      window.removeEventListener('blur', cleanup)
+    }
+    const onUp = () => {
+      cleanup()
+      if (frame !== null) applyDelta()
     }
 
+    stopDrag.current = cleanup
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
+    window.addEventListener('blur', cleanup)
   }
 
   return (
     <div
       className={className}
       onMouseDown={handleMouseDown}
-      onDoubleClick={onReset}
+      onDoubleClick={() => onResize()}
       title='Drag to resize · double-click to reset'
       role='separator'
       aria-orientation='vertical'

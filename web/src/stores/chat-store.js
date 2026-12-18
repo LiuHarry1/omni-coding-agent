@@ -9,6 +9,7 @@
 import { create } from 'zustand'
 import { agentApi } from '../lib/api/agent.js'
 import { getUser, isSuperUser } from '../lib/auth.js'
+import { confirmNavigation } from './confirm-navigation.js'
 import {
   setWorkspaceSwitchGuard,
   useWorkspaceContextStore,
@@ -55,6 +56,24 @@ function workspaceSnapshot() {
   }
 }
 
+function sessionAccess(session, user) {
+  const owner = session?.ownerEmail
+  const readOnly =
+    isSuperUser(user) && (!session || Boolean(owner && owner !== user.email))
+  return {
+    sessionReadOnly: readOnly,
+    viewingOwnerEmail: readOnly ? (owner ?? null) : null,
+  }
+}
+
+async function restoreSessionContext(id) {
+  const [scheduled] = await Promise.all([
+    agentApi.getScheduledTasks(id).catch(() => null),
+    useWorkspaceContextStore.getState().syncFromSession(id),
+  ])
+  return Array.isArray(scheduled?.tasks) && scheduled.tasks.length > 0
+}
+
 function syncSessionPickerSelection(get, { mode, agentType }) {
   const { currentSessionId } = get()
   if (!currentSessionId) return
@@ -98,7 +117,8 @@ function pickerKey(handle) {
  * the allowlist, and sync the live session when there is one.
  */
 function snapSelectionToPicker(set, get, picker) {
-  const { agentMode, agentType } = get()
+  const { agentMode, agentType, sessionReadOnly, sessionLoading } = get()
+  if (sessionReadOnly || sessionLoading) return
   if (
     isModeAllowedByPicker(picker, agentMode) &&
     isAgentTypeAllowedByPicker(picker, agentType)
@@ -120,6 +140,56 @@ localStorage.removeItem('coding_agent_type')
 
 export const useChatStore = create((set, get) => {
   const mutators = createAssistantMutators(set, get)
+  let sessionsRequest = null
+  let navigation = null
+  let pickerRequest = 0
+
+  const detachTurn = () => {
+    get().abortController?.abort()
+    // Buffered text and tool updates belong to the outgoing transcript.
+    mutators._flushStreamBatch()
+  }
+
+  // The id alone cannot distinguish two visits to A in A → B → A.
+  const navigate = hydrate => async id => {
+    if (!id) {
+      get().clearSession()
+      return
+    }
+    if (get().currentSessionId === id) {
+      // A new turn learns its id without needing to replay its transcript.
+      if (get().isStreaming) return
+      if (get().sessionLoading && navigation?.id === id) {
+        return navigation.pending
+      }
+    }
+    const visit = { id }
+    navigation = visit
+    detachTurn()
+    const isCurrent = () =>
+      navigation === visit && get().currentSessionId === id
+    visit.pending = hydrate(id, isCurrent)
+    return visit.pending
+  }
+
+  // A failed startup list read leaves the transcript available read-only.
+  // Restore just the missing context, without replaying or detaching a live run.
+  const resolvePendingOwner = async () => {
+    const visit = navigation
+    if (!visit?.ownerPending || get().currentSessionId !== visit.id) return
+    const session = get().sessions.find(row => row.id === visit.id)
+    if (!session) return
+    visit.ownerPending = false
+    const access = sessionAccess(session, getUser())
+    if (access.sessionReadOnly) {
+      set(access)
+      return
+    }
+    const liveNeeded = await restoreSessionContext(visit.id)
+    if (navigation === visit && get().currentSessionId === visit.id) {
+      set({ ...access, liveNeeded })
+    }
+  }
 
   const handleSse = data => {
     const seq = Number.parseInt(data?.__eventId ?? '', 10)
@@ -132,6 +202,11 @@ export const useChatStore = create((set, get) => {
   return {
     // ── Sessions ────────────────────────────────
     sessions: [],
+    sessionViewAll: false,
+    sessionsLoading: false,
+    sessionsError: null,
+    // A deliberate new chat can reset the composer even when both ids are null.
+    draftResetKey: 0,
     currentSessionId: localStorage.getItem('coding_agent_session_id') || null,
     sessionLoading: Boolean(localStorage.getItem('coding_agent_session_id')),
     sessionReadOnly: false,
@@ -227,10 +302,26 @@ export const useChatStore = create((set, get) => {
     /** Fetch GET /agents and populate picker + ModePicker rows. */
     loadAgentPicker: async workspace => {
       const target = workspace || workspaceSnapshot().handle
-      if (!target?.environmentId || !target?.cwd) return
+      const request = ++pickerRequest
+      if (!target?.environmentId || !target?.cwd) {
+        // Cloud can create its first workspace on send. Drop the previous
+        // workspace's specialists and invalidate any outstanding picker load.
+        const draft =
+          useWorkspaceContextStore.getState().profile === 'cloud' &&
+          !get().currentSessionId
+        set({
+          agentPicker: null,
+          agentPickerFor: null,
+          agentPickerPrimaries: [],
+          agentPickerLoaded: draft,
+          ...(draft && { agentType: null }),
+        })
+        return
+      }
       set({ agentPickerLoaded: false })
       try {
         const data = await agentApi.getAgents(target)
+        if (request !== pickerRequest) return
         const picker = data?.picker
         const modes = Array.isArray(picker?.modes)
           ? picker.modes
@@ -252,6 +343,7 @@ export const useChatStore = create((set, get) => {
           agentPickerLoaded: true,
         })
       } catch {
+        if (request !== pickerRequest) return
         set({
           agentPicker: {
             modes: ['agent', 'ask', 'plan'],
@@ -266,6 +358,7 @@ export const useChatStore = create((set, get) => {
     },
 
     setAgentMode: mode => {
+      if (get().sessionReadOnly) return
       const picker = get().agentPicker
       if (picker && !isModeAllowedByPicker(picker, mode)) return
       if (!get().currentSessionId) set({ draftSelectionChosen: true })
@@ -321,6 +414,7 @@ export const useChatStore = create((set, get) => {
     },
 
     setAgentType: agentType => {
+      if (get().sessionReadOnly) return
       const next = agentType || null
       const picker = get().agentPicker
       if (picker && !isAgentTypeAllowedByPicker(picker, next)) return
@@ -344,6 +438,7 @@ export const useChatStore = create((set, get) => {
     },
 
     cycleAgentMode: () => {
+      if (!get().agentPickerLoaded) return
       const picker = get().agentPicker
       const order =
         picker?.modes?.length > 0
@@ -458,12 +553,19 @@ export const useChatStore = create((set, get) => {
     },
 
     setSessionId: id => {
+      if (id === get().currentSessionId) return
       if (id) localStorage.setItem('coding_agent_session_id', id)
       else localStorage.removeItem('coding_agent_session_id')
       set({ currentSessionId: id })
+      // Upload, stream headers and init can all announce the same new id.
+      // The user can leave before the turn-end refresh ever runs.
+      if (id) void get().refreshSessions({ force: true })
     },
 
-    setSessions: sessions => set({ sessions }),
+    setSessions: sessions => {
+      sessionsRequest = null
+      set({ sessions, sessionsLoading: false, sessionsError: null })
+    },
 
     setLiveNeeded: liveNeeded => set({ liveNeeded: Boolean(liveNeeded) }),
 
@@ -471,13 +573,36 @@ export const useChatStore = create((set, get) => {
       if (!get().backgroundLiveNeeded) set({ backgroundLiveNeeded: true })
     },
 
-    refreshSessions: async () => {
-      try {
-        const data = await agentApi.listSessions()
-        set({ sessions: data.sessions || [] })
-      } catch {
-        /* list is best-effort */
-      }
+    // Share concurrent reads. After a mutation, force a fresh snapshot even
+    // if a read started before the change is still outstanding.
+    refreshSessions: ({ force = false } = {}) => {
+      if (sessionsRequest && !force) return sessionsRequest
+      const request = agentApi.listSessions().then(
+        data => {
+          if (sessionsRequest !== request) return
+          sessionsRequest = null
+          set({
+            sessions: Array.isArray(data?.sessions) ? data.sessions : [],
+            sessionViewAll: Boolean(data?.view_all),
+            sessionsLoading: false,
+            sessionsError: null,
+          })
+          if (navigation?.ownerPending) return resolvePendingOwner()
+        },
+        err => {
+          if (sessionsRequest !== request) return
+          sessionsRequest = null
+          set({
+            sessionsLoading: false,
+            sessionsError: String(
+              err?.message || err || 'Failed to load sessions',
+            ),
+          })
+        },
+      )
+      sessionsRequest = request
+      set({ sessionsLoading: true, sessionsError: null })
+      return request
     },
 
     /**
@@ -487,7 +612,12 @@ export const useChatStore = create((set, get) => {
      */
     connectSessionLive: sessionId => {
       const abortController = new AbortController()
+      const subscription = navigation
       let stopped = false
+      const isCurrent = () =>
+        !stopped &&
+        navigation === subscription &&
+        get().currentSessionId === sessionId
 
       // The server runs one turn per session at a time, so a live event that
       // arrives while a turn this client sent is still on screen belongs to
@@ -502,13 +632,13 @@ export const useChatStore = create((set, get) => {
           data.type === 'system' &&
           (data.subtype === 'scheduled_turn' || data.subtype === 'queued_turn')
         ) {
-          void get().refreshSessions()
+          void get().refreshSessions({ force: true })
         }
         if (data.type === 'result') settleScheduledTurn()
       }
       const drainHeld = () => {
         drainTimer = null
-        if (stopped || get().currentSessionId !== sessionId) {
+        if (!isCurrent()) {
           held.length = 0
           return
         }
@@ -539,18 +669,18 @@ export const useChatStore = create((set, get) => {
           ...planPatch,
         })
         refreshIdeAfterAgentTurn()
-        void get().refreshSessions()
+        void get().refreshSessions({ force: true })
       }
 
       const run = async () => {
         let delay = 1000
-        while (!stopped && !abortController.signal.aborted) {
+        while (isCurrent() && !abortController.signal.aborted) {
           try {
             await streamSessionLive({
               sessionId,
               signal: abortController.signal,
               onEvent: data => {
-                if (stopped || get().currentSessionId !== sessionId) return
+                if (!isCurrent()) return
                 if (data.type === 'keep_alive') return
                 if (held.length > 0 || ownTurnOnScreen()) {
                   held.push(data)
@@ -579,34 +709,27 @@ export const useChatStore = create((set, get) => {
       }
     },
 
-    switchSession: async id => {
-      if (!id) {
-        get().abortController?.abort()
-        get().clearSession()
-        return
-      }
-      // A new chat learns its id while the turn is already on screen. Reloading
-      // here aborts that turn and drops the optimistic user bubble; the stream
-      // replay only has assistant events, so the user's message never returns.
-      if (get().isStreaming && get().currentSessionId === id) return
-      get().abortController?.abort()
-      const selectedSession = get().sessions.find(session => session.id === id)
+    switchSession: navigate(async (id, isCurrent) => {
+      const findSession = () =>
+        get().sessions.find(session => session.id === id)
       const me = getUser()
-      const readOnly = Boolean(
-        selectedSession?.ownerEmail &&
-        isSuperUser(me) &&
-        selectedSession.ownerEmail !== me?.email,
-      )
+      const superUser = isSuperUser(me)
+      let selectedSession = findSession()
+      const initialAccess = sessionAccess(selectedSession, me)
+      if (initialAccess.sessionReadOnly && get().currentSessionId) {
+        // Invalidate the previous workspace request without adopting this one.
+        void useWorkspaceContextStore.getState().syncFromSession(null)
+      }
       localStorage.setItem('coding_agent_session_id', id)
       set({
         currentSessionId: id,
-        sessionReadOnly: readOnly,
-        viewingOwnerEmail: readOnly ? selectedSession.ownerEmail : null,
+        ...initialAccess,
         ...emptyTranscript(),
         notice: null,
         todos: [],
         queuedMessages: [],
-        restoredDraft: null,
+        restoredDraft:
+          get().currentSessionId === id ? get().restoredDraft : null,
         backgroundLiveNeeded: false,
         sessionLoading: true,
         isAwaitingInteraction: false,
@@ -623,23 +746,25 @@ export const useChatStore = create((set, get) => {
         planState: { status: 'idle', content: '', filePath: null },
       })
       try {
-        let data
-        let scheduled = { tasks: [] }
-        if (readOnly) {
-          data = await agentApi.getSessionMessages(id)
-        } else {
-          ;[data, scheduled] = await Promise.all([
-            agentApi.getSessionMessages(id),
-            agentApi.getScheduledTasks(id).catch(() => ({ tasks: [] })),
-            useWorkspaceContextStore.getState().syncFromSession(id),
-          ])
+        // At startup the persisted id can precede /sessions. Do not adopt a
+        // foreign workspace or enable writes before we know the owner.
+        if (superUser && !selectedSession) {
+          await get().refreshSessions()
+          // A forced refresh may have superseded the original read.
+          while (isCurrent() && sessionsRequest) await sessionsRequest
+          if (!isCurrent()) return
+          selectedSession = findSession()
+          set(sessionAccess(selectedSession, me))
         }
-        if (get().currentSessionId !== id) return
+        const [data, liveNeeded] = await Promise.all([
+          agentApi.getSessionMessages(id),
+          get().sessionReadOnly ? false : restoreSessionContext(id),
+        ])
+        if (!isCurrent()) return
         const msgs = sanitizeMessagesForUi(
           (data.messages || []).map(m => (m.id ? m : { ...m, id: newId() })),
         )
         const next = messagesToBubbles(msgs)
-        const tasks = Array.isArray(scheduled?.tasks) ? scheduled.tasks : []
         const activeRun = data.active_run
         const isActiveRun =
           activeRun &&
@@ -666,7 +791,7 @@ export const useChatStore = create((set, get) => {
           currentRunId: isActiveRun ? activeRun.run_id : null,
           lastRunSeq: isActiveRun ? activeRun.checkpoint_seq || 0 : 0,
           runConnectionStatus: isActiveRun ? 'connected' : 'idle',
-          liveNeeded: tasks.length > 0,
+          liveNeeded,
         })
         // A picker loaded for another workspace would snap (and sync) against
         // the wrong allowlist; the pending reload validates via applyAgentPicker.
@@ -681,6 +806,10 @@ export const useChatStore = create((set, get) => {
         }
         if (isActiveRun && runAbortController) {
           get()._setThinking()
+          const ownsRun = () =>
+            isCurrent() &&
+            get().currentRunId === activeRun.run_id &&
+            get().abortController === runAbortController
           void (async () => {
             try {
               await streamDurableRun({
@@ -688,16 +817,13 @@ export const useChatStore = create((set, get) => {
                 afterSeq: activeRun.checkpoint_seq || 0,
                 signal: runAbortController.signal,
                 onEvent: data => {
-                  if (
-                    get().currentSessionId === id &&
-                    get().abortController === runAbortController
-                  ) {
+                  if (ownsRun()) {
                     set({ runConnectionStatus: 'connected' })
                     handleSse(data)
                   }
                 },
                 onReconnecting: () => {
-                  if (get().currentRunId === activeRun.run_id) {
+                  if (ownsRun()) {
                     set({ runConnectionStatus: 'reconnecting' })
                   }
                 },
@@ -707,11 +833,7 @@ export const useChatStore = create((set, get) => {
                 console.warn('[chat] durable run reconnect failed', err)
               }
             } finally {
-              if (
-                get().currentSessionId === id &&
-                get().currentRunId === activeRun.run_id &&
-                get().abortController === runAbortController
-              ) {
+              if (ownsRun()) {
                 get()._finalizeAssistant()
                 set({
                   isStreaming: false,
@@ -725,13 +847,18 @@ export const useChatStore = create((set, get) => {
                   activeTurnId: null,
                 })
                 refreshIdeAfterAgentTurn()
-                void get().refreshSessions()
+                void get().refreshSessions({ force: true })
               }
             }
           })()
         }
+        if (superUser && !selectedSession && isCurrent()) {
+          navigation.ownerPending = true
+          // A retry may have finished while the transcript was loading.
+          await resolvePendingOwner()
+        }
       } catch (err) {
-        if (get().currentSessionId !== id) return
+        if (!isCurrent()) return
         if (
           err.status === 404 ||
           String(err.message).includes('Session not found')
@@ -742,15 +869,17 @@ export const useChatStore = create((set, get) => {
           set({ sessionLoading: false })
         }
       }
-    },
+    }),
 
     clearSession: () => {
-      get().abortController?.abort()
+      navigation = null
+      detachTurn()
       void useWorkspaceContextStore.getState().syncFromSession(null)
       localStorage.removeItem('coding_agent_session_id')
       set({
         ...pickerDefaultSelection(get().agentPicker),
         draftSelectionChosen: false,
+        draftResetKey: get().draftResetKey + 1,
         currentSessionId: null,
         sessionReadOnly: false,
         viewingOwnerEmail: null,
@@ -1077,7 +1206,7 @@ export const useChatStore = create((set, get) => {
           },
         })
 
-        if (meta === null) return
+        if (meta === null || !ownsTurn()) return
 
         if (meta.sessionId) get().setSessionId(meta.sessionId)
         if (
@@ -1126,7 +1255,7 @@ export const useChatStore = create((set, get) => {
         ...planPatch,
       })
       refreshIdeAfterAgentTurn()
-      void get().refreshSessions()
+      void get().refreshSessions({ force: true })
     },
 
     /** @deprecated Prefer applySseEvent via stream; kept for tests / harness. */
@@ -1148,7 +1277,8 @@ useChatStore.subscribe((state, prev) => {
 setWorkspaceSwitchGuard(() => {
   const chat = useChatStore.getState()
   if (chat.isStreaming || chat.sessionLoading) return false
-  if (chat.bubbleOrder.length > 0) chat.clearSession()
+  if (!confirmNavigation(chat)) return false
+  if (chat.currentSessionId || chat.bubbleOrder.length > 0) chat.clearSession()
   return true
 })
 

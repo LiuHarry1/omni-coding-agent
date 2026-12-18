@@ -9,7 +9,7 @@ const baseCss = read('./base.css')
 const chatCss = read('./chat.css')
 const headerCss = read('./header.css')
 const inputCss = read('./input.css')
-const sessionCss = read('./session-switcher.css')
+const sessionCss = read('./session-sidebar.css')
 const welcomeSource = read('../components/WelcomeScreen.jsx')
 
 describe('core UI polish', () => {
@@ -30,7 +30,7 @@ describe('core UI polish', () => {
       /\.composer-btn--send:disabled\s*\{[\s\S]*background:\s*var\(--bg-tertiary\);[\s\S]*opacity:\s*1;/,
     )
     expect(sessionCss).toMatch(
-      /\.session-icon-count\s*\{[\s\S]*background:\s*var\(--bg-tertiary\);[\s\S]*color:\s*var\(--text-secondary\);/,
+      /\.session-group small\s*\{[\s\S]*background:\s*var\(--bg-tertiary\);[\s\S]*color:\s*var\(--text-secondary\);/,
     )
   })
 

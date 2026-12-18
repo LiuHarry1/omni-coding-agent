@@ -453,16 +453,16 @@ function syncDesktopFullscreenClass() {
   mainWindow.webContents.executeJavaScript(script).catch(() => {})
 }
 
-/** Window-control colors per app theme; `color` is the header's --bg-primary. */
+/** Match the desktop title bar's --bg-secondary, leaving its bottom border visible. */
 const TITLE_BAR_OVERLAY = {
-  dark: { color: '#0d1117', symbolColor: '#e6edf3' },
-  light: { color: '#ffffff', symbolColor: '#1f2328' },
+  dark: { color: '#161b22', symbolColor: '#e6edf3', height: 31 },
+  light: { color: '#f6f8fa', symbolColor: '#1f2328', height: 31 },
 }
 
 function createWindow(kind = 'app', reason = '') {
   const login = kind === 'login'
   const mac = process.platform === 'darwin'
-  const win = process.platform === 'win32'
+  const overlay = process.platform === 'win32' || process.platform === 'linux'
   const previous = mainWindow
   windowKind = kind
   mainWindow = new BrowserWindow({
@@ -476,15 +476,14 @@ function createWindow(kind = 'app', reason = '') {
     ...(mac && !login
       ? {
           titleBarStyle: 'hidden',
-          // Center the traffic lights in the 48px app header.
-          trafficLightPosition: { x: 16, y: 17 },
+          // Center the traffic lights in the 32px desktop title bar.
+          trafficLightPosition: { x: 16, y: 9 },
         }
       : {}),
-    ...(win && !login
+    ...(overlay && !login
       ? {
           titleBarStyle: 'hidden',
-          // 47px keeps the header's 1px bottom border visible.
-          titleBarOverlay: { ...TITLE_BAR_OVERLAY.dark, height: 47 },
+          titleBarOverlay: TITLE_BAR_OVERLAY.dark,
         }
       : {}),
     webPreferences: {
@@ -498,8 +497,7 @@ function createWindow(kind = 'app', reason = '') {
   const winRef = mainWindow
   previous?.destroy()
 
-  // The header is the title bar; the default File/Edit/View/Window menu
-  // would sit on top of it (and bind Ctrl+W to closing the app).
+  // Keep the native menu and its Ctrl+W shortcut out of the app window.
   if (!mac) mainWindow.removeMenu()
 
   if (mac && !login) {
@@ -747,7 +745,12 @@ ipcMain.handle('get-agent-url', event => {
 })
 
 ipcMain.handle('set-title-bar-theme', (_event, theme) => {
-  if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed())
+  if (
+    !['win32', 'linux'].includes(process.platform) ||
+    windowKind !== 'app' ||
+    !mainWindow ||
+    mainWindow.isDestroyed()
+  )
     return
   mainWindow.setTitleBarOverlay(
     TITLE_BAR_OVERLAY[theme === 'light' ? 'light' : 'dark'],

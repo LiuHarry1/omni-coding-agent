@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useChatStore } from './stores/chat-store.js'
 import { useWorkspaceIdeStore } from './stores/workspace-ide-store.js'
 import { useWorkspaceContextStore } from './stores/workspace-context-store.js'
@@ -8,27 +8,27 @@ import { setKnownMcpServers } from './lib/tool-kind.js'
 import { isHome } from './lib/home.js'
 import { ChatActionsProvider } from './lib/chat-actions.jsx'
 import Header from './components/Header.jsx'
+import ExtensionsHub from './components/extensions/ExtensionsHub.jsx'
 import BrowserLockBar from './components/BrowserLockBar.jsx'
 import ChatView from './components/ChatView.jsx'
 import { HomeStart } from './components/WelcomeScreen.jsx'
 import BackgroundTerminals from './components/BackgroundTerminals.jsx'
 import InputArea from './components/InputArea.jsx'
-import WorkspaceIDE from './components/workspace-ide/index.js'
 import SubagentTabsStage from './components/SubagentTabs.jsx'
 
 export default function App() {
+  const [extensionsOpen, setExtensionsOpen] = useState(false)
+  const openExtensions = () => setExtensionsOpen(true)
   const theme = useChatStore(s => s.theme)
   const syncHljs = useChatStore(s => s.syncHljs)
   const currentSessionId = useChatStore(s => s.currentSessionId)
   const liveNeeded = useChatStore(s => s.liveNeeded || s.backgroundLiveNeeded)
-  const switchSession = useChatStore(s => s.switchSession)
   const home = useChatStore(isHome)
   const connectSessionLive = useChatStore(s => s.connectSessionLive)
   const workspace = useWorkspaceContextStore(s => s.cwd)
   const workspaceEnvId = useWorkspaceContextStore(
     s => s.handle?.environmentId || 'local',
   )
-  const workspaceIdeOpen = useWorkspaceIdeStore(s => s.open)
   const setIdeRootPath = useWorkspaceIdeStore(s => s.setRootPath)
   const loadCapabilities = useCapabilitiesStore(s => s.load)
   const reloadCapabilities = useCapabilitiesStore(s => s.reload)
@@ -47,8 +47,15 @@ export default function App() {
   }, [theme, syncHljs])
 
   useEffect(() => {
-    if (capabilitiesReady && currentSessionId) switchSession(currentSessionId)
-  }, [capabilitiesReady, currentSessionId, switchSession])
+    if (!capabilitiesReady) return
+    const chat = useChatStore.getState()
+    void chat.refreshSessions()
+    // Only hydrate the persisted selection. Other navigation already loads it,
+    // and learning a new session id during a turn must not trigger a replay.
+    if (chat.currentSessionId && chat.sessionLoading) {
+      void chat.switchSession(chat.currentSessionId)
+    }
+  }, [capabilitiesReady])
 
   useEffect(() => {
     if (!capabilitiesReady || !currentSessionId || !liveNeeded) return
@@ -139,27 +146,26 @@ export default function App() {
 
   return (
     <div className={`app ${theme}`} data-theme={theme}>
-      <WorkspaceIDE />
-      <div
-        className={[
-          'main-panel',
-          workspaceIdeOpen && 'with-ide',
-          home && 'main-panel--home',
-        ]
-          .filter(Boolean)
-          .join(' ')}
-      >
-        <Header />
-        <BrowserLockBar />
-        <ChatActionsProvider>
-          <SubagentTabsStage>
-            <ChatView />
-          </SubagentTabsStage>
-          <BackgroundTerminals />
-          <InputArea />
-          {home && <HomeStart />}
-        </ChatActionsProvider>
-      </div>
+      <Header onOpenExtensions={openExtensions}>
+        <main className={`main-panel${home ? ' main-panel--home' : ''}`}>
+          <BrowserLockBar />
+          <ChatActionsProvider>
+            <SubagentTabsStage>
+              <ChatView />
+            </SubagentTabsStage>
+            <BackgroundTerminals />
+            <InputArea />
+            {home && <HomeStart onOpenExtensions={openExtensions} />}
+          </ChatActionsProvider>
+        </main>
+      </Header>
+      {extensionsOpen && (
+        <ExtensionsHub
+          open
+          initialSection='skills'
+          onClose={() => setExtensionsOpen(false)}
+        />
+      )}
     </div>
   )
 }

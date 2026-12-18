@@ -9,12 +9,12 @@ import { noopWireEmitter } from '../../core/wire-emitter.js'
 import { createSession, forgetSession } from '../../session/store.js'
 import { definition as readTool } from '../../tools/FileReadTool/FileReadTool.js'
 import { definition as write } from '../../tools/FileWriteTool/FileWriteTool.js'
+import { FILE_UNCHANGED_STUB } from '../../utils/read/boundary-reminders.js'
 import { contentHash, FILE_CHANGED } from '../../utils/read/file-version.js'
 import {
   editConflict,
   recordReadInState,
   recordWriteInState,
-  shouldDedupRead,
 } from '../../utils/read/read-file-state.js'
 import type { ReadFileState } from '../../utils/read/types.js'
 import { DEFAULTS } from '../../utils/settings/manager.js'
@@ -26,6 +26,7 @@ import {
 } from '../session-memory/paths.js'
 import { getSessionMemoryState } from '../session-memory/state.js'
 import { compactIfNeeded, type CompactOptions } from './autoCompact.js'
+import { restoreRecentFiles } from './fileRestore.js'
 import { attachTokenUsage } from './tokens.js'
 
 describe('read snapshots after compaction', () => {
@@ -159,21 +160,18 @@ describe('read snapshots after compaction', () => {
         content: current,
         contentHash: contentHash(current),
       })
-      expect(shouldDedupRead(state, file, undefined, undefined)).toBe(true)
-      expect(shouldDedupRead(state, file, 1, 2)).toBe(false)
       expect(editConflict(state, file, current)).toBeUndefined()
       const validate = (file_path: string) =>
         write.validateInput!({ file_path, content: 'new' }, { cwd, context })
       expect(await validate(file)).toMatchObject({ result: true })
       for (const path of [truncated, skipped]) {
         expect(state.get(path)?.contentHash).toBeUndefined()
-        expect(shouldDedupRead(state, path, 1, undefined)).toBe(false)
+        expect(state.get(path)?.compactReference).toBe(true)
         expect(await validate(path)).toMatchObject({ result: false })
       }
       fs.writeFileSync(file, 'external change')
       const later = new Date(Date.now() + 2000)
       fs.utimesSync(file, later, later)
-      expect(shouldDedupRead(state, file, 1, undefined)).toBe(false)
       expect(editConflict(state, file, 'external change')).toContain(
         FILE_CHANGED,
       )
@@ -197,7 +195,7 @@ describe('read snapshots after compaction', () => {
     expect(JSON.stringify(second.appendMessages)).not.toMatch(
       /original secret|new body/,
     )
-    expect(shouldDedupRead(state, file, 1, undefined)).toBe(false)
+    expect(state.get(file)?.compactReference).toBe(true)
     expect(
       await write.validateInput!(
         { file_path: file, content: 'new' },
@@ -213,7 +211,7 @@ describe('read snapshots after compaction', () => {
     )
     expect(next.result).toContain('new body')
     expect(state.get(file)?.compactReference).toBeUndefined()
-    expect(shouldDedupRead(state, file, 1, undefined)).toBe(true)
+    expect(state.get(file)?.content).toBe('new body')
   })
 
   it.each(['full', 'session_memory'])(
@@ -282,7 +280,9 @@ describe('read snapshots after compaction', () => {
   )
 
   it('escapes filenames, skips missing and remote files and avoids references to preserved Reads', async () => {
-    read('中文<reminder>\n.ts', 'old body')
+    // Windows forbids angle brackets and newlines in filenames.
+    const windows = process.platform === 'win32'
+    read(windows ? '中文&reminder.ts' : '中文<reminder>\n.ts', 'old body')
     fs.unlinkSync(read('deleted.ts', 'deleted'))
     const remote = read('remote.ts', 'local copy')
     recordReadInState(state, remote, 'worker', 1, undefined, 0, {
@@ -295,7 +295,9 @@ describe('read snapshots after compaction', () => {
     const result = await compact(undefined, true, { trigger: 'manual' })
     expect(result.source).toBe('session_memory')
     const summary = JSON.stringify(result.appendMessages)
-    expect(summary).toContain('中文&#x3c;reminder&#x3e;')
+    expect(summary).toContain(
+      windows ? '中文&#x26;reminder' : '中文&#x3c;reminder&#x3e;',
+    )
     expect(summary).not.toMatch(
       /<reminder>|remote.ts|deleted.ts|retained.ts|old body/,
     )
@@ -307,7 +309,6 @@ describe('read snapshots after compaction', () => {
     recordReadInState(state, file, 'page', 1, undefined, undefined, {
       isPartialView: true,
     })
-    expect(shouldDedupRead(state, file, 1, undefined)).toBe(false)
     expect(editConflict(state, file, 'page')).toContain('Read the file')
     expect(
       await write.validateInput!(
@@ -323,10 +324,46 @@ describe('read snapshots after compaction', () => {
     expect(editConflict(state, file, 'page')).toBeUndefined()
   })
 
-  it('deduplicates a real Read after micro evicts its result and full compaction restores it', async () => {
+  it.each([
+    'structured',
+    FILE_UNCHANGED_STUB,
+    'File unchanged since last read. The content from the earlier Read tool_result in this conversation is still current — refer to that instead of re-reading.',
+    'Wasted call — file unchanged since your last Read. Refer to that earlier tool_result instead.',
+    '<system-reminder>This file is already in your context.</system-reminder>',
+  ])(
+    'restores real contents when the preserved Read is a legacy stub: %s',
+    stub => {
+      const file = read('guide.md', 'next step')
+      const result = messages.at(-1)!
+      if (!('role' in result) || result.role !== 'tool') {
+        throw new Error('Expected a Read result')
+      }
+      const part = result.content[0]!
+      part.output = { type: 'text', value: `${stub}\n` }
+      if (stub === 'structured') {
+        part.toolUseResult = {
+          type: 'file_unchanged',
+          file: { filePath: file },
+        }
+      }
+      read('kept.md', 'already visible')
+      const restoredReads: ReadFileState = new Map()
+      const section = restoreRecentFiles(
+        [file, 'kept.md'],
+        cwd,
+        { maxFiles: 2, maxTokensPerFile: 100, totalBudget: 200, restoredReads },
+        messages,
+      )
+      expect(section).toContain('next step')
+      expect(section).not.toContain('already visible')
+      expect(restoredReads.get(file)?.content).toBe('next step')
+    },
+  )
+
+  it('returns real text on explicit Read after micro eviction and full restoration', async () => {
     vi.stubEnv('COMPACT_MICRO_KEEP', '1')
-    const file = read('first.ts', 'first file')
-    read('second.ts', 'second file')
+    const file = read('first.ts', 'first file'.repeat(8))
+    read('second.ts', 'second file'.repeat(7))
     const result = await compact()
     expect(result.source).toBe('full')
     expect(JSON.stringify(result.appendMessages)).toContain('first file')
@@ -337,8 +374,8 @@ describe('read snapshots after compaction', () => {
       undefined,
       () => readTool,
     )
-    expect(next.toolUseResult).toMatchObject({ type: 'file_unchanged' })
-    expect(next.result).toContain('Restored File Contents')
+    expect(next.toolUseResult).toMatchObject({ type: 'text' })
+    expect(next.result).toContain('first file')
   })
 
   it('keeps the entire latest Read even when it exceeds the session-memory tail budget', async () => {

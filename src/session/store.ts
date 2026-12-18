@@ -1,5 +1,4 @@
 import * as fs from 'fs'
-import * as path from 'path'
 import { randomUUID } from 'crypto'
 import type {
   Session,
@@ -10,6 +9,9 @@ import type {
 } from '../core/types.js'
 import { isAttachmentMessage, isRoleMessage } from '../core/types.js'
 import { isCompactBoundaryMessage } from '../core/messages/compact-boundary.js'
+import { parseCloudEnvironmentId } from '../execution/providers/cloud/cloud-provider.js'
+import { isValidWorkspaceId } from '../execution/providers/cloud/containers.js'
+import type { WorkspaceHandle } from '../execution/types.js'
 import type { ExternalMode } from '../utils/permissions/permission-mode.js'
 import { createDefaultPermissionMode } from '../utils/permissions/permission-mode.js'
 import { resetSessionMemoryState } from '../services/session-memory/state.js'
@@ -34,6 +36,8 @@ import {
   getSessionJsonlPath,
   getToolResultFilePath,
   registerSessionLocation,
+  sessionDataDir,
+  sessionJsonlPath,
   unregisterSessionLocation,
   type SessionLocation,
 } from './paths.js'
@@ -46,6 +50,8 @@ import {
   readSessionIndex,
   removeSessionIndexEntry,
   upsertSessionIndexEntry,
+  writeSessionIndex,
+  type SessionIndexEntry,
 } from './session-index.js'
 import {
   parseSessionJsonLine,
@@ -257,44 +263,10 @@ export function setSessionTitle(sessionId: string, title: string): void {
   })
 }
 
-function relocateSessionFiles(
-  sessionId: string,
-  from: SessionLocation,
-  to: SessionLocation,
-): void {
-  if (
-    from.projectKey === to.projectKey &&
-    path.resolve(from.agentHome) === path.resolve(to.agentHome)
-  ) {
-    return
-  }
-  ensureProjectDir(to)
-  const oldJsonl = getSessionJsonlPath(
-    sessionId,
-    from.projectKey,
-    from.agentHome,
-  )
-  const newJsonl = getSessionJsonlPath(sessionId, to.projectKey, to.agentHome)
-  const oldData = getSessionDataDir(sessionId, from.projectKey, from.agentHome)
-  const newData = getSessionDataDir(sessionId, to.projectKey, to.agentHome)
-
-  if (fs.existsSync(oldJsonl)) {
-    fs.renameSync(oldJsonl, newJsonl)
-  }
-  if (fs.existsSync(oldData)) {
-    fs.renameSync(oldData, newData)
-  }
-
-  if (path.resolve(from.agentHome) !== path.resolve(to.agentHome)) {
-    removeSessionIndexEntry(sessionId, from.agentHome)
-  }
-  registerSessionLocation(sessionId, to)
-}
-
 /** Bind a WorkspaceHandle to the session (persisted in jsonl). */
 export function setSessionWorkspace(
   sessionId: string,
-  workspace: import('../execution/types.js').WorkspaceHandle,
+  workspace: WorkspaceHandle,
 ): void {
   const session = getSession(sessionId)
   if (!session) return
@@ -305,30 +277,58 @@ export function setSessionWorkspace(
   }
 
   const from = locationFor(sessionId)
-  const newKey = computeProjectKey(bound)
-  const to: SessionLocation = {
-    projectKey: newKey,
-    agentHome: from.agentHome,
-  }
-  if (from.projectKey !== to.projectKey) {
-    relocateSessionFiles(sessionId, from, to)
-    upsertSessionIndexEntry(
-      sessionId,
-      {
-        projectKey: to.projectKey,
-        createdAt: session.createdAt,
-        ownerEmail: session.ownerEmail,
-      },
-      to.agentHome,
-    )
+  const to = { ...from, projectKey: computeProjectKey(bound) }
+  // Index recovery scans transcripts, so read it before moving anything.
+  const index = readSessionIndex(from.agentHome)
+  index.sessions[sessionId] = {
+    ...index.sessions[sessionId],
+    projectKey: to.projectKey,
+    createdAt: session.createdAt,
+    ...(session.ownerEmail !== undefined && { ownerEmail: session.ownerEmail }),
+    cloudWorkspaceId: parseCloudEnvironmentId(bound.environmentId),
   }
 
+  const undo: Array<() => void> = []
+  function move(src: string, dest: string) {
+    fs.renameSync(src, dest)
+    undo.push(() => fs.renameSync(dest, src))
+  }
+
+  const transcript = sessionJsonlPath(to, sessionId)
+  try {
+    if (from.projectKey !== to.projectKey) {
+      ensureProjectDir(to)
+      move(sessionJsonlPath(from, sessionId), transcript)
+      const data = sessionDataDir(from, sessionId)
+      if (fs.existsSync(data)) move(data, sessionDataDir(to, sessionId))
+    }
+
+    // Even a throwing append can write a partial row, including on same-key binds.
+    const size = fs.statSync(transcript).size
+    undo.push(() => fs.truncateSync(transcript, size))
+    appendLine(
+      sessionId,
+      { type: 'workspace_bound', workspace: bound, timestamp: Date.now() },
+      to,
+    )
+    writeSessionIndex(index, to.agentHome)
+  } catch (error) {
+    for (const rollback of undo.reverse()) {
+      try {
+        rollback()
+      } catch (rollbackError) {
+        console.warn(
+          `[session] workspace rollback failed for ${sessionId}`,
+          rollbackError,
+        )
+      }
+    }
+    throw error
+  }
+
+  // Publish the new location and binding only after the index commits.
+  registerSessionLocation(sessionId, to)
   session.workspace = bound
-  appendLine(sessionId, {
-    type: 'workspace_bound',
-    workspace: bound,
-    timestamp: Date.now(),
-  })
 }
 
 /**
@@ -376,12 +376,25 @@ function previewFromUserContent(content: unknown): string | undefined {
   return text ? text.slice(0, 80) : undefined
 }
 
+function isWorkspaceHandle(value: unknown): value is WorkspaceHandle {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    'environmentId' in value &&
+    typeof value.environmentId === 'string' &&
+    'cwd' in value &&
+    typeof value.cwd === 'string'
+  )
+}
+
 function applyJsonlHeadToListInfo(
   info: SessionInfo,
   lines: string[],
   wholeFile: boolean,
+  legacyBinding: boolean,
 ): void {
   let messageCount = 0
+  let cloudWorkspaceId: string | null = null
   for (const raw of lines) {
     const trimmed = raw.trim()
     if (!trimmed) continue
@@ -389,6 +402,7 @@ function applyJsonlHeadToListInfo(
     try {
       line = JSON.parse(trimmed) as Record<string, unknown>
     } catch {
+      cloudWorkspaceId = null
       continue
     }
     if (line.type === 'session_created') {
@@ -399,6 +413,11 @@ function applyJsonlHeadToListInfo(
       if (line.agentType === null || typeof line.agentType === 'string') {
         info.agentType = line.agentType
       }
+    } else if (line.type === 'workspace_bound' && wholeFile && legacyBinding) {
+      // A partial head could predate a later rebind, even to local.
+      cloudWorkspaceId = isWorkspaceHandle(line.workspace)
+        ? parseCloudEnvironmentId(line.workspace.environmentId)
+        : null
     } else if (line.type === 'session_title') {
       if (typeof line.title === 'string' && line.title.trim()) {
         info.preview = line.title.trim()
@@ -431,6 +450,7 @@ function applyJsonlHeadToListInfo(
       }
     }
   }
+  if (cloudWorkspaceId) info.cloudWorkspaceId = cloudWorkspaceId
   // Truncated reads are a lower bound; keep a higher index cache if present.
   info.messageCount = wholeFile
     ? messageCount
@@ -439,12 +459,7 @@ function applyJsonlHeadToListInfo(
 
 function readSessionListMeta(
   id: string,
-  entry: {
-    projectKey: string
-    createdAt: number
-    ownerEmail?: string
-    messageCount?: number
-  },
+  entry: SessionIndexEntry,
   home: string,
 ): SessionInfo {
   const info: SessionInfo = {
@@ -457,6 +472,12 @@ function readSessionListMeta(
     ownerEmail: entry.ownerEmail,
     agentType: null,
   }
+  if (
+    typeof entry.cloudWorkspaceId === 'string' &&
+    isValidWorkspaceId(entry.cloudWorkspaceId)
+  ) {
+    info.cloudWorkspaceId = entry.cloudWorkspaceId
+  }
   const filePath = getSessionJsonlPath(id, entry.projectKey, home)
   if (!fs.existsSync(filePath)) return info
   try {
@@ -465,12 +486,17 @@ function readSessionListMeta(
     const fd = fs.openSync(filePath, 'r')
     try {
       const buf = Buffer.alloc(n)
-      fs.readSync(fd, buf, 0, n, 0)
-      const text = buf.toString('utf8')
+      const bytes = fs.readSync(fd, buf, 0, n, 0)
+      const text = buf.toString('utf8', 0, bytes)
       const lines = text.split('\n')
-      const wholeFile = size <= LIST_JSONL_HEAD_BYTES
+      const wholeFile = bytes === size
       if (!wholeFile) lines.pop()
-      applyJsonlHeadToListInfo(info, lines, wholeFile)
+      applyJsonlHeadToListInfo(
+        info,
+        lines,
+        wholeFile,
+        entry.cloudWorkspaceId === undefined,
+      )
     } finally {
       fs.closeSync(fd)
     }
@@ -481,6 +507,9 @@ function readSessionListMeta(
 }
 
 function toSessionInfo(session: Session): SessionInfo {
+  const cloudWorkspaceId = parseCloudEnvironmentId(
+    session.workspace?.environmentId,
+  )
   return {
     id: session.id,
     createdAt: session.createdAt,
@@ -489,6 +518,7 @@ function toSessionInfo(session: Session): SessionInfo {
     permissionMode: session.permissionMode.mode,
     agentType: session.agentType ?? null,
     ownerEmail: session.ownerEmail,
+    ...(cloudWorkspaceId && { cloudWorkspaceId }),
   }
 }
 
@@ -817,11 +847,14 @@ export function sessionModeAsOf(
   return null
 }
 
-function appendLine(sessionId: string, data: Record<string, unknown>): void {
-  const loc = locationFor(sessionId)
+function appendLine(
+  sessionId: string,
+  data: Record<string, unknown>,
+  loc = locationFor(sessionId),
+): void {
   ensureProjectDir(loc)
   fs.appendFileSync(
-    sessionPath(sessionId),
+    sessionJsonlPath(loc, sessionId),
     stringifySessionJsonLine(data) + '\n',
   )
 }
@@ -917,13 +950,8 @@ function restoreFromDisk(id: string): Session {
           ? line.instructions
           : undefined
     } else if (line.type === 'workspace_bound') {
-      const w = line.workspace as
-        { environmentId?: unknown; cwd?: unknown } | undefined
-      if (
-        w &&
-        typeof w.environmentId === 'string' &&
-        typeof w.cwd === 'string'
-      ) {
+      const w = line.workspace
+      if (isWorkspaceHandle(w)) {
         // The session index already located this file; older events may also
         // carry a projectKey, which is ignored like any other diagnostic.
         session.workspace = {

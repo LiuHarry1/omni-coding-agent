@@ -16,11 +16,9 @@ import json
 
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
-from sqlalchemy import func, select
 
 from ..config import get_settings
 from ..database import AsyncSessionLocal
-from ..models import Event
 from ..schemas import ClientType
 from . import stats
 
@@ -34,16 +32,8 @@ async def _collect_data(client_type: ClientType, version: str | None) -> dict:
         daily = await stats.grouped_usage(db=db, group_by="day", limit=365, **filters)
         by_model = await stats.grouped_usage(db=db, group_by="model", limit=50, **filters)
         if client_type == "desktop":
-            # Use the existing leaderboard for versions. Count questions separately
-            # so a multi-step turn still counts once, even with no usage record.
-            versions = await stats.grouped_usage(db=db, group_by="version", limit=1000, client_type="desktop")
-            counts = select(Event.app_version, func.count()).where(
-                Event.client_type == "desktop", Event.type == stats.USER_QUESTION_EVENT
-            ).group_by(Event.app_version)
-            rows = {v.key: v.model_dump() for v in versions}
-            for key, n in await db.execute(counts):
-                rows.setdefault(key, {"key": key})["questions"] = n
-            leaderboard = list(rows.values())
+            # Keep all versions available for the dashboard's version selector.
+            leaderboard = await stats.desktop_breakdown(db, "version")
         else:
             users = await stats.per_user(db=db, limit=50)
             questions = await stats.questions_per_user(db=db, limit=50)

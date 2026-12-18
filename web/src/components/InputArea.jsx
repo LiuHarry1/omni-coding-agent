@@ -70,8 +70,9 @@ export default function InputArea() {
     () =>
       useChatStore.subscribe((next, prev) => {
         if (
-          next.currentSessionId !== prev.currentSessionId &&
-          (prev.currentSessionId || next.sessionLoading)
+          next.draftResetKey !== prev.draftResetKey ||
+          (next.currentSessionId !== prev.currentSessionId &&
+            (prev.currentSessionId || next.sessionLoading))
         ) {
           setSessionKey(key => key + 1)
         }
@@ -104,6 +105,7 @@ function Composer() {
   const composerPending = useComposerStore(s => s.pending)
   const consumeComposerPending = useComposerStore(s => s.consume)
   const setComposerHasDraft = useComposerStore(s => s.setHasDraft)
+  const lastStarter = useRef(null)
   const workspace = useWorkspaceContextStore(s => s.cwd)
   const workspaceHandle = useWorkspaceContextStore(s => s.handle)
   const agentMode = useChatStore(s => s.agentMode)
@@ -546,12 +548,32 @@ function Composer() {
       composerPending !== useComposerStore.getState().pending
     )
       return
+    // Switching examples is safe until the user edits the text or adds an inline image.
+    const current = readComposer(editor.state.doc)
+    if (
+      (current.imageCount ||
+        (current.text.trim() && current.text !== lastStarter.current)) &&
+      !window.confirm(
+        'Replace your draft, including any inline images, with this example?',
+      )
+    ) {
+      consumeComposerPending()
+      editor.commands.focus()
+      return
+    }
     insertParts(editor.view, [textPart(composerPending)], {
       from: 1,
       to: editor.state.doc.content.size - 1,
     })
+    lastStarter.current = composerPending
     consumeComposerPending()
-    editor.commands.focus('end')
+    // A starter can end in a replaceable field. Select it for a single paste.
+    const field = composerPending.match(/【[^】\n]+】$/u)
+    if (field) {
+      const to = editor.state.doc.content.size - 1
+      editor.commands.setTextSelection({ from: to - field[0].length, to })
+    }
+    editor.commands.focus()
   }, [editor, composerPending, consumeComposerPending])
 
   const handleKeyDown = useCallback(

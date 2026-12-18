@@ -217,12 +217,14 @@ export default function SchedulePicker() {
         }
       }
       if (data.session_id) {
+        // Let switchSession's ownership check share this post-create read.
+        const refreshing = refreshSessions({ force: true })
         if (data.session_id !== currentSessionId) {
           await switchSession(data.session_id)
         } else {
           setLiveNeeded(true)
         }
-        await refreshSessions()
+        await refreshing
       }
       setPrompt('')
       await load()

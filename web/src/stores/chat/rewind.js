@@ -55,7 +55,7 @@ export function createRewindActions(set, get) {
       const id = get().currentSessionId
       if (!id || get().isStreaming) return
       const data = await agentApi.forkSession(id, messageId)
-      await get().refreshSessions()
+      await get().refreshSessions({ force: true })
       await get().switchSession(data.session_id)
       set({ restoredDraft: draft(data) })
       return data

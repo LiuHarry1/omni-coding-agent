@@ -1,19 +1,10 @@
-/**
- * Session readFileState helpers — Read dedup + Edit/Write bookkeeping.
- *
- * Dedup only applies to entries with `offset !== undefined` (came from Read).
- * Edit/Write set offset/limit to undefined so they never false-stub against
- * pre-edit Read content.
- */
+/** Session snapshots for attachments, compaction and Edit/Write validation. */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import * as fs from 'fs'
 import { isBinaryContent } from '../../constants/files.js'
 import type { ToolContext } from '../../core/types.js'
 import type { ReadFileState, ReadFileStateEntry } from './types.js'
-import { FILE_UNCHANGED_STUB } from './boundary-reminders.js'
 import { contentHash, FILE_CHANGED } from './file-version.js'
-
-export { FILE_UNCHANGED_STUB }
 
 /**
  * Fork-local map installed by `runForkedAgent`.
@@ -103,50 +94,7 @@ export function editConflict(
   return `Error: ${FILE_CHANGED}`
 }
 
-/** Normalize Read offset for cache keys (1-based; undefined → 1). */
-export function normalizeReadOffset(offset?: number): number {
-  if (offset == null) return 1
-  return offset
-}
-
-export function rangeEquals(
-  entry: ReadFileStateEntry,
-  offset: number | undefined,
-  limit: number | undefined,
-): boolean {
-  if (entry.offset === undefined) return false
-  return entry.offset === normalizeReadOffset(offset) && entry.limit === limit
-}
-
-/**
- * If same path+range was Read and mtime matches, return true (caller should stub).
- */
-export function shouldDedupRead(
-  readFileState: ReadFileState | undefined,
-  absPath: string,
-  offset: number | undefined,
-  limit: number | undefined,
-): boolean {
-  if (!readFileState) return false
-  const existing = readFileState.get(absPath)
-  if (
-    !existing ||
-    existing.isPartialView ||
-    existing.contentNotInModelContext ||
-    existing.environmentId ||
-    existing.offset === undefined
-  )
-    return false
-  if (!rangeEquals(existing, offset, limit)) return false
-  try {
-    const mtimeMs = Math.floor(fs.statSync(absPath).mtimeMs)
-    return mtimeMs === existing.timestamp
-  } catch {
-    return false
-  }
-}
-
-/** Record a successful text Read (enables later dedup). */
+/** Record the range and file version returned by a successful text Read. */
 export function recordReadInState(
   readFileState: ReadFileState | undefined,
   absPath: string,
@@ -181,7 +129,7 @@ export function recordReadInState(
         }),
     environmentId: snapshot?.environmentId,
     timestamp: Math.floor(ts),
-    offset: normalizeReadOffset(offset),
+    offset: offset ?? 1,
     limit,
   }
   if (!isFullFileRead(entry) && readFileState.get(absPath)?.needsReadForWrite) {
@@ -191,9 +139,9 @@ export function recordReadInState(
 }
 
 /**
- * After Edit/Write: refresh mtime snapshot but clear offset/limit so Read
- * dedup will not point at pre-edit content. Bind the optional post-hook
- * refresh to the exact local write, including the fork's map and resolved path.
+ * After Edit/Write: replace the previous Read range with the write snapshot.
+ * Bind the optional post-hook refresh to the exact local write, including the
+ * fork's map and resolved path.
  */
 export function recordWriteInState(
   readFileState: ReadFileState | undefined,
@@ -211,7 +159,6 @@ export function recordWriteInState(
       environmentId,
       ...(contentNotInModelContext && { contentNotInModelContext: true }),
       timestamp: mtimeMs,
-      // offset/limit intentionally omitted — not eligible for Read dedup
     }
     // An intervening targeted Edit is not a full Read either.
     const previous = readFileState.get(absPath)

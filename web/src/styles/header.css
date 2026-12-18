@@ -1,100 +1,67 @@
 /* ── Header ────────────────────────────────── */
-/* Left-packed toolbar: brand · sessions · workspace · remote */
+/* The workspace owns the last column, including its part of the title bar. */
 .header {
+  grid-area: 1 / 1 / 2 / 3;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 0 14px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  gap: 8px;
+  padding: 0 14px 0 0;
+  border-bottom: var(--titlebar-border);
   background: var(--bg-primary);
-  flex-shrink: 0;
-  height: 48px;
-  box-sizing: border-box;
+  height: var(--titlebar-height);
 }
 
-/* Desktop hidden title bar: this row is the window chrome. Leave room for the
-   macOS traffic lights only on the bar that actually sits at the left edge,
-   and for the Windows window controls on the bar at the right edge.
-   Drag is not inherited, so it has to be set on the row and its children. */
-:is(html.desktop-darwin, html.desktop-win32) .header,
-:is(html.desktop-darwin, html.desktop-win32) .header *,
-:is(html.desktop-darwin, html.desktop-win32) .workspace-ide-header,
-:is(html.desktop-darwin, html.desktop-win32) .workspace-ide-header * {
-  -webkit-app-region: drag;
-}
-
-html.desktop-win32 .main-panel > .header {
-  --window-controls-width: calc(
-    100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)
-  );
-  padding-right: calc(var(--window-controls-width) + 16px);
-}
-
-html.desktop-win32 .main-panel > .header::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  right: calc(var(--window-controls-width) + 8px);
-  width: 1px;
-  height: 18px;
-  transform: translateY(-50%);
-  background: var(--border);
-  pointer-events: none;
-}
-
-html.desktop-darwin .main-panel:not(.with-ide) > .header,
-html.desktop-darwin .workspace-ide-header {
-  padding-left: 84px;
-}
-
-html.desktop-darwin.desktop-fullscreen .main-panel:not(.with-ide) > .header,
-html.desktop-darwin.desktop-fullscreen .workspace-ide-header {
-  padding-left: 14px;
-}
-
-:is(html.desktop-darwin, html.desktop-win32)
-  .header
-  :is(
-    button,
-    a,
-    input,
-    textarea,
-    select,
-    .session-switcher,
-    .workspace-switcher-anchor,
-    .account-menu
-  ),
-:is(html.desktop-darwin, html.desktop-win32)
-  .header
-  :is(
-    button,
-    a,
-    input,
-    textarea,
-    select,
-    .session-switcher,
-    .workspace-switcher-anchor,
-    .account-menu
-  )
-  *,
-:is(html.desktop-darwin, html.desktop-win32)
-  .workspace-ide-header
-  :is(button, a, input, textarea, select),
-:is(html.desktop-darwin, html.desktop-win32)
-  .workspace-ide-header
-  :is(button, a, input, textarea, select)
-  * {
-  -webkit-app-region: no-drag;
-}
-
-.header-left {
+.header-brand {
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-width: 0;
+  gap: 8px;
+  padding-left: 12px;
+  flex-shrink: 0;
+  height: 100%;
+}
+.header-brand--docked {
+  width: var(--sidebar-width);
+  background: var(--bg-secondary);
+  justify-content: space-between;
+  padding-right: 10px;
+  border-right: 1px solid var(--border);
+}
+.header-title {
   flex: 1;
+  min-width: 0;
+  padding-inline: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.header .new-chat-btn span,
+.header
+  .app-actions
+  span:not(.account-avatar, .account-dropdown-name, .account-dropdown-email),
+.header .account-caret {
+  display: none;
+}
+.header .app-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.header .ai-extensions-trigger,
+.header .new-chat-btn {
+  padding: 6px;
+  background: none;
+  border-color: transparent;
+}
+.header .account-menu {
+  margin: 0;
+}
+.header .account-trigger {
+  padding: 3px;
 }
 
 .header-right {
@@ -102,15 +69,10 @@ html.desktop-darwin.desktop-fullscreen .workspace-ide-header {
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
-  flex-shrink: 0;
+  min-width: 0;
 }
-
-.header-sep {
-  width: 1px;
-  height: 18px;
-  background: var(--border);
-  margin: 0 10px;
-  flex-shrink: 0;
+.app-body--workspace-docked .workspace-chip {
+  max-width: min(30vw, 210px);
 }
 
 .logo {
@@ -156,7 +118,16 @@ html.desktop-darwin.desktop-fullscreen .workspace-ide-header {
 }
 
 .new-chat-btn {
-  color: var(--text-secondary);
+  gap: 5px;
+  padding: 6px 10px;
+  font: 560 12px var(--font-sans);
+  color: var(--text-primary);
+  border-color: var(--border);
+  background: var(--bg-secondary);
+}
+.new-chat-btn:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: currentColor;
 }
 
 .ai-extensions-trigger {
@@ -214,10 +185,10 @@ html.desktop-darwin.desktop-fullscreen .workspace-ide-header {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  max-width: 220px;
+  max-width: min(30vw, 360px);
   height: 30px;
   padding: 0 10px;
-  background: var(--bg-tertiary);
+  background: transparent;
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--text-secondary);
@@ -252,6 +223,9 @@ html.desktop-darwin.desktop-fullscreen .workspace-ide-header {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.workspace-chip svg {
+  flex-shrink: 0;
+}
 
 .workspace-chip-caret {
   flex-shrink: 0;
@@ -271,7 +245,6 @@ html.desktop-darwin.desktop-fullscreen .workspace-ide-header {
 .workspace-switcher-anchor {
   position: relative;
   min-width: 0;
-  margin-left: 8px;
   display: flex;
   align-items: center;
 }
@@ -280,7 +253,7 @@ html.desktop-darwin.desktop-fullscreen .workspace-ide-header {
   position: absolute;
   z-index: 600;
   top: calc(100% + 8px);
-  left: 0;
+  right: 0;
   width: min(340px, calc(100vw - 24px));
   overflow: hidden;
   color: var(--text-primary);
@@ -643,30 +616,37 @@ html.desktop-darwin.desktop-fullscreen .workspace-ide-header {
   background: var(--bg-primary);
 }
 
-@media (max-width: 900px) {
-  .ai-extensions-trigger span,
-  .account-name {
-    display: none;
-  }
-}
-
 @media (max-width: 768px) {
-  .workspace-chip--manager {
-    max-width: 132px;
+  .header,
+  .header-right {
+    gap: 2px;
   }
-
   .workspace-quick-switcher {
     position: fixed;
     top: 54px;
-    right: 10px;
     left: 10px;
+    right: 10px;
     width: auto;
   }
 }
-
-@media (max-width: 520px) {
-  .workspace-chip--manager {
-    max-width: 92px;
+@media (max-width: 610px) {
+  .header .workspace-chip {
+    padding: 0 6px;
+  }
+  .header .workspace-chip-path,
+  .header .workspace-chip-caret {
+    display: none;
+  }
+  .header-brand {
+    padding-left: 6px;
+  }
+  .header .header-title {
+    padding-inline: 2px;
+  }
+  .header .account-dropdown {
+    position: fixed;
+    right: 12px;
+    top: 50px;
   }
 }
 

@@ -50,6 +50,7 @@ it('restores an image-only draft after switching to the fork', async () => {
     parts,
   })
   await forkFrom('u1')
+  expect(state.refreshSessions).toHaveBeenCalledExactlyOnceWith({ force: true })
   expect(state.currentSessionId).toBe('fork')
   expect(state.restoredDraft).toEqual({
     id: expect.any(String),

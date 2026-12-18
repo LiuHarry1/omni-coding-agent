@@ -18,8 +18,10 @@ import {
   maybeResizeAndDownsampleImageBuffer,
 } from '../image/resize-buffer.js'
 import { mediaTypeForExt, saveChatUpload } from '../chat-uploads.js'
-import { formatTextReadBoundaryReminder } from './boundary-reminders.js'
-import { FILE_UNCHANGED_STUB } from './read-file-state.js'
+import {
+  FILE_UNCHANGED_STUB,
+  formatTextReadBoundaryReminder,
+} from './boundary-reminders.js'
 import {
   fileExtension,
   formatTextReadForModel,
@@ -389,7 +391,6 @@ export {
   recordReadInState,
   recordWriteInState,
   runWithForkedReadFileState,
-  shouldDedupRead,
 } from './read-file-state.js'
 export {
   formatTextReadForModel,

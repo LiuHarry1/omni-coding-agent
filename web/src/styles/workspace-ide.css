@@ -4,77 +4,88 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  /* Width is set inline from useWorkspaceIdeStore; these are safety guards. */
-  min-width: 360px;
-  height: 100vh;
+  container: workspace / inline-size;
+  min-width: 248px;
+  max-width: var(--workspace-limit);
   background: var(--bg-secondary);
-  border-right: 1px solid var(--border);
+  border-left: 1px solid var(--border);
   flex-shrink: 0;
 }
 
-/* Mirror .header (header.css) so the two top bars line up exactly when
-   the IDE is open: same vertical rhythm, same background, same border. */
 .workspace-ide-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 14px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-  background: var(--bg-primary);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: var(--titlebar-height) 40px;
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
-  height: 48px; /* matches chat header */
-  box-sizing: border-box;
 }
 
-.workspace-ide-title-group {
+.workspace-ide-title {
+  grid-area: 1 / 1 / 2 / -1;
   display: flex;
   align-items: center;
-  gap: 8px;
   min-width: 0;
-  overflow: hidden;
-}
-
-.workspace-ide-title-icon {
-  display: inline-flex;
-  align-items: center;
-  color: var(--accent);
-  opacity: 0.9;
-  flex-shrink: 0;
-}
-
-.workspace-ide-title-label {
-  font-size: 13px;
-  font-weight: 600;
+  padding-inline-start: 14px;
+  border-bottom: var(--titlebar-border);
+  font: 600 13px var(--font-sans);
   color: var(--text-primary);
-  letter-spacing: 0.2px;
-  flex-shrink: 0;
-}
-
-.workspace-ide-title-sep {
-  color: var(--text-muted);
-  opacity: 0.6;
-  flex-shrink: 0;
-}
-
-.workspace-ide-title-cwd {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-secondary);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-
 .workspace-ide-actions {
+  grid-area: 1 / 2;
   display: flex;
   align-items: center;
   gap: 2px;
-  flex-shrink: 0;
+  padding-right: 8px;
+  -webkit-app-region: no-drag;
 }
 
-.workspace-ide-actions .icon-btn {
+.workspace-ide-header .icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: 6px;
   color: var(--text-secondary);
+}
+
+.workspace-more {
+  position: relative;
+}
+.workspace-more [aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--bg-tertiary);
+}
+.workspace-file-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 60;
+  width: 184px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+}
+.workspace-file-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 6px;
+  font: 13px var(--font-sans);
+  background: none;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.workspace-file-menu button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.workspace-file-menu button:hover:not(:disabled) {
+  background: var(--bg-tertiary);
 }
 
 .workspace-ide-actions .icon-btn:hover:not(:disabled) {
@@ -87,11 +98,12 @@
   min-height: 0;
 }
 
-/* Side wrapper holds the view switcher (sticky-top) + the scrollable
-   tree/changes body underneath. The wrapper owns the column width; the
-   inner `.workspace-ide-tree` only owns scrolling + padding. */
+/* Mirror setTreeWidth between drags, including after a window resize. */
 .workspace-ide-side {
   flex-shrink: 0;
+  min-width: 120px;
+  max-width: min(48%, calc(100% - 200px));
+  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -109,6 +121,7 @@
    editor placeholder. */
 .workspace-ide-body.tree-only .workspace-ide-side {
   width: 100%;
+  max-width: none;
   border-right: none;
 }
 
@@ -122,11 +135,17 @@
   background: var(--bg-primary);
 }
 
-/* ── Resize handle (right edge) ─────────────────────────────────────── */
+/* Only the docked panel uses the workspace limit and outer splitter. */
+.app-body--workspace-drawer .workspace-ide-resize {
+  display: none;
+}
+
+/* ── Resize handle (left edge) ──────────────────────────────────────── */
 .workspace-ide-resize {
+  -webkit-app-region: no-drag;
   position: absolute;
   top: 0;
-  right: -3px; /* center 6px hit area over the 1px border */
+  left: -3px; /* center 6px hit area over the 1px border */
   width: 6px;
   height: 100%;
   cursor: col-resize;
@@ -135,8 +154,7 @@
   transition: background 0.12s;
 }
 .workspace-ide-resize:hover,
-.workspace-ide-resize:active,
-body.is-resizing-ide .workspace-ide-resize {
+.workspace-ide-resize:active {
   background: var(--accent);
 }
 
@@ -151,18 +169,15 @@ body.is-resizing-ide .workspace-ide-resize {
   transition: background 0.12s;
 }
 .workspace-ide-split-resize:hover,
-.workspace-ide-split-resize:active,
-body.is-resizing-ide .workspace-ide-split-resize {
+.workspace-ide-split-resize:active {
   background: var(--accent);
 }
 
 /* While dragging, lock cursor + suppress text selection page-wide so the
    chat side doesn't fight us by trying to select text. */
-body.is-resizing-ide {
-  cursor: col-resize !important;
-  user-select: none;
-}
+body.is-resizing-ide,
 body.is-resizing-ide * {
+  cursor: col-resize !important;
   user-select: none !important;
 }
 
@@ -173,25 +188,22 @@ body.is-resizing-ide * {
   border-color: var(--border);
 }
 
-/* ── View switcher (Explorer / Changes) ──────────────────────────── */
+/* ── View switcher (Files / Changes) ─────────────────────────────── */
 .ws-view-switcher {
+  grid-area: 2 / 1 / 3 / -1;
   display: flex;
-  gap: 2px;
-  padding: 6px 8px 4px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-secondary);
-  flex-shrink: 0;
+  min-width: 0;
+  padding-inline: 8px;
 }
 .ws-view-tab {
   flex: 1;
+  min-width: 0;
   background: transparent;
   border: 0;
-  color: var(--text-secondary, #8b949e);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  padding: 6px 8px;
-  border-radius: 4px;
+  color: var(--text-secondary);
+  font: 560 12px var(--font-sans);
+  padding: 0 6px;
+  height: 40px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -199,18 +211,11 @@ body.is-resizing-ide * {
   gap: 6px;
 }
 .ws-view-tab:hover {
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text-primary, #c9d1d9);
+  color: var(--text-primary);
 }
 .ws-view-tab.active {
-  color: var(--accent);
-  background: rgba(88, 166, 255, 0.1);
-}
-[data-theme='light'] .ws-view-tab:hover {
-  background: rgba(0, 0, 0, 0.04);
-}
-[data-theme='light'] .ws-view-tab.active {
-  background: rgba(9, 105, 218, 0.08);
+  color: var(--text-primary);
+  box-shadow: inset 0 -2px var(--accent);
 }
 .ws-view-badge {
   display: inline-flex;

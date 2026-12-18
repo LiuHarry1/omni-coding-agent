@@ -1,5 +1,5 @@
 /**
- * Smoke: Read dedup stub + Edit invalidates + microcompact drops readFileState.
+ * Smoke: legacy Read stubs + snapshot updates + microcompact invalidation.
  * Run: npx tsx src/tests/test-read-file-state-dedup.ts
  */
 import assert from 'node:assert/strict'
@@ -13,7 +13,6 @@ import {
   formatReadOutputAsToolString,
   recordReadInState,
   recordWriteInState,
-  shouldDedupRead,
 } from '../utils/read/index.js'
 import { microCompact } from '../services/compact/microCompact.js'
 import { FILE_READ_TOOL_NAME } from '../constants/tool_names.js'
@@ -25,10 +24,8 @@ fs.writeFileSync(file, ' const x = 1\nconst y = 2\n')
 const state: ReadFileState = new Map()
 
 try {
-  assert.equal(shouldDedupRead(state, file, 1, undefined), false)
-  recordReadInState(state, file, 'body', 1, undefined)
-  assert.equal(shouldDedupRead(state, file, 1, undefined), true)
-  assert.equal(shouldDedupRead(state, file, 1, 10), false, 'different limit')
+  recordReadInState(state, file, 'body', undefined, undefined)
+  assert.equal(state.get(file)?.offset, 1)
   assert.equal(
     formatReadOutputAsToolString({
       type: 'file_unchanged',
@@ -36,21 +33,18 @@ try {
     }),
     FILE_UNCHANGED_STUB,
   )
-  console.log('[ok] dedup hit same range')
+  console.log('[ok] historical Read stub still renders')
 
   // Simulate edit → mtime changes + offset cleared
   fs.writeFileSync(file, 'const x = 1\nconst y = 3\n')
   recordWriteInState(state, file, 'edited')
-  assert.equal(
-    shouldDedupRead(state, file, 1, undefined),
-    false,
-    'write clears dedup eligibility',
-  )
-  console.log('[ok] write invalidates dedup')
+  assert.equal(state.get(file)?.content, 'edited')
+  assert.equal(state.get(file)?.offset, undefined)
+  console.log('[ok] write replaces Read snapshot')
 
   // Re-record then microcompact clears Read + state
   recordReadInState(state, file, 'body2', 1, 50)
-  assert.equal(shouldDedupRead(state, file, 1, 50), true)
+  assert.equal(state.get(file)?.limit, 50)
 
   const messages: Message[] = [
     {
@@ -115,7 +109,7 @@ try {
   })
   assert.ok(r.cleared >= 1)
   assert.equal(
-    shouldDedupRead(state, file, 1, 50),
+    state.has(file),
     false,
     'microcompact must drop readFileState for cleared Read',
   )
@@ -124,4 +118,4 @@ try {
   fs.rmSync(dir, { recursive: true, force: true })
 }
 
-console.log('[PASS] read file state dedup')
+console.log('[PASS] read file state')

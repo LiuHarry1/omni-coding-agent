@@ -311,7 +311,7 @@ export const useCloudWorkspaceStore = create((set, get) => {
       await cloudWorkspacesApi.remove(id)
       const rest = get().workspaces.filter(w => w.id !== id)
       recoverMissing(id, rest)
-      void useChatStore.getState().refreshSessions()
+      void useChatStore.getState().refreshSessions({ force: true })
     },
   }
 })

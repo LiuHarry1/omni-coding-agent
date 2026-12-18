@@ -1,24 +1,72 @@
-import { relativeTime } from './utils.js'
-
-/** How many past sessions the home page lists. */
-export const HOME_RECENT_LIMIT = 4
-
 /**
- * A click fills the composer with this text and does not send it.
- * The label and the draft are the same sentence.
+ * The chip shows `label`; a click fills the composer with `prompt` and does
+ * not send it. `needsToken` marks a starter whose skill needs a token first.
  */
 export const DESKTOP_HOME_STARTERS = [
-  'Fix a failing test',
-  'Open a page and summarize it',
-  'Drive an app on this computer',
-  'Explain this repository',
+  {
+    label: '在 Concur 中填写报销单',
+    icon: 'browser',
+    prompt: '请帮我在 Concur 里报销一下，我的发票都在这个目录里：【请粘贴发票目录路径】',
+  },
+  {
+    label: 'Automate a desktop workflow',
+    icon: 'desktop',
+    prompt:
+      'Help me complete the workflow below. Confirm the steps with me before saving changes or sending anything.\n\nDesktop app and task: ',
+  },
+  {
+    label: 'Summarize a document',
+    icon: 'book',
+    prompt:
+      'Summarize the attached document for my team. Lead with the main takeaway, then list decisions, open questions, and next steps. Include owners and deadlines only where the document specifies them.',
+  },
+  {
+    label: 'Draft a weekly status update',
+    icon: 'draft',
+    prompt:
+      'Draft a concise weekly update for my team based on the notes below. Highlight progress, blockers that need attention, and priorities for next week.\n\nNotes: ',
+  },
 ]
 
 export const CLOUD_HOME_STARTERS = [
-  'Build a page and preview it',
-  'Explain this repository',
-  'Fix a failing test',
-  'Find where this is implemented',
+  {
+    label: 'Look up WeTrack STS-14441',
+    icon: 'issue',
+    prompt:
+      'Look up WeTrack issue STS-14441 using wetrack-manager skill and summarize its status and linked SWRs',
+    needsToken: true,
+  },
+  {
+    label: 'Search WeShare',
+    icon: 'search',
+    prompt:
+      'Use weshare-manager to find relevant WeShare pages, summarize them, and include links. Topic: ',
+    needsToken: true,
+  },
+  {
+    label: 'Search TDC documentation',
+    icon: 'book',
+    prompt:
+      'Use TDC Docs MCP to explain how to write a SmarTest 8 test method. Include an example and cite the documentation.',
+  },
+  {
+    label: 'Write a Memory Test program',
+    icon: 'code',
+    prompt:
+      'Use the search-memory knowledge base to write a minimal Memory Test program and explain how it works.',
+  },
+  {
+    label: 'Debug test failures',
+    icon: 'tools',
+    prompt:
+      'Analyze this SmarTest or Memory Test failure log against the workspace files. Identify the likely root cause and suggest a fix: ',
+  },
+  {
+    label: 'Explore the cloud workspace',
+    icon: 'workspace',
+    prompt:
+      'Inspect the cloud workspace, identify the main entry points, and summarize how the project is organized.',
+  },
 ]
 
 /** The sentences under the composer for this runtime. */
@@ -36,59 +84,4 @@ export function isHome(state) {
     !state.sessionReadOnly &&
     state.bubbleOrder.length === 0
   )
-}
-
-/**
- * The sessions worth going back to, in the order the list has them (newest
- * first): ones with something in them, other than the one that is open.
- */
-export function recentSessions(
-  sessions,
-  { currentSessionId = null, limit = HOME_RECENT_LIMIT } = {},
-) {
-  return (sessions ?? [])
-    .filter(s => s.id !== currentSessionId && s.messageCount > 0)
-    .slice(0, limit)
-}
-
-/** True when both timestamps fall on the same local calendar day. */
-export function isSameLocalDay(ts, now = Date.now()) {
-  if (!ts) return false
-  const a = new Date(ts)
-  const b = new Date(now)
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  )
-}
-
-/**
- * One heading for the list. A list that is entirely from today reads as
- * Today; a time on every row would just repeat. Mixed days stay Recent.
- */
-export function recentHeading(sessions, now = Date.now()) {
-  if (
-    sessions?.length > 0 &&
-    sessions.every(s => isSameLocalDay(s.createdAt, now))
-  ) {
-    return 'Today'
-  }
-  return 'Recent'
-}
-
-/**
- * The quiet text at the end of a row: someone else's email, and a time
- * only once the session is from another day.
- */
-export function recentMeta(session, { email, now = Date.now() } = {}) {
-  const owner =
-    session?.ownerEmail && session.ownerEmail !== email
-      ? session.ownerEmail
-      : ''
-  const when =
-    session?.createdAt && !isSameLocalDay(session.createdAt, now)
-      ? relativeTime(session.createdAt, now)
-      : ''
-  return [owner, when].filter(Boolean).join(' · ')
 }

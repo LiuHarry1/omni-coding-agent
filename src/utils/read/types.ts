@@ -65,7 +65,7 @@ export type ReadPdfPartsOutput = {
   }
 }
 
-/** Same path+range Read while mtime unchanged — model should reuse earlier tool_result. */
+/** Legacy result retained for transcripts recorded before explicit rereads. */
 export type ReadFileUnchangedOutput = {
   type: 'file_unchanged'
   file: { filePath: string }
@@ -184,7 +184,7 @@ export class MaxFileReadTokenExceededError extends Error {
   }
 }
 
-/** Per-path cache entry for Read dedup + Edit/Write bookkeeping. */
+/** Per-path snapshot for attachment deduplication and Edit/Write validation. */
 export interface ReadFileStateEntry {
   content: string
   /** Fork-local staged text for Edit planning. The disk snapshot stays unchanged. */
@@ -200,10 +200,7 @@ export interface ReadFileStateEntry {
   /** Path mentioned by an automatic summary, not a Read or edit snapshot. */
   compactReference?: boolean
   timestamp: number
-  /**
-   * Present when this entry came from the Read tool (enables file_unchanged dedup).
-   * Edit/Write leave these undefined so dedup never matches against post-edit mtime alone.
-   */
+  /** Requested Read range. Edit/Write snapshots omit both fields. */
   offset?: number
   limit?: number
   /**

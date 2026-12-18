@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import * as fs from 'fs'
 import * as path from 'path'
 import { getSessionDataDir } from '../../session/paths.js'
@@ -101,53 +102,107 @@ function recoverRunIndex(
 function readRunIndex(agentHome?: string): RunIndex {
   const home = resolveAgentHome(agentHome)
   const filePath = runIndexPath(agentHome)
-  if (!fs.existsSync(filePath)) return emptyRunIndex()
+  let raw: string
   try {
-    const parsed = JSON.parse(
-      fs.readFileSync(filePath, 'utf8'),
-    ) as Partial<RunIndex>
-    if (
-      parsed?.version !== 1 ||
-      !parsed.runs ||
-      typeof parsed.runs !== 'object' ||
-      Array.isArray(parsed.runs)
-    ) {
-      return recoverRunIndex(filePath, home, 'invalid schema')
-    }
-    const index: RunIndex = {
-      version: 1,
-      runs: parsed.runs,
-      activeBySession:
-        parsed.activeBySession &&
-        typeof parsed.activeBySession === 'object' &&
-        !Array.isArray(parsed.activeBySession)
-          ? parsed.activeBySession
-          : {},
-    }
-    if (!parsed.activeBySession) {
-      rebuildActivePointers(index, home)
-      writeRunIndex(index, home)
-      calibratedHomes.add(path.resolve(home))
-    }
-    return index
+    raw = fs.readFileSync(filePath, 'utf8')
   } catch (error) {
-    return recoverRunIndex(
-      filePath,
-      home,
-      error instanceof Error ? error.message : String(error),
-    )
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      return emptyRunIndex()
+    throw error
   }
+
+  // I/O failures (including a failed upgrade write) are not corruption.
+  let parsed: Partial<RunIndex>
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    return recoverRunIndex(filePath, home, 'invalid JSON')
+  }
+  if (
+    parsed?.version !== 1 ||
+    !parsed.runs ||
+    typeof parsed.runs !== 'object' ||
+    Array.isArray(parsed.runs)
+  ) {
+    return recoverRunIndex(filePath, home, 'invalid schema')
+  }
+  const index: RunIndex = {
+    version: 1,
+    runs: parsed.runs,
+    activeBySession: parsed.activeBySession ?? {},
+  }
+  if (
+    !parsed.activeBySession ||
+    typeof parsed.activeBySession !== 'object' ||
+    Array.isArray(parsed.activeBySession)
+  ) {
+    rebuildActivePointers(index, home)
+    writeRunIndex(index, home)
+    calibratedHomes.add(path.resolve(home))
+  }
+  return index
 }
 
+const RENAME_BACKOFF_MS = [5, 10, 20, 40]
+const retryWait = new Int32Array(new SharedArrayBuffer(4))
+
 function atomicWriteJson(filePath: string, value: unknown): void {
+  const json = `${JSON.stringify(value, null, 2)}\n`
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  const tmp = `${filePath}.${randomUUID()}.tmp`
+  const started = Date.now()
+  let operation = 'open'
+  let attempts = 1
+  let owned = false
+  const logFailure = (op: string, error: unknown) => {
+    const code = (error as NodeJS.ErrnoException)?.code ?? 'unknown'
+    console.warn(
+      `[runs] ${op} ${path.basename(filePath)} code=${code} attempt=${attempts} elapsed=${Date.now() - started}ms`,
+    )
+  }
   try {
-    fs.renameSync(tmp, filePath)
-  } catch {
-    fs.rmSync(filePath, { force: true })
-    fs.renameSync(tmp, filePath)
+    const fd = fs.openSync(tmp, 'wx')
+    owned = true
+    operation = 'write'
+    try {
+      fs.writeFileSync(fd, json, 'utf8')
+      operation = 'close'
+    } finally {
+      fs.closeSync(fd)
+    }
+
+    // Keep checkpoint ordering synchronous. Never unlink the previous snapshot:
+    // Windows readers may briefly deny delete sharing on the destination.
+    operation = 'rename'
+    for (;;) {
+      try {
+        fs.renameSync(tmp, filePath)
+        return
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        const delay = RENAME_BACKOFF_MS[attempts - 1]
+        if (
+          process.platform !== 'win32' ||
+          delay === undefined ||
+          (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')
+        )
+          throw error
+        logFailure('retry rename', error)
+        Atomics.wait(retryWait, 0, 0, delay)
+        attempts++
+      }
+    }
+  } catch (error) {
+    logFailure(operation, error)
+    if (owned) {
+      try {
+        fs.unlinkSync(tmp)
+      } catch (cleanupError) {
+        logFailure('cleanup', cleanupError)
+      }
+    }
+    throw error
   }
 }
 

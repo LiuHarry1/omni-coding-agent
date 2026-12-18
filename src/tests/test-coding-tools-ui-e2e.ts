@@ -185,16 +185,10 @@ async function openTemporaryWorkspace(
   )
 }
 
-async function createFreshSession(page: Page): Promise<string> {
-  const oldSessionId = await page.evaluate(() =>
-    localStorage.getItem('coding_agent_session_id'),
+async function sentSessionId(page: Page): Promise<string> {
+  await page.waitForFunction(() =>
+    Boolean(localStorage.getItem('coding_agent_session_id')),
   )
-  await page.locator('.session-icon-btn').click()
-  await page.getByRole('button', { name: 'New session' }).click()
-  await page.waitForFunction(previous => {
-    const current = localStorage.getItem('coding_agent_session_id')
-    return Boolean(current && current !== previous)
-  }, oldSessionId)
   const sessionId = await page.evaluate(() =>
     localStorage.getItem('coding_agent_session_id'),
   )
@@ -202,11 +196,7 @@ async function createFreshSession(page: Page): Promise<string> {
   return sessionId
 }
 
-async function setInitialMode(
-  page: Page,
-  sessionId: string,
-  workspace: string,
-): Promise<void> {
+async function setInitialMode(page: Page): Promise<void> {
   if (!INITIAL_MODE) return
   assert.ok(
     ['agent', 'ask', 'plan'].includes(INITIAL_MODE),
@@ -225,19 +215,6 @@ async function setInitialMode(
       expectedLabel,
     INITIAL_MODE[0]!.toUpperCase() + INITIAL_MODE.slice(1),
   )
-  const response = await api<{ mode: string }>(
-    page,
-    endpoint(AGENT_URL, 'session/mode'),
-    {
-      method: 'POST',
-      body: {
-        session_id: sessionId,
-        mode: INITIAL_MODE,
-        workspace,
-      },
-    },
-  )
-  assert.equal(response.mode, INITIAL_MODE)
 }
 
 function transcriptToolNames(transcript: { messages: unknown[] }): string[] {
@@ -474,14 +451,32 @@ async function run(): Promise<void> {
     await openTemporaryWorkspace(page, temporary)
     console.log(`temporary workspace: ${temporary.workspace}`)
 
-    sessionId = await createFreshSession(page)
-    console.log(`session: ${sessionId}`)
-    await setInitialMode(page, sessionId, temporary.workspace)
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    assert.equal(
+      await page.evaluate(() =>
+        localStorage.getItem('coding_agent_session_id'),
+      ),
+      null,
+      'New chat must not pre-create a session',
+    )
+    await setInitialMode(page)
 
     const composer = page.locator('.input-textarea')
     await composer.fill(PROMPT)
-    await page.locator('.composer-btn--send').click()
+    const [turn] = await Promise.all([
+      page.waitForRequest(
+        request =>
+          request.method() === 'POST' &&
+          new URL(request.url()).pathname === '/chat',
+      ),
+      page.locator('.composer-btn--send').click(),
+    ])
+    const submitted = turn.postDataJSON()
+    assert.equal(submitted.session_id, null)
+    if (INITIAL_MODE) assert.equal(submitted.mode, INITIAL_MODE)
     await page.locator('.msg-user').filter({ hasText: PROMPT }).waitFor()
+    sessionId = await sentSessionId(page)
+    console.log(`session: ${sessionId}`)
 
     // Completion restores the send button. Mutating-tool tests can opt in to
     // approving each one-time filesystem permission prompt.
