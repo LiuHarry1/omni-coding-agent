@@ -150,6 +150,26 @@ async function main(): Promise<void> {
     assert.match(missingRead.result, /^Error: File does not exist:/)
     assert.equal(missingRead.toolUseResult, undefined)
 
+    // Notebook content reaches the model but is omitted from the UI payload.
+    const notebook = 'notes.ipynb'
+    const notebookPath = path.join(workspace, notebook)
+    fs.writeFileSync(
+      notebookPath,
+      JSON.stringify({ cells: [{ cell_type: 'code', source: ['print(42)'] }] }),
+    )
+    const cells = await run(FILE_READ_TOOL_NAME, { file_path: notebook })
+    assert.match(cells.result, /print\(42\)/)
+    assert.deepEqual(toolData(cells), {
+      type: 'notebook',
+      file: { filePath: notebook, cells: [] },
+    })
+
+    fs.writeFileSync(notebookPath, '{')
+    const invalid = await run(FILE_READ_TOOL_NAME, { file_path: notebook })
+    assert.equal(invalid.isError, true)
+    assert.match(invalid.result, /invalid notebook JSON/)
+    assert.equal(invalid.toolUseResult, undefined)
+
     const created = await run(WRITE_FILE_TOOL_NAME, {
       file_path: 'generated/deep/new.txt',
       content: 'one\ntwo',

@@ -140,19 +140,3 @@ export function isPathInWorkspace(
   if (path.isAbsolute(rel)) return false
   return true
 }
-
-/**
- * Throws a user-facing error if `absPath` is outside `workspaceRoot`.
- * Use from write-side tools to enforce the boundary.
- */
-export function assertPathInWorkspace(
-  absPath: string,
-  workspaceRoot: string,
-): void {
-  if (!isPathInWorkspace(absPath, workspaceRoot)) {
-    throw new Error(
-      `Refused: "${absPath}" is outside the workspace "${workspaceRoot}". ` +
-        `Writes must stay inside the workspace.`,
-    )
-  }
-}

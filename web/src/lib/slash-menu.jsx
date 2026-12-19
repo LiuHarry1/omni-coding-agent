@@ -56,10 +56,6 @@ export function rowFromSectionRow(section, row) {
   return { kind: 'less', groupLabel: section.label }
 }
 
-export function clearSlashToken(value) {
-  return value.replace(/^\s*\/[^\s\n]*/, '')
-}
-
 export function SlashMenuIcon({ type }) {
   if (type === 'skill') {
     return (

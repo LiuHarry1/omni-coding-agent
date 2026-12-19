@@ -4,6 +4,7 @@
  * - Small / native-PDF providers: file:// document follow-up (hydrate at API)
  * - `pages` / non-native providers: `pdftoppm` → JPEG page images → image follow-ups
  */
+import { formatAttachmentSize } from '../../constants/attachment-types.js'
 import { randomUUID } from 'crypto'
 import { execFile } from 'child_process'
 import * as fs from 'fs'
@@ -35,12 +36,6 @@ export type PdfErrorReason =
 export type PdfResult<T> =
   | { success: true; data: T }
   | { success: false; error: { reason: PdfErrorReason; message: string } }
-
-export function formatPdfFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
 
 /** Parse a page range — supports `5`, `1-10`, `3-`. */
 export function parsePdfPageRange(pages: string): PdfPageRange | null {
@@ -161,7 +156,7 @@ export async function readPDF(
         success: false,
         error: {
           reason: 'too_large',
-          message: `PDF file exceeds maximum allowed size of ${formatPdfFileSize(PDF_TARGET_RAW_SIZE)}.`,
+          message: `PDF file exceeds maximum allowed size of ${formatAttachmentSize(PDF_TARGET_RAW_SIZE)}.`,
         },
       }
     }
@@ -209,10 +204,6 @@ export async function readPDF(
 }
 
 let pdftoppmAvailable: boolean | undefined
-
-export function resetPdftoppmCache(): void {
-  pdftoppmAvailable = undefined
-}
 
 export async function isPdftoppmAvailable(): Promise<boolean> {
   if (pdftoppmAvailable !== undefined) return pdftoppmAvailable
@@ -285,7 +276,7 @@ export async function extractPDFPages(
         success: false,
         error: {
           reason: 'too_large',
-          message: `PDF file exceeds maximum allowed size for page extraction (${formatPdfFileSize(PDF_MAX_EXTRACT_SIZE)}).`,
+          message: `PDF file exceeds maximum allowed size for page extraction (${formatAttachmentSize(PDF_MAX_EXTRACT_SIZE)}).`,
         },
       }
     }

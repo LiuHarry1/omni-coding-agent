@@ -105,3 +105,10 @@ export function resolvePath(
   // Always resolve — never path.join (win32 join(cwd, abs) concatenates).
   return { abs: path.resolve(cwd, processed) }
 }
+
+export function filePathFromArgs(args: unknown): string | null {
+  if (!args || typeof args !== 'object') return null
+  const record = args as Record<string, unknown>
+  const fp = record.file_path ?? record.path
+  return typeof fp === 'string' ? fp : null
+}

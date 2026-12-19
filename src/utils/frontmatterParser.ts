@@ -36,29 +36,6 @@ export function parseToolList(value: unknown): string[] | undefined {
   return arr
 }
 
-/**
- * Parse `paths:` frontmatter — glob patterns this extension applies to.
- * Accepts comma-separated string or YAML list. Does NOT brace-expand here
- * (matching against picomatch/minimatch handles braces natively).
- */
-export function parseGlobList(value: unknown): string[] | undefined {
-  if (value === undefined || value === null) return undefined
-  if (typeof value === 'string') {
-    const list = value
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean)
-    return list.length ? list : undefined
-  }
-  if (Array.isArray(value)) {
-    const list = value.filter(
-      (v): v is string => typeof v === 'string' && v.trim() !== '',
-    )
-    return list.length ? list : undefined
-  }
-  return undefined
-}
-
 export function parseBool(value: unknown): boolean | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value === 'boolean') return value

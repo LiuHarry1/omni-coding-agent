@@ -48,7 +48,6 @@ import {
 import {
   extractPDFPages,
   extractPdfText,
-  formatPdfFileSize,
   getPdfPageCount,
   readPDF,
 } from '../read/read-pdf.js'
@@ -245,7 +244,7 @@ async function resolvePdfAttachment(
   shellCopy?: ShellCopy,
 ): Promise<{ messages: Message[]; warning?: string }> {
   const pageCount = await getPdfPageCount(absPath)
-  const sizeText = formatPdfFileSize(fs.statSync(absPath).size)
+  const sizeText = formatAttachmentSize(fs.statSync(absPath).size)
   const header = pdfPrelude(
     absPath,
     displayName,

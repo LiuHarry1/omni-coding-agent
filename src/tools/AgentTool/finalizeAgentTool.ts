@@ -4,7 +4,7 @@
  * so the parent still receives a useful summary.
  */
 
-import type { Message } from '../../core/types.js'
+import type { Message, ToolResultBlockParam } from '../../core/types.js'
 import { isRoleMessage } from '../../core/types.js'
 
 /** Empty-output marker shown to the parent when the subagent produced no text. */
@@ -88,16 +88,15 @@ function previousTurnMessage(messages: Message[], from: number): number {
   return -1
 }
 
-/**
- * Resolve the string returned to the parent Task tool.
- * Prefer message-history extraction; fall back to loop accumulator;
- * never return empty — use the no-output marker.
- */
-export function finalizeSubagentReturn(
-  messages: Message[],
-  finalText: string,
-): string {
-  const fromHistory = extractPartialResult(messages)
-  const text = (fromHistory ?? finalText).trim()
-  return text || SUBAGENT_NO_OUTPUT_MARKER
+export function mapAgentToolResult(
+  output: unknown,
+  toolUseID: string,
+): ToolResultBlockParam {
+  const { text } = output as { text: string }
+  return {
+    tool_use_id: toolUseID,
+    type: 'tool_result',
+    content: text,
+    ...(text.startsWith('Error:') ? { is_error: true } : {}),
+  }
 }

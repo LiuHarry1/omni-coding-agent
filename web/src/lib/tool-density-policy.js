@@ -108,25 +108,3 @@ export function resolveChevron(kind, ctx = {}) {
       return { showChevron: hasBody }
   }
 }
-
-/** Map tool name → density kind (overridden by TOOL_META.density when set). */
-export const DEFAULT_DENSITY_BY_TOOL = {
-  read: 'read',
-  Read: 'read',
-  grep: 'explore-line',
-  Grep: 'explore-line',
-  glob: 'explore-line',
-  Glob: 'explore-line',
-  list_dir: 'explore-line',
-  list_directory: 'explore-line',
-  web_search: 'explore-line',
-  WebSearch: 'explore-line',
-  search: 'explore-line',
-  web_fetch: 'explore-line',
-  WebFetch: 'explore-line',
-  fetch: 'explore-line',
-  bash: 'shell',
-  Bash: 'shell',
-  powershell: 'shell',
-  PowerShell: 'shell',
-}

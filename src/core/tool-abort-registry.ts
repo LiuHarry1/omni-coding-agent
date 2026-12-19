@@ -42,10 +42,6 @@ export function clearToolAbort(sessionId: string, toolUseId: string): void {
   controllers.delete(key(sessionId, toolUseId))
 }
 
-export function isToolAborted(sessionId: string, toolUseId: string): boolean {
-  return controllers.get(key(sessionId, toolUseId))?.signal.aborted === true
-}
-
 /** Abort every registered tool for a session (turn Stop). */
 export function abortAllToolsForSession(sessionId: string): void {
   const prefix = `${sessionId}:`

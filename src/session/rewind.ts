@@ -86,10 +86,6 @@ function messageInput(message: Message, sessionId?: string): UserInput {
   return { prompt }
 }
 
-export function messageText(message: Message): string {
-  return messageInput(message).prompt
-}
-
 export interface RewindPreview {
   canRestoreFiles: boolean
   changedFiles: string[]

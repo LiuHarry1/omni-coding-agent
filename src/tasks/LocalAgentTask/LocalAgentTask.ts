@@ -6,6 +6,7 @@
  * working after the turn that launched it has ended, and reports back with
  * a task notification on the session's command queue.
  */
+import { escapeXml } from '../../utils/task/outputFormatting.js'
 import {
   createTaskStateBase,
   generateTaskId,
@@ -166,14 +167,6 @@ export function killAsyncAgent(
       ...(partialResult ? { result: partialResult } : {}),
     }
   })
-}
-
-function escapeXml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
 }
 
 /**

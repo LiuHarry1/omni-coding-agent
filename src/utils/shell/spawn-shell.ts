@@ -44,14 +44,6 @@ export type PreparedShellSpawn = {
   cwdFileNative: string
 }
 
-export type ShellExecResult = {
-  stdout: string
-  stderr: string
-  code: number | null
-  cwdAfter?: string
-  child: ChildProcess
-}
-
 export type RunShellCommandResult = {
   stdout: string
   stderr: string

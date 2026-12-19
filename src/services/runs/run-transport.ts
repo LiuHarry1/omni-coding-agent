@@ -1,3 +1,4 @@
+import { protocolEventName } from '../../core/protocol-sink.js'
 import type { ServerResponse } from 'http'
 import type { OutgoingMessage } from '../../../protocol/src/wire.js'
 import type { SSETransport } from '../../core/types.js'
@@ -6,15 +7,6 @@ import type { DurableRunState, StoredRunEvent } from './types.js'
 import { isTerminalRunStatus } from './types.js'
 
 const KEEP_ALIVE_MS = 20_000
-
-function protocolEventName(msg: OutgoingMessage): string {
-  if (msg.type === 'control_request' || msg.type === 'control_response') {
-    return msg.type
-  }
-  return 'subtype' in msg && typeof msg.subtype === 'string'
-    ? `${msg.type}.${msg.subtype}`
-    : msg.type
-}
 
 function serializeEvent(event: StoredRunEvent): string {
   const payload = JSON.stringify(event.event).replace(/\u2028|\u2029/g, c =>

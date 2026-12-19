@@ -139,10 +139,6 @@ export function attachmentKind(file) {
   return 'text'
 }
 
-export function isImageFile(file) {
-  return attachmentKind(file) === 'image'
-}
-
 export function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -214,8 +210,4 @@ export function extractDroppedFiles(dataTransfer) {
     }
   }
   return files
-}
-
-export function extractImages(dataTransfer) {
-  return extractDroppedFiles(dataTransfer).filter(isImageFile)
 }

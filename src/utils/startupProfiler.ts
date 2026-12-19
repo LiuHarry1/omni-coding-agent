@@ -23,10 +23,6 @@ export function profileCheckpoint(name: string): void {
   console.error(`[profile] ${name} +${delta}ms (t=${now - startedAt}ms)`)
 }
 
-export function isProfilingEnabled(): boolean {
-  return ENABLED
-}
-
 export type TurnProfiler = {
   checkpoint(name: string, fields?: Record<string, string | number>): void
 }

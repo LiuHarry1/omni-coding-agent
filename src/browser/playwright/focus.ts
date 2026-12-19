@@ -30,7 +30,6 @@ export type FocusLevel = 'tab' | 'window'
 const RESTORE_DEBOUNCE_MS = 600
 
 let restoreTabAfterInput = false
-let inputFocusDepth = 0
 
 let pendingRestore: {
   backend: BrowserBackend
@@ -45,10 +44,6 @@ export function applyFocusConfig(opts: {
   if (opts.restoreTabAfterInput !== undefined) {
     restoreTabAfterInput = opts.restoreTabAfterInput
   }
-}
-
-export function isInsideInputFocus(): boolean {
-  return inputFocusDepth > 0
 }
 
 function cancelPendingRestore(): void {
@@ -164,7 +159,6 @@ export async function withInputFocus<T>(
 ): Promise<T> {
   const userTab =
     backend.kind === 'extension' ? await getActiveUserTabId(backend) : null
-  inputFocusDepth++
   try {
     if (backend.kind === 'extension') {
       cancelPendingRestore()
@@ -179,7 +173,6 @@ export async function withInputFocus<T>(
     }
     return await fn()
   } finally {
-    inputFocusDepth--
     if (backend.kind === 'extension') {
       scheduleRestore(backend, userTab, targetId)
     }

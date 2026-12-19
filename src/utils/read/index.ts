@@ -1,3 +1,4 @@
+import { formatAttachmentSize } from '../../constants/attachment-types.js'
 import * as fs from 'fs'
 import * as path from 'path'
 import { pathToFileURL } from 'url'
@@ -32,7 +33,6 @@ import { readNotebookFile } from './read-notebook.js'
 import {
   assertPageRangeSize,
   extractPDFPages,
-  formatPdfFileSize,
   getPdfPageCount,
   parsePdfPageRange,
   readPDF,
@@ -135,7 +135,7 @@ async function buildPdfDocumentFollowUp(
     {
       type: 'text',
       text: wrapReminder(
-        `PDF file attached from Read (${output.file.filePath}, ${output.file.pageCount ?? '?'} pages, ${formatPdfFileSize(output.file.originalSize)}).`,
+        `PDF file attached from Read (${output.file.filePath}, ${output.file.pageCount ?? '?'} pages, ${formatAttachmentSize(output.file.originalSize)}).`,
       ),
     },
     {
@@ -362,9 +362,9 @@ export function formatReadOutputAsToolString(output: ReadOutput): string {
       return `${output.file.filePath} (${output.file.cells.length} cells)\n${JSON.stringify(output.file.cells, null, 2)}`
     case 'pdf':
       // Metadata only — document bytes are in the follow-up.
-      return `PDF file read: ${output.file.filePath} (${formatPdfFileSize(output.file.originalSize)})`
+      return `PDF file read: ${output.file.filePath} (${formatAttachmentSize(output.file.originalSize)})`
     case 'parts':
-      return `PDF pages extracted: ${output.file.count} page(s) from ${output.file.filePath} (${formatPdfFileSize(output.file.originalSize)})`
+      return `PDF pages extracted: ${output.file.count} page(s) from ${output.file.filePath} (${formatAttachmentSize(output.file.originalSize)})`
     case 'pdf_pages':
       return output.file.text
   }

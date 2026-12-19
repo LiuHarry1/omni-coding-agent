@@ -32,7 +32,7 @@ src/
 ```text
 tools/FooTool/
   FooTool.ts    # export const definition: ToolDefinition
-  prompt.ts     # 名称常量 / 描述（无 Ink UI.tsx — 渲染在 Web 客户端）
+  prompt.ts     # 可选：独立的提示词或描述生成逻辑
 ```
 
 在 [`tools.ts`](tools.ts) 中 import 并 `defaultRegistry.register(...)`。运行时工具名仍来自 [`constants/tool_names.ts`](constants/tool_names.ts)（`Bash`、`Read`、`Agent`…）。
@@ -59,7 +59,7 @@ tools/FooTool/
 
 ### 添加新工具
 
-1. 新建 `tools/MyTool/MyTool.ts` + `prompt.ts`，导出 `definition`
+1. 新建 `tools/MyTool/MyTool.ts`，导出 `definition`。直接引用 `constants/tool_names.ts` 中的名称；提示词较长时再拆出 `prompt.ts`。
 2. 在 `tools.ts` 注册
 3. 如需从模型侧隐藏，用 `shouldDefer` / `disabledTools` / mode 限制
 

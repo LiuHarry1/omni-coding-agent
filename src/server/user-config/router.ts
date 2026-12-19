@@ -22,10 +22,6 @@ import { MarketplaceOwnershipIndex } from './ownership.js'
 
 type ConfigPlane = Pick<ExecutionPlane, 'registry' | 'workspaces'>
 
-export type ExtensionConfigScope = 'user' | 'workspace'
-export type ExtensionConfigTarget =
-  { scope: 'user' } | { scope: 'workspace'; workspace: WorkspaceHandle }
-
 export type ExtensionConfigRouterDeps = {
   profile?: RuntimeProfile
   getPlane?: () => ConfigPlane

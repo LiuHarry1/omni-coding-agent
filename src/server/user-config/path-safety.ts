@@ -10,8 +10,6 @@ export const USER_CONFIG_ROOTS = [
   'commands',
 ] as const
 
-export type UserConfigRoot = (typeof USER_CONFIG_ROOTS)[number]
-
 const ROOT_SET = new Set<string>(USER_CONFIG_ROOTS)
 const MAX_TREE_ENTRIES = 10_000
 export const USER_CONFIG_INTERNAL_STAGE_PREFIX = '.user-config-stage-'

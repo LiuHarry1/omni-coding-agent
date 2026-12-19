@@ -1,3 +1,4 @@
+import { memberIdsEqual } from '../../lib/bubbles/flat-elements.js'
 import { memo, useMemo } from 'react'
 import { useChatStore } from '../../stores/chat-store.js'
 import { toolBubbleToPart } from '../../lib/bubbles/messages-to-bubbles.js'
@@ -54,12 +55,6 @@ function ToolGroupRow({
 
   if (embedded) return body
   return <div className='msg msg-assistant'>{body}</div>
-}
-
-function memberIdsEqual(a, b) {
-  if (a === b) return true
-  if (!a || !b || a.length !== b.length) return false
-  return a.every((id, i) => id === b[i])
 }
 
 export default memo(ToolGroupRow, (prev, next) => {

@@ -48,10 +48,6 @@ export function isInsideExcludedDir(relPath: string): boolean {
   return relPath.split('/').some(seg => EXCLUDED_DIR_NAMES.has(seg))
 }
 
-export function hasDotSegment(relPath: string): boolean {
-  return relPath.split('/').some(seg => seg.startsWith('.'))
-}
-
 export type ExcludeScope = 'vcs' | 'vcs+deps'
 
 export function buildRgExcludeGlobs(

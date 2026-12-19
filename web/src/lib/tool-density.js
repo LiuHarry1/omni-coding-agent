@@ -77,12 +77,6 @@ export const BUILT_IN_TOOLS = new Set([
 ])
 
 /**
- * Built-ins that fold into "Explored N tools".
- * Derived from TOOL_META.exploreGroupable in tool-registry-meta.js.
- */
-export const EXPLORE_BUILTINS = EXPLORE_GROUPABLE_NAMES
-
-/**
  * Pure read/ls groups need ≥ 3 steps before folding.
  * Grep / glob / web mix folds at N ≥ 2.
  */

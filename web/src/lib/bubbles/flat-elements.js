@@ -3,11 +3,7 @@
  * Does NOT write groups back into the store.
  */
 
-import {
-  isBrowserTool,
-  isExploreTool,
-  coalesceToolRuns,
-} from '../tool-density.js'
+import { coalesceToolRuns } from '../tool-density.js'
 import { getToolMeta } from '../tool-registry-meta.js'
 import { formatWorkedDuration } from '../timeline.js'
 
@@ -302,8 +298,8 @@ function lastAssistantTurnId(order, byId) {
   return null
 }
 
-/** Whether a tool bubble is explore/browser groupable (for tests). */
-export function isGroupableToolBubble(b) {
-  if (!b || b.kind !== 'tool') return false
-  return isExploreTool(b) || isBrowserTool(b)
+export function memberIdsEqual(a, b) {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  return a.every((id, i) => id === b[i])
 }

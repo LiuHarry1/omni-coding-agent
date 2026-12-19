@@ -1,5 +1,4 @@
 import {
-  getDefaultShellToolName,
   isBashToolEnabled,
   isPowerShellToolEnabled,
 } from '../../utils/shell/shell-utils.js'
@@ -12,8 +11,6 @@ import {
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME,
 } from '../../constants/tool_names.js'
-
-export const SHELL_TOOL_NAME = getDefaultShellToolName()
 
 const SHELL_READ_ONLY_LINE = [
   ...(isBashToolEnabled()

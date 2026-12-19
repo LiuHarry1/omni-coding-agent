@@ -228,9 +228,5 @@ export class LocalProvider implements EnvironmentProvider {
   }
 }
 
-export function createLocalEnvironmentId(): string {
-  return 'local'
-}
-
 // re-export for version helpers used in tests
 export { readWorkerVersion }

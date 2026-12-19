@@ -1,6 +1,7 @@
 /**
  * LocalShellTask — explicit background shell tasks only.
  */
+import { escapeXml } from '../../utils/task/outputFormatting.js'
 import type { ExecutionBackend } from '../../execution/execution-backend.js'
 import {
   createTaskStateBase,
@@ -13,7 +14,6 @@ import {
   getTaskOutputPath,
   initTaskOutput,
   setTaskSessionId,
-  evictTaskOutput,
 } from '../../utils/task/diskOutput.js'
 import {
   registerTask,
@@ -38,14 +38,6 @@ export const LocalShellTask: Task = {
   kill(taskId, sessionId, execution) {
     killTask(sessionId, taskId, execution)
   },
-}
-
-function escapeXml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
 }
 
 function enqueueShellNotification(
@@ -132,7 +124,6 @@ async function watchUntilDone(opts: {
       null,
       toolUseId,
     )
-    void evictTaskOutput(taskId)
   }
 
   for (;;) {
@@ -180,7 +171,6 @@ async function watchUntilDone(opts: {
         exitCode,
         toolUseId,
       )
-      void evictTaskOutput(taskId)
       return
     }
 
@@ -205,11 +195,10 @@ async function watchUntilDone(opts: {
       sessionId,
       taskId,
       description,
-      status === 'killed' ? 'killed' : status,
+      status,
       exitCode,
       toolUseId,
     )
-    void evictTaskOutput(taskId)
     return
   }
 }

@@ -17,11 +17,7 @@
 import { promises as fs } from 'fs'
 import * as path from 'path'
 import matter from 'gray-matter'
-import {
-  getAppDirName,
-  getProjectAppDirsUpToHome,
-  getUserSubdir,
-} from './app-dir.js'
+import { getProjectAppDirsUpToHome } from './app-dir.js'
 import { getExtensionDir } from './managed-path.js'
 
 /** Flat-file kinds. Skills live in folders and use their own loader. */
@@ -217,20 +213,6 @@ export async function loadMarkdownConfigs(
   return [...managedFiles, ...userFiles, ...projectFilesNested.flat()].filter(
     (f): f is MarkdownFile => f !== null,
   )
-}
-
-/** Where would a user/project file for `kind` named `name` live? */
-export function suggestedPath(
-  kind: FlatMarkdownKind,
-  scope: Exclude<ExtensionSource, 'plugin' | 'managed'>,
-  name: string,
-  cwd: string,
-): string {
-  const dir =
-    scope === 'user'
-      ? getUserSubdir(kind)
-      : path.join(path.resolve(cwd), getAppDirName(), kind)
-  return path.join(dir, `${name}.md`)
 }
 
 export {

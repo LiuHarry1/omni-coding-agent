@@ -109,6 +109,3 @@ export function bumpUserConfigGeneration(
     if (generationQueues.get(root) === settled) generationQueues.delete(root)
   })
 }
-
-/** Semantic alias for cache invalidation call sites such as Marketplace. */
-export const invalidateUserConfig = bumpUserConfigGeneration

@@ -3,9 +3,6 @@ import { spawn, type ChildProcess } from 'child_process'
 
 export const isWindows = process.platform === 'win32'
 
-/** One-line platform summary for system prompts. */
-export const platformLabel = `${process.platform} (${process.arch})`
-
 function signalPosixProcessGroup(
   child: ChildProcess,
   signal: NodeJS.Signals,
@@ -49,11 +46,6 @@ export function forceKillChild(child: ChildProcess): void {
   } else {
     signalPosixProcessGroup(child, 'SIGKILL')
   }
-}
-
-export function normalizePathForCompare(p: string): string {
-  const resolved = path.resolve(p)
-  return isWindows ? resolved.toLowerCase() : resolved
 }
 
 export function normalizeGitPath(gitPath: string): string {

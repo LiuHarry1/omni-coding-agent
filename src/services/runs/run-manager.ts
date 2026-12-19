@@ -267,13 +267,6 @@ export function getActiveRunForSession(
   return findActiveRunStateForSession(sessionId, agentHome)
 }
 
-/** Non-terminal Runs owned by this process. */
-export function listActiveDurableRuns(): DurableRunState[] {
-  return [...runtimes.values()]
-    .map(runtime => runtime.state)
-    .filter(state => !isTerminalRunStatus(state.status))
-}
-
 export function attachDurableRunStream(
   runId: string,
   res: ServerResponse,

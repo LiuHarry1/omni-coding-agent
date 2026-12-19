@@ -1,6 +1,5 @@
 /**
- * The injected-script channel: console output, fetch/XHR traffic, and raw
- * expression evaluation.
+ * The injected-script channel for console output and fetch/XHR traffic.
  *
  * This is everything the browser tools cannot get from Playwright. Console and
  * network are event streams, and a `BrowserBackend` only speaks request/response
@@ -30,12 +29,11 @@ async function evaluate<T>(
   backend: BrowserBackend,
   targetId: string,
   expression: string,
-  awaitPromise = false,
 ): Promise<T> {
   const res = await backend.send<RuntimeEvaluateResult>(
     targetId,
     'Runtime.evaluate',
-    { expression, returnByValue: true, awaitPromise },
+    { expression, returnByValue: true, awaitPromise: false },
   )
   if (res.exceptionDetails) {
     const detail =
@@ -144,28 +142,4 @@ export async function sinceReport(
   since?: number,
 ): Promise<{ logs: ConsoleEntry[]; network: NetworkEntry[]; now: number }> {
   return callPage(backend, targetId, 'sinceReport', [since ?? null])
-}
-
-/**
- * `return (${expr})` is only valid for an expression. A statement body — one
- * that opens with `const`, `if`, a loop — becomes `return (const x = …)` and
- * dies with `Unexpected token`, so those get wrapped as a function body instead.
- */
-export function wrapPageExpression(expression: string): string {
-  const trimmed = expression.trim()
-  try {
-    new Function(`return (${trimmed})`)
-    return `(async () => { return (${trimmed}); })()`
-  } catch {
-    return `(async () => { ${trimmed} })()`
-  }
-}
-
-export async function evaluateExpression(
-  backend: BrowserBackend,
-  targetId: string,
-  expression: string,
-): Promise<unknown> {
-  await ensureScript(backend, targetId)
-  return evaluate(backend, targetId, wrapPageExpression(expression), true)
 }

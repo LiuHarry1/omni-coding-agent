@@ -1,9 +1,6 @@
 import { fileURLToPath } from 'url'
 import type { Diagnostic, DiagnosticFile } from '../../core/types.js'
 
-export type LspDiagnostic = Diagnostic
-export type LspDiagnosticFile = DiagnosticFile
-
 export interface PendingLspDiagnosticSet {
   serverName: string
   files: DiagnosticFile[]

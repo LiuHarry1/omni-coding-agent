@@ -5,7 +5,6 @@ import type {
   AttachmentMessage,
   AgentDefinition,
   Message,
-  ToolUseContext,
   AutoMemoryConfig,
 } from '../../core/types.js'
 import { getAgentMemoryDir } from '../../tools/AgentTool/agentMemory.js'
@@ -466,9 +465,4 @@ export async function consumeMemoryPrefetchWithTimeout(
     ),
     timedOut: false,
   }
-}
-
-/** Helper for tests / ToolUseContext typing. */
-export type PrefetchToolUseContext = ToolUseContext & {
-  memoryPrefetch?: MemoryPrefetch
 }

@@ -48,12 +48,3 @@ export function resolveAgentOverrides(
 
   return resolved
 }
-
-export function compareAgentsByName(
-  a: AgentDefinition,
-  b: AgentDefinition,
-): number {
-  return a.agentType.localeCompare(b.agentType, undefined, {
-    sensitivity: 'base',
-  })
-}

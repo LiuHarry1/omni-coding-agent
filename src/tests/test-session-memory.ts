@@ -5,7 +5,6 @@
 import * as fs from 'fs'
 import { tmpdir } from 'node:os'
 import * as path from 'path'
-import { fileURLToPath } from 'url'
 import { randomUUID } from 'crypto'
 import type {
   AnyTool,
@@ -64,7 +63,6 @@ import {
   endTurn,
 } from '../session/store.js'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const SESSION_ID = `sm-test-${randomUUID()}`
 const SM_CONFIG: SessionMemoryConfig = {
   enabled: true,

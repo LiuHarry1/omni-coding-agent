@@ -69,8 +69,3 @@ export function isValidExternalMode(value: unknown): value is ExternalMode {
     (EXTERNAL_MODES as readonly string[]).includes(value)
   )
 }
-
-export function getNextExternalMode(current: ExternalMode): ExternalMode {
-  const idx = EXTERNAL_MODES.indexOf(current)
-  return EXTERNAL_MODES[(idx + 1) % EXTERNAL_MODES.length]!
-}

@@ -17,9 +17,6 @@ export const CALL_TIMEOUT_MS = 60_000
  */
 export const POST_ACTION_SNAPSHOT_MS = 15_000
 
-/** Snapshot attached to an error path — best effort, so it fails fast. */
-export const ERROR_SNAPSHOT_TIMEOUT_MS = 8_000
-
 export const ACTION_TIMEOUT_MS = 8_000
 export const SNAPSHOT_TIMEOUT_MS = 8_000
 /**
@@ -110,8 +107,6 @@ export const SNAPSHOT_DIFF_INLINE_MAX_BYTES = 20_480
  */
 export const CDP_INLINE_MAX_CHARS = 25_000
 
-/** Hard wrap for non-browser tool text. */
-export const MODEL_TOOL_RESULT_MAX_CHARS = 16_000
 /**
  * Browser tool results must fit a full inline snapshot (25.6KB YAML)
  * plus action/url chrome. Below this, do not wrap or offload.

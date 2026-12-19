@@ -55,7 +55,10 @@ import { createSubagentWire } from '../../core/brokers/subagent-wire.js'
 import { randomUUID } from 'crypto'
 
 import { buildAgentListSection } from './agentListing.js'
-import { SUBAGENT_NO_OUTPUT_MARKER } from './finalizeAgentTool.js'
+import {
+  mapAgentToolResult,
+  SUBAGENT_NO_OUTPUT_MARKER,
+} from './finalizeAgentTool.js'
 import { isToolNameDisallowed } from './toolGlob.js'
 import {
   clearToolAbort,
@@ -172,15 +175,7 @@ assistant: Uses the ${AGENT_TOOL_NAME} tool to launch the ${PLAN_AGENT_TYPE} age
           : undefined
       return t === EXPLORE_AGENT_TYPE || t === 'explore'
     },
-    mapToolResultToToolResultBlockParam(output, toolUseID) {
-      const text = (output as { text: string }).text
-      return {
-        tool_use_id: toolUseID,
-        type: 'tool_result',
-        content: text,
-        ...(text.startsWith('Error:') ? { is_error: true } : {}),
-      }
-    },
+    mapToolResultToToolResultBlockParam: mapAgentToolResult,
     outputSchema: z.object({
       text: z.string(),
       /** The run's id: its transcript can be read and continued by it. */

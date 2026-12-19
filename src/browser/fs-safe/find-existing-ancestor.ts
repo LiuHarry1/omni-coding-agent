@@ -1,17 +1,9 @@
 /** Walk up until an existing path, or null at the filesystem root. */
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { FsSafeError } from './errors.js'
 
 function isNodeError(value: unknown): value is NodeJS.ErrnoException {
   return Boolean(value && typeof value === 'object' && 'code' in value)
-}
-
-export function assertAbsolutePathInput(filePath: string): string {
-  if (!path.isAbsolute(filePath)) {
-    throw new FsSafeError('invalid-path', 'path must be absolute')
-  }
-  return path.normalize(filePath)
 }
 
 export async function findExistingAncestor(

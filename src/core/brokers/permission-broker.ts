@@ -72,14 +72,3 @@ export function answerPermission(id: string, value: PermissionAnswer): boolean {
   p.resolve({ answered: true, value })
   return true
 }
-
-export function rejectPermission(id: string): boolean {
-  const p = pending.get(id)
-  if (!p) return false
-  p.resolve({ answered: false, reason: 'cancelled' })
-  return true
-}
-
-export function listPendingPermissionIds(): string[] {
-  return [...pending.keys()]
-}

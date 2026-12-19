@@ -1,3 +1,4 @@
+import { formatAttachmentSize } from '../../constants/attachment-types.js'
 import type { Message, UserContentPart, UserMessage } from '../../core/types.js'
 import { createMetaUserMessage } from '../../core/message-factory.js'
 import type { Attachment } from './types.js'
@@ -89,12 +90,6 @@ function fileAttachmentToMessages(attachment: {
   return msgs
 }
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
-
 export function attachmentToMessages(attachment: Attachment): Message[] {
   switch (attachment.type) {
     case 'directory': {
@@ -114,7 +109,7 @@ export function attachmentToMessages(attachment: Attachment): Message[] {
 
     case 'uploaded_binary': {
       const intro =
-        `The user attached ${attachment.displayPath} (${attachment.mediaType}, ${formatFileSize(attachment.fileSize)}). ` +
+        `The user attached ${attachment.displayPath} (${attachment.mediaType}, ${formatAttachmentSize(attachment.fileSize)}). ` +
         `Its contents cannot be shown inline.`
       if (attachment.shellCopyError) {
         return [
@@ -141,7 +136,7 @@ export function attachmentToMessages(attachment: Attachment): Message[] {
     case 'pdf_reference':
       return [
         createMetaUserMessage(
-          `PDF file: ${attachment.displayPath} (${attachment.pageCount} pages, ${formatFileSize(attachment.fileSize)}). ` +
+          `PDF file: ${attachment.displayPath} (${attachment.pageCount} pages, ${formatAttachmentSize(attachment.fileSize)}). ` +
             `On disk: ${toModelFilePath(attachment.filename)}. ` +
             `This PDF is too large to read all at once. You MUST use the ${FILE_READ_TOOL_NAME} tool with ` +
             `file_path ${JSON.stringify(toModelFilePath(attachment.filename))} and the pages parameter ` +

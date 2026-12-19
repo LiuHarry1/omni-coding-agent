@@ -164,8 +164,3 @@ export function ensureAutoMemDir(memPath: string): void {
     claimAiAgentPath(entry)
   }
 }
-
-/** App dir basename for logging (e.g. .ai-agent). */
-export function autoMemAppDirLabel(): string {
-  return getAppDirName()
-}

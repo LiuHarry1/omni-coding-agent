@@ -45,7 +45,3 @@ export function answerPlanApproval(
   entry.resolve(result)
   return true
 }
-
-export function listPendingPlanApprovalIds(): string[] {
-  return [...pending.keys()]
-}

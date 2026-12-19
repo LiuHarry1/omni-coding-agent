@@ -1,7 +1,7 @@
 /**
  * Session-scoped task map — one Map per session rather than global app state.
  */
-import type { TaskStateBase, TaskStatus, TaskType } from '../../Task.js'
+import type { TaskStateBase, TaskStatus } from '../../Task.js'
 import { isTerminalTaskStatus } from '../../Task.js'
 import type { LocalAgentTaskState } from '../../tasks/LocalAgentTask/LocalAgentTask.js'
 import type { LocalShellTaskState } from '../../tasks/LocalShellTask/guards.js'
@@ -42,13 +42,6 @@ export function updateTaskState(
   const next = updater(cur)
   m.set(taskId, next)
   return next
-}
-
-export function getTasksByType(
-  sessionId: string,
-  type: TaskType,
-): AnyTaskState[] {
-  return [...sessionMap(sessionId).values()].filter(t => t.type === type)
 }
 
 export function markTaskNotified(sessionId: string, taskId: string): void {

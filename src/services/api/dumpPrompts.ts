@@ -37,10 +37,6 @@ export function isDumpPromptsEnabled(): boolean {
   return isEnvTruthy(process.env.DUMP_PROMPTS)
 }
 
-// Cache last few API requests. Useful for local debug too.
-const MAX_CACHED_REQUESTS = 5
-const cachedApiRequests: Array<{ timestamp: string; request: unknown }> = []
-
 type DumpState = {
   initialized: boolean
   messageCountSeen: number
@@ -51,34 +47,8 @@ type DumpState = {
 
 const dumpState = new Map<string, DumpState>()
 
-export function getLastApiRequests(): Array<{
-  timestamp: string
-  request: unknown
-}> {
-  return [...cachedApiRequests]
-}
-
-export function clearApiRequestCache(): void {
-  cachedApiRequests.length = 0
-}
-
-export function clearDumpState(agentIdOrSessionId: string): void {
-  dumpState.delete(agentIdOrSessionId)
-}
-
 export function clearAllDumpState(): void {
   dumpState.clear()
-}
-
-export function addApiRequestToCache(requestData: unknown): void {
-  if (!isDumpPromptsEnabled()) return
-  cachedApiRequests.push({
-    timestamp: new Date().toISOString(),
-    request: requestData,
-  })
-  if (cachedApiRequests.length > MAX_CACHED_REQUESTS) {
-    cachedApiRequests.shift()
-  }
 }
 
 function getDumpPromptsDir(): string {
@@ -128,7 +98,6 @@ function dumpRequest(
 ): void {
   try {
     const req = jsonParse(body) as Record<string, unknown>
-    addApiRequestToCache(req)
 
     if (!isDumpPromptsEnabled()) return
     const entries: string[] = []

@@ -75,10 +75,6 @@ function updateCredentials(
   writeCredentials(file, change(readCredentials(file)))
 }
 
-export function hasMcpTokens(file: string): boolean {
-  return Boolean(readCredentials(file).tokens?.access_token)
-}
-
 export function clearMcpCredentials(file: string): void {
   fs.rmSync(file, { force: true })
 }

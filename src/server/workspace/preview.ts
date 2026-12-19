@@ -1,3 +1,4 @@
+import { sendJSON } from '../http.js'
 import * as fs from 'fs'
 import * as path from 'path'
 import type { ServerResponse } from 'http'
@@ -31,11 +32,6 @@ export interface RemotePreviewFs {
     size: number
   }>
   readHead(filePath: string, maxBytes: number): Promise<Buffer>
-}
-
-function sendJSON(res: ServerResponse, status: number, data: unknown): void {
-  res.writeHead(status, { 'Content-Type': 'application/json' })
-  res.end(JSON.stringify(data))
 }
 
 function contentDispositionInline(name: string): string {

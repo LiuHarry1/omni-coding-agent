@@ -87,11 +87,6 @@ export function getManagedSubdir(kind: ManagedAppSubdir): string {
   return join(getManagedAppDir(), kind)
 }
 
-/** Absolute path to the managed rules directory. */
-export function getManagedRulesDir(): string {
-  return getManagedSubdir('rules')
-}
-
 /** Preferred managed memory path (`AGENTS.md`). */
 export function getManagedAgentsMdPath(): string {
   return join(getManagedDir(), MANAGED_AGENTS_MD_FILE_NAME)

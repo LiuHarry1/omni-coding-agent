@@ -1,6 +1,7 @@
 /**
  * LSP host living inside the Agent Worker process.
  */
+import { stableStringify } from '../utils/stable-stringify.js'
 import { createHash } from 'crypto'
 import * as path from 'path'
 import type { DiagnosticFile } from '../core/types.js'
@@ -24,20 +25,6 @@ const pendingDiagnostics = new Map<
   string,
   { uri: string; timer: ReturnType<typeof setTimeout> }
 >()
-
-function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(',')}]`
-  }
-  if (value && typeof value === 'object') {
-    const obj = value as Record<string, unknown>
-    return `{${Object.keys(obj)
-      .sort()
-      .map(key => `${JSON.stringify(key)}:${stableStringify(obj[key])}`)
-      .join(',')}}`
-  }
-  return JSON.stringify(value)
-}
 
 /** Wire Worker stdout sender for lsp_event (call once from main). */
 export function setLspEventSender(

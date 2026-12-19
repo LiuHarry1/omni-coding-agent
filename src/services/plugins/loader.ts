@@ -478,8 +478,3 @@ export async function loadPlugins(cwd: string): Promise<PluginContributions> {
   else pluginCache.set(key, { value, fingerprint })
   return value
 }
-
-export function invalidatePluginCache(cwd?: string): void {
-  if (cwd) pluginCache.delete(path.resolve(cwd))
-  else pluginCache.clear()
-}

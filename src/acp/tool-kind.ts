@@ -1,3 +1,4 @@
+import { filePathFromArgs } from '../tools/utils.js'
 import type { ToolKind, ToolCallLocation } from '@agentclientprotocol/sdk'
 import * as path from 'path'
 import {
@@ -18,13 +19,6 @@ export interface ToolDisplayInfo {
   title: string
   kind: ToolKind
   locations?: ToolCallLocation[]
-}
-
-function filePathFromArgs(args: unknown): string | null {
-  if (!args || typeof args !== 'object') return null
-  const record = args as Record<string, unknown>
-  const fp = record.file_path ?? record.path
-  return typeof fp === 'string' ? fp : null
 }
 
 function toDisplayPath(filePath: string, cwd?: string): string {

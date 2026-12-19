@@ -596,11 +596,3 @@ export function loadAllAgentRules(cwd: string): string {
   const parts = [loadManagedRules(), loadUserRules(), loadProjectRules(cwd)]
   return combineRuleParts(parts)
 }
-
-export function hasRulesFile(cwd: string): boolean {
-  const abs = path.resolve(cwd)
-  if (!isTrustedProjectDir(abs)) return false
-  if (findRuleFile(abs, ENTRY_FILENAMES) !== null) return true
-  const ceiling = projectCeiling(abs)
-  return collectAppDirRules(abs, createRuleLoadContext(ceiling)).length > 0
-}

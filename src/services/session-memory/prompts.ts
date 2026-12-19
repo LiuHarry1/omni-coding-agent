@@ -8,7 +8,6 @@ import { getAppDirName, getUserAppDir } from '../../utils/app-dir.js'
 import { DEFAULT_SESSION_MEMORY_TEMPLATE } from './template.js'
 
 export const MAX_SECTION_CHARS = 2000 * 4
-export const MAX_TOTAL_SESSION_MEMORY_CHARS = 12_000 * 4
 const MAX_SECTION_LENGTH = 2000
 const MAX_TOTAL_SESSION_MEMORY_TOKENS = 12_000
 

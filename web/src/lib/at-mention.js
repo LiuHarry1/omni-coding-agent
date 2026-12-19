@@ -99,21 +99,6 @@ export function formatAgentMentionReplacement(agentType, options = {}) {
   return `@agent-${agentType} `
 }
 
-/** Replace partial @ token with selected path. */
-export function applyFileSuggestion(
-  replacementValue,
-  input,
-  partialPath,
-  startPos,
-) {
-  const newInput =
-    input.substring(0, startPos) +
-    replacementValue +
-    input.substring(startPos + partialPath.length)
-  const newCursorPos = startPos + replacementValue.length
-  return { newInput, newCursorPos }
-}
-
 /** Convert absolute workspace path to relative @ mention path. */
 export function toWorkspaceRelative(absPath, workspaceRoot) {
   const norm = p => p.replace(/\\/g, '/')
@@ -125,21 +110,4 @@ export function toWorkspaceRelative(absPath, workspaceRoot) {
   if (abs.toLowerCase() === root.toLowerCase()) return ''
   const parts = abs.split('/')
   return parts[parts.length - 1] || abs
-}
-
-/** Insert text at textarea cursor, adding leading space if needed. */
-export function insertTextAtCursor(el, text, setInputValue) {
-  const start = el.selectionStart ?? el.value.length
-  const end = el.selectionEnd ?? start
-  const before = el.value.slice(0, start)
-  const after = el.value.slice(end)
-  const needsSpace = before.length > 0 && !/\s/.test(before[before.length - 1])
-  const insert = (needsSpace ? ' ' : '') + text
-  const next = before + insert + after
-  el.value = next
-  setInputValue(next)
-  const pos = start + insert.length
-  el.setSelectionRange(pos, pos)
-  el.focus()
-  return pos
 }

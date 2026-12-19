@@ -3,20 +3,12 @@
  * HTTP subscribe lives in `src/server/session-live.ts`; cron fire uses
  * `createSessionLiveTransport` so a hung client cannot fail the turn.
  */
+import { protocolEventName } from '../core/protocol-sink.js'
 import type { ServerResponse } from 'http'
 import type { SSETransport } from '../core/types.js'
 import type { OutgoingMessage } from '../../protocol/src/wire.js'
 
 const subscribers = new Map<string, Set<ServerResponse>>()
-
-function protocolEventName(msg: OutgoingMessage): string {
-  if (msg.type === 'control_request' || msg.type === 'control_response') {
-    return msg.type
-  }
-  return 'subtype' in msg && typeof msg.subtype === 'string'
-    ? `${msg.type}.${msg.subtype}`
-    : msg.type
-}
 
 function writeSse(res: ServerResponse, msg: OutgoingMessage): boolean {
   if (res.writableEnded) return false

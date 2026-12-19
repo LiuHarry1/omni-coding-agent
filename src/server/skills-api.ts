@@ -26,6 +26,7 @@
  * module keeps its legacy behavior (trusted internal callers choose the cwd).
  */
 
+import { readBody, sendJSON } from './http.js'
 import type { IncomingMessage, ServerResponse } from 'http'
 import {
   loadSkillsFromDisk,
@@ -59,36 +60,7 @@ import { createModelRegistry } from '../services/llm/index.js'
 import { isCloudWorkspacesEnabled } from '../execution/providers/cloud/config.js'
 import { canUseEnvironment } from './routes/execution.js'
 
-function sendJSON(res: ServerResponse, status: number, data: unknown): void {
-  res.writeHead(status, { 'Content-Type': 'application/json' })
-  res.end(JSON.stringify(data))
-}
-
-const MAX_BODY = 4 * 1024 * 1024 // 4MB — generous for arguments, no images
-
-function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let size = 0
-    req.on('data', (c: Buffer) => {
-      size += c.length
-      if (size > MAX_BODY) {
-        req.destroy()
-        reject(new Error('Body too large'))
-        return
-      }
-      chunks.push(c)
-    })
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString() || '{}'))
-      } catch {
-        reject(new Error('Invalid JSON'))
-      }
-    })
-    req.on('error', reject)
-  })
-}
+const BODY_OPTIONS = { maxBytes: 4 * 1024 * 1024, allowEmpty: true }
 
 function resolveRequestWorkspace(
   req: IncomingMessage,
@@ -252,7 +224,7 @@ export function createSkillsApi({ runAgent }: SkillsApiOptions) {
       const skillName = decodeURIComponent(invokeMatch[1]!)
       let body: Record<string, unknown>
       try {
-        body = await readBody(req)
+        body = await readBody(req, BODY_OPTIONS)
       } catch (e) {
         sendJSON(res, 400, { error: (e as Error).message })
         return true

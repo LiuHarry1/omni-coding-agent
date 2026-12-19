@@ -124,7 +124,3 @@ export function writePlan(
   fs.writeFileSync(filePath, content, 'utf-8')
   return filePath
 }
-
-export function clearPlanSlug(session: Session): void {
-  session.permissionMode = { ...session.permissionMode, planSlug: undefined }
-}

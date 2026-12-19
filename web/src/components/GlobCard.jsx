@@ -4,21 +4,12 @@ import ToolChrome from './ToolChrome.jsx'
 import { FileIcon } from './workspace-ide/icons.jsx'
 import { useToolDensityExpand } from '../lib/use-tool-density-expand.js'
 import { useWorkspaceIdeStore } from '../stores/workspace-ide-store.js'
-import { fileName, shortDisplayPath, truncateEnd } from '../lib/utils.js'
+import { splitPathParts, shortDisplayPath, truncateEnd } from '../lib/utils.js'
 import { toolActionLabel, toolErrorDetails } from '../lib/tool-action-labels.js'
 
 /**
  * Glob card — Searching/Searched files + clickable paths.
  */
-
-function splitPathParts(filePath) {
-  const norm = String(filePath || '').replace(/\\/g, '/')
-  const base = fileName(norm) || norm
-  const dir = norm.includes('/')
-    ? norm.slice(0, norm.length - base.length).replace(/\/$/, '')
-    : ''
-  return { base, dir, full: norm }
-}
 
 function fromToolUseResult(tur) {
   if (!tur || typeof tur !== 'object') return null

@@ -10,7 +10,6 @@ import { getAppDirName } from '../../utils/app-dir.js'
 import { getCwd } from '../../utils/workspace/cwd.js'
 import { findCanonicalGitRoot } from '../../utils/git-root.js'
 import { sanitizePath } from '../../utils/sanitize-path.js'
-import { AUTO_MEM_ENTRYPOINT } from '../../services/auto-memory/paths.js'
 import { buildMemoryPrompt } from '../../services/auto-memory/prompts.js'
 import type { AgentMemoryScope, MemoryVocabulary } from '../../core/types.js'
 
@@ -102,29 +101,6 @@ export function isAgentMemoryPath(absolutePath: string, cwd?: string): boolean {
   }
 
   return false
-}
-
-export function getAgentMemoryEntrypoint(
-  agentType: string,
-  scope: AgentMemoryScope,
-  cwd?: string,
-): string {
-  return join(getAgentMemoryDir(agentType, scope, cwd), AUTO_MEM_ENTRYPOINT)
-}
-
-export function getMemoryScopeDisplay(
-  memory: AgentMemoryScope | undefined,
-): string {
-  switch (memory) {
-    case 'user':
-      return `User (${join(getMemoryBaseDir(), AGENT_MEMORY_DIRNAME)}/)`
-    case 'project':
-      return `Project (${getAppDirName()}/agent-memory/)`
-    case 'local':
-      return `Local (${getLocalAgentMemoryDir('...')})`
-    default:
-      return 'None'
-  }
 }
 
 export function agentMemoryScopeNote(scope: AgentMemoryScope): string {

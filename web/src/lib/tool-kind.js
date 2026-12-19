@@ -14,10 +14,6 @@ export function setKnownMcpServers(names) {
   knownMcpServers = [...new Set(list)].sort((a, b) => b.length - a.length)
 }
 
-export function getKnownMcpServers() {
-  return knownMcpServers.slice()
-}
-
 /** Built-in `WebFetch` and MCP names like `mcp_server_fetch`. */
 export function isFetchTool(name) {
   if (!name) return false

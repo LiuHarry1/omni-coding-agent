@@ -2,6 +2,7 @@
  * Glue between `runSkillFork` and a transport (SSE HTTP or stdio NDJSON).
  */
 
+import { sendJSON } from '../server/http.js'
 import type { ServerResponse } from 'http'
 import { EventBus } from '../core/event-bus.js'
 import { createSSETransport } from '../server/sse-transport.js'
@@ -50,11 +51,6 @@ export interface RespondSkillForkOptions {
   registry?: IToolRegistry
   permissionContext?: ToolContext['permissionContext']
   execution?: ToolContext['execution']
-}
-
-function sendJSON(res: ServerResponse, status: number, data: unknown): void {
-  res.writeHead(status, { 'Content-Type': 'application/json' })
-  res.end(JSON.stringify(data))
 }
 
 export async function respondSkillFork(

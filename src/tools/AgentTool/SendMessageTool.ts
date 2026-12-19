@@ -3,6 +3,7 @@
  * The Agent tool does the work; this reads which agent type to run back from
  * the subagent's transcript.
  */
+import { mapAgentToolResult } from './finalizeAgentTool.js'
 import { tool } from 'ai'
 import { z } from 'zod'
 import type { ToolContext, ToolDefinition } from '../../core/types.js'
@@ -31,15 +32,7 @@ export function createSendMessageTool(): ToolDefinition {
     isSubagent: true,
     isConcurrencySafe: () => false,
     outputSchema: z.object({ text: z.string() }).passthrough(),
-    mapToolResultToToolResultBlockParam(output, toolUseID) {
-      const text = (output as { text: string }).text
-      return {
-        tool_use_id: toolUseID,
-        type: 'tool_result',
-        content: text,
-        ...(text.startsWith('Error:') ? { is_error: true } : {}),
-      }
-    },
+    mapToolResultToToolResultBlockParam: mapAgentToolResult,
     create(cwd: string, context: ToolContext) {
       return tool({
         description: DESCRIPTION,

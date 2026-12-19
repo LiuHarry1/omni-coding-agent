@@ -1,3 +1,4 @@
+import { sendJSON } from '../http.js'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -63,11 +64,6 @@ export function mimeTypeFor(fileName: string): string {
     MIME_BY_EXT[path.extname(fileName).toLowerCase()] ||
     'application/octet-stream'
   )
-}
-
-function sendJSON(res: ServerResponse, status: number, data: unknown): void {
-  res.writeHead(status, { 'Content-Type': 'application/json' })
-  res.end(JSON.stringify(data))
 }
 
 /**

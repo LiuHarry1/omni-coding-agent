@@ -126,40 +126,6 @@
   cursor: default;
 }
 
-.send-btn,
-.stop-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.15s;
-  flex-shrink: 0;
-}
-
-.send-btn {
-  background: var(--accent-dim);
-  color: white;
-}
-.send-btn:hover {
-  background: var(--accent);
-}
-.send-btn svg {
-  width: 18px;
-  height: 18px;
-}
-
-.stop-btn {
-  background: var(--red);
-  color: white;
-}
-.stop-btn:hover {
-  opacity: 0.85;
-}
-
 /* ── Slash command / skill autocomplete ─────── */
 .slash-menu {
   position: absolute;
@@ -657,13 +623,6 @@
 }
 [data-theme='light'] .input-hint {
   color: #656d76;
-}
-[data-theme='light'] .send-btn {
-  background: var(--accent);
-  color: #fff;
-}
-[data-theme='light'] .send-btn:hover {
-  background: #0550ae;
 }
 [data-theme='light'] .attach-btn {
   color: #656d76;

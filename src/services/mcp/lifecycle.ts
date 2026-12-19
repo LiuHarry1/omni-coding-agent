@@ -1,3 +1,4 @@
+import { stableStringify } from '../../utils/stable-stringify.js'
 import * as crypto from 'crypto'
 import * as path from 'path'
 import { applyEmbeddedCuaDriver } from './embedded-cua.js'
@@ -15,20 +16,6 @@ interface ManagedMCPPoolEntry {
 
 const managers = new Map<string, ManagedMCPPoolEntry>()
 const IDLE_TTL_MS = 30 * 60 * 1000
-
-function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(',')}]`
-  }
-  if (value && typeof value === 'object') {
-    const record = value as Record<string, unknown>
-    return `{${Object.keys(record)
-      .sort()
-      .map(key => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
-      .join(',')}}`
-  }
-  return JSON.stringify(value)
-}
 
 function poolKey(
   cwd: string,

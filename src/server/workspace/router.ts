@@ -1,3 +1,4 @@
+import { readBody, sendJSON } from '../http.js'
 import type { IncomingMessage, ServerResponse } from 'http'
 import { containsGitMetadataPath, resolvePath } from './path-safety.js'
 import {
@@ -57,36 +58,7 @@ export interface WorkspaceRouterOptions {
   ) => Promise<{ port: RemotePreviewFs; workspaceRoot: string } | null>
 }
 
-const MAX_BODY = 6 * 1024 * 1024
-
-function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let size = 0
-    req.on('data', (c: Buffer) => {
-      size += c.length
-      if (size > MAX_BODY) {
-        req.destroy()
-        reject(new Error('Body too large'))
-        return
-      }
-      chunks.push(c)
-    })
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString() || '{}'))
-      } catch {
-        reject(new Error('Invalid JSON'))
-      }
-    })
-    req.on('error', reject)
-  })
-}
-
-function sendJSON(res: ServerResponse, status: number, data: unknown): void {
-  res.writeHead(status, { 'Content-Type': 'application/json' })
-  res.end(JSON.stringify(data))
-}
+const BODY_OPTIONS = { maxBytes: 6 * 1024 * 1024, allowEmpty: true }
 
 function statusFor(err: unknown): number {
   if (!(err instanceof FsOpError)) return 500
@@ -242,7 +214,7 @@ export function createWorkspaceRouter(opts: WorkspaceRouterOptions) {
 
       // POST /workspace/file  { path, content }
       if (method === 'POST' && url === '/workspace/file') {
-        const body = await readBody(req)
+        const body = await readBody(req, BODY_OPTIONS)
         const p = body.path as string | undefined
         const content = (body.content as string | undefined) ?? ''
         if (!p) {
@@ -255,7 +227,7 @@ export function createWorkspaceRouter(opts: WorkspaceRouterOptions) {
 
       // PUT /workspace/file  { path, content, mtimeMs? }
       if (method === 'PUT' && url === '/workspace/file') {
-        const body = await readBody(req)
+        const body = await readBody(req, BODY_OPTIONS)
         const p = body.path as string | undefined
         const content = body.content as string | undefined
         const expectedMtimeMs = body.mtimeMs as number | undefined
@@ -269,7 +241,7 @@ export function createWorkspaceRouter(opts: WorkspaceRouterOptions) {
 
       // POST /workspace/mkdir  { path }
       if (method === 'POST' && url === '/workspace/mkdir') {
-        const body = await readBody(req)
+        const body = await readBody(req, BODY_OPTIONS)
         const p = body.path as string | undefined
         if (!p) {
           sendJSON(res, 400, { error: "Missing 'path'" })

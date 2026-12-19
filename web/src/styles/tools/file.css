@@ -358,22 +358,6 @@
   white-space: pre-wrap;
 }
 
-/* Collapsed teaser: 4-line monospace snippet with a fade-out hint that
-   there's more behind the click. */
-.file-change-body--collapsed {
-  cursor: pointer;
-  position: relative;
-  max-height: 96px;
-  overflow: hidden;
-}
-.file-change-body--collapsed::after {
-  content: "";
-  position: absolute;
-  left: 0; right: 0; bottom: 0;
-  height: 32px;
-  pointer-events: none;
-  background: linear-gradient(180deg, rgba(13,17,23,0) 0%, var(--bg-primary) 100%);
-}
 .file-change-collapsed-preview {
   margin: 0;
   padding: 8px 14px;
@@ -419,10 +403,6 @@
 /* Light theme overrides */
 
 [data-theme="light"] .file-change-header:hover { background: rgba(0,0,0,0.03); }
-
-[data-theme="light"] .file-change-body--collapsed::after {
-  background: linear-gradient(180deg, rgba(255,255,255,0) 0%, var(--bg-primary) 100%);
-}
 
 [data-theme="light"] .file-change-error {
   background: var(--bg-tertiary);

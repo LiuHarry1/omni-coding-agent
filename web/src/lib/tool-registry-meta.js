@@ -157,12 +157,6 @@ export function listSuppressTranscriptNames() {
     .map(([name]) => name)
 }
 
-export function listSuppressInSubagentNames() {
-  return Object.entries(TOOL_META)
-    .filter(([, m]) => m.suppressInSubagent)
-    .map(([name]) => name)
-}
-
 export function getToolMeta(name) {
   if (!name) return null
   return TOOL_META[name] ?? null
@@ -176,8 +170,4 @@ export function getToolDensityKind(name) {
   const meta = getToolMeta(name)
   if (meta?.density) return meta.density
   return 'default'
-}
-
-export function isExploreGroupableName(name) {
-  return EXPLORE_GROUPABLE_NAMES.has(name)
 }

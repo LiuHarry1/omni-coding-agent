@@ -1,7 +1,7 @@
 /**
  * Project snapshot → local user-scope agent memory sync.
  */
-import { mkdir, readdir, readFile, unlink, writeFile } from 'fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { getAppDirName } from '../../utils/app-dir.js'
 import { type AgentMemoryScope, getAgentMemoryDir } from './agentMemory.js'
@@ -141,36 +141,6 @@ export async function initializeFromSnapshot(
   snapshotTimestamp: string,
 ): Promise<void> {
   await copySnapshotToLocal(agentType, scope, cwd)
-  await saveSyncedMeta(agentType, scope, cwd, snapshotTimestamp)
-}
-
-export async function replaceFromSnapshot(
-  agentType: string,
-  scope: AgentMemoryScope,
-  cwd: string,
-  snapshotTimestamp: string,
-): Promise<void> {
-  const localMemDir = getAgentMemoryDir(agentType, scope, cwd)
-  try {
-    const existing = await readdir(localMemDir, { withFileTypes: true })
-    for (const dirent of existing) {
-      if (dirent.isFile() && dirent.name.endsWith('.md')) {
-        await unlink(join(localMemDir, dirent.name))
-      }
-    }
-  } catch {
-    // Directory may not exist yet
-  }
-  await copySnapshotToLocal(agentType, scope, cwd)
-  await saveSyncedMeta(agentType, scope, cwd, snapshotTimestamp)
-}
-
-export async function markSnapshotSynced(
-  agentType: string,
-  scope: AgentMemoryScope,
-  cwd: string,
-  snapshotTimestamp: string,
-): Promise<void> {
   await saveSyncedMeta(agentType, scope, cwd, snapshotTimestamp)
 }
 

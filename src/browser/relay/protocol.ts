@@ -95,11 +95,6 @@ export interface RelayHello {
   capabilities?: string[]
 }
 
-export interface RelayWelcome {
-  type: 'welcome'
-  version: number
-}
-
 /** Unsolicited CDP event the extension forwards from chrome.debugger.onEvent. */
 export interface RelayCdpEvent {
   type: 'cdpEvent'

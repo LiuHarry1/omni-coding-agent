@@ -5,7 +5,7 @@ import { FileIcon } from './workspace-ide/icons.jsx'
 import { useToolDensityExpand } from '../lib/use-tool-density-expand.js'
 import { useWorkspaceIdeStore } from '../stores/workspace-ide-store.js'
 import {
-  fileName,
+  splitPathParts,
   shortDisplayPath,
   shortGlobPattern,
   truncateEnd,
@@ -17,15 +17,6 @@ import { toolActionLabel, toolErrorDetails } from '../lib/tool-action-labels.js'
  * files_with_matches and count: filename + directory and per-file totals
  * content: path header + match/context lines (path + line + snippet)
  */
-
-function splitPathParts(filePath) {
-  const norm = String(filePath || '').replace(/\\/g, '/')
-  const base = fileName(norm) || norm
-  const dir = norm.includes('/')
-    ? norm.slice(0, norm.length - base.length).replace(/\/$/, '')
-    : ''
-  return { base, dir, full: norm }
-}
 
 /**
  * Parse one ripgrep content line (match `:` or context `-`).

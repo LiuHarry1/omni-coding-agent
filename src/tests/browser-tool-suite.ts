@@ -1447,7 +1447,6 @@ function refForGeneric(snapshot: string, label: string): string {
     }
   }
   assert.ok(false, `no generic ref for "${label}" in snapshot:\n${snapshot}`)
-  return ''
 }
 
 export interface SuiteOptions {

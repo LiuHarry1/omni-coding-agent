@@ -7,6 +7,15 @@ export function fileName(filePath) {
   return parts[parts.length - 1]
 }
 
+export function splitPathParts(filePath) {
+  const norm = String(filePath || '').replace(/\\/g, '/')
+  const base = fileName(norm) || norm
+  const dir = norm.includes('/')
+    ? norm.slice(0, norm.length - base.length).replace(/\/$/, '')
+    : ''
+  return { base, dir, full: norm }
+}
+
 /** Truncate at the end — good for regex patterns and globs. */
 export function truncateEnd(str, maxLen) {
   if (!str || str.length <= maxLen) return str

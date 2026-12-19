@@ -31,3 +31,11 @@ export function formatTaskOutput(
 
   return { content: header + truncated, wasTruncated: true }
 }
+
+export function escapeXml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}

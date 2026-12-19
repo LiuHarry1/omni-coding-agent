@@ -77,7 +77,3 @@ export function rejectQuestion(id: string, err: Error): boolean {
   q.reject(err)
   return true
 }
-
-export function listPendingQuestionIds(): string[] {
-  return [...pending.keys()]
-}

@@ -129,7 +129,6 @@ export interface RunChatTurnInput {
   /** Resolved once by the entry point; see resolveWorkspaceContext. */
   workspace: WorkspaceContext
   runAgent: RunAgentFn
-  /** Protocol sink -- use noop transport when the client wants buffered JSON. */
   transport: SSETransport
   images?: string[]
   /** Composer attachments (pdf / csv / binary as well as images). */
@@ -161,16 +160,6 @@ export interface RunChatTurnResult {
     | QueryStopReason
   queryReason?: QueryStopReason
   interrupted?: boolean
-}
-
-const noopTransport: SSETransport = {
-  emit() {},
-  end() {},
-}
-
-/** Buffered JSON responses -- wire emits are dropped. */
-export function createNoopTransport(): SSETransport {
-  return noopTransport
 }
 
 /**
@@ -323,7 +312,7 @@ export async function runChatTurn(
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     wire.error(msg)
-    if (transport !== noopTransport) transport.end()
+    transport.end()
     return finish({ finalText: '', error: e as Error })
   }
 
@@ -427,7 +416,7 @@ export async function runChatTurn(
     })
   }
 
-  if (emitHandshake && transport !== noopTransport) {
+  if (emitHandshake) {
     wire.emit(
       buildInitMessage({
         session_id: session.id,
@@ -579,7 +568,7 @@ export async function runChatTurn(
     unsubMode()
     unsubTelemetry?.()
     void flushUsage()
-    if (transport !== noopTransport) transport.end()
+    transport.end()
     return finish({ finalText: replyText, error: null, reason: 'compact' })
   }
 
@@ -632,7 +621,7 @@ export async function runChatTurn(
     unsubMode()
     unsubTelemetry?.()
     void flushUsage()
-    if (transport !== noopTransport) transport.end()
+    transport.end()
     return finish({
       finalText: replyText,
       error: null,
@@ -646,7 +635,7 @@ export async function runChatTurn(
     unsubMode()
     unsubTelemetry?.()
     void flushUsage()
-    if (transport !== noopTransport) transport.end()
+    transport.end()
     return finish({
       finalText: prepared.immediateReply,
       error: null,
@@ -943,7 +932,7 @@ export async function runChatTurn(
     if (runError) wire.error(runError.message)
     else wire.done()
   }
-  if (transport !== noopTransport) transport.end()
+  transport.end()
 
   return finish({
     finalText,

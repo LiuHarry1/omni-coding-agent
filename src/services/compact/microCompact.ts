@@ -26,7 +26,7 @@ import {
   WRITE_FILE_TOOL_NAME,
   BROWSER_TOOL_NAMES,
 } from '../../constants/tool_names.js'
-import { estimateMessageTokens, estimateToolResultTokens } from './tokens.js'
+import { estimateToolResultTokens } from './tokens.js'
 import {
   isPersistedReference,
   offloadReferenceForCompact,
@@ -572,19 +572,4 @@ function rememberMicroCompactProjection(
     }
   }
   persistState(sessionId)
-}
-
-/**
- * Re-estimate token count after micro-compaction. Avoids full
- * re-estimation if we know how many tokens were freed.
- */
-export function estimateAfterMicroCompact(
-  messages: Message[],
-  priorTotal: number,
-  freed: number,
-): number {
-  if (freed > 0) return priorTotal - freed
-  let t = 0
-  for (const m of messages) t += estimateMessageTokens(m)
-  return t
 }

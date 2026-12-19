@@ -68,11 +68,6 @@ export function getProjectAppDir(dir: string): string {
   return path.join(path.resolve(dir), getAppDirName())
 }
 
-/** Project-scope subdir at a single ancestor, e.g. `<dir>/.ai-agent/agents`. */
-export function getProjectSubdir(kind: AppSubdir, dir: string): string {
-  return path.join(getProjectAppDir(dir), kind)
-}
-
 /**
  * Walk from `cwd` upward, collecting every project app dir, **deepest first**
  * (deepest project dir first). Stops at the logical agent home

@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { useChatStore } from '../../stores/chat-store.js'
 import {
   expandFoldableSegment,
+  memberIdsEqual,
   workGroupSummaries,
 } from '../../lib/bubbles/flat-elements.js'
 import WorkGroup from '../WorkGroup.jsx'
@@ -70,12 +71,6 @@ function WorkGroupRow({ memberIds, durationMs, defaultOpen = false }) {
       </WorkGroup>
     </div>
   )
-}
-
-function memberIdsEqual(a, b) {
-  if (a === b) return true
-  if (!a || !b || a.length !== b.length) return false
-  return a.every((id, i) => id === b[i])
 }
 
 export default memo(WorkGroupRow, (prev, next) => {

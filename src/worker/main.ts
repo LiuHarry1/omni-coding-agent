@@ -388,8 +388,7 @@ async function handle(msg: RuntimeClientMessage): Promise<void> {
     case 'shutdown':
       shuttingDown = true
       await shutdownLspHost().catch(() => {})
-      process.exit(0)
-      return
+      return process.exit(0)
     case 'interrupt':
       logErr(`interrupt ${msg.runId} (no-op in worker v1)`)
       return

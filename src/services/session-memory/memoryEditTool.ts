@@ -2,6 +2,7 @@
  * Edit tool locked to the session-memory summary.md path.
  * Bypasses workspace sandbox so writes under `.sessions/` are allowed.
  */
+import { findEditMatch } from '../../utils/edit-match.js'
 import { tool } from 'ai'
 import { z } from 'zod'
 import * as fs from 'fs'
@@ -12,39 +13,6 @@ import {
   pathsMatchExact,
   resolveToolFilePath,
 } from '../../core/forked-agent.js'
-
-function countOccurrences(text: string, search: string): number {
-  let count = 0
-  let pos = 0
-  while ((pos = text.indexOf(search, pos)) !== -1) {
-    count++
-    pos += search.length
-  }
-  return count
-}
-
-function fuzzyFind(content: string, search: string): string | null {
-  const contentLines = content.split('\n')
-  const searchLines = search.split('\n')
-
-  if (searchLines[searchLines.length - 1] === '') searchLines.pop()
-  if (searchLines.length === 0) return null
-
-  for (let i = 0; i <= contentLines.length - searchLines.length; i++) {
-    let matches = true
-    for (let j = 0; j < searchLines.length; j++) {
-      if (contentLines[i + j]!.trim() !== searchLines[j]!.trim()) {
-        matches = false
-        break
-      }
-    }
-    if (matches) {
-      return contentLines.slice(i, i + searchLines.length).join('\n')
-    }
-  }
-
-  return null
-}
 
 export function writeSessionNotes(memoryPath: string, content: string): void {
   const tmp = `${memoryPath}.${process.pid}.tmp`
@@ -107,17 +75,11 @@ export function createMemoryFileEditTool(
 
       const content = draft?.content ?? fs.readFileSync(abs, 'utf-8')
 
-      let search = old_string
-      let matchCount = countOccurrences(content, search)
-
-      if (matchCount === 0) {
-        const fuzzyResult = fuzzyFind(content, old_string)
-        if (!fuzzyResult) {
-          return `Error: old_string not found in ${file_path}. Make sure it matches exactly (including whitespace and indentation).`
-        }
-        search = fuzzyResult
-        matchCount = countOccurrences(content, search)
+      const match = findEditMatch(content, old_string)
+      if (!match) {
+        return `Error: old_string not found in ${file_path}. Make sure it matches exactly (including whitespace and indentation).`
       }
+      const { search, matchCount } = match
 
       if (matchCount > 1 && !replace_all) {
         return `Error: found ${matchCount} matches in ${file_path}. Include more context or set replace_all: true.`

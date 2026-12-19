@@ -1,6 +1,7 @@
 /**
  * Hard enforcement for plan/ask modes — blocks mutating tools before execute.
  */
+import { filePathFromArgs } from '../../tools/utils.js'
 import * as path from 'path'
 import type { Session } from '../../core/types.js'
 import type { MiddlewareHandler } from '../../core/types.js'
@@ -29,13 +30,6 @@ export class PlanModeGuardError extends Error {
     super(message)
     this.name = 'PlanModeGuardError'
   }
-}
-
-function extractFilePath(args: unknown): string | null {
-  if (!args || typeof args !== 'object') return null
-  const record = args as Record<string, unknown>
-  const fp = record.file_path ?? record.path
-  return typeof fp === 'string' ? fp : null
 }
 
 export function createPlanModeGuardMiddleware(
@@ -67,7 +61,7 @@ export function createPlanModeGuardMiddleware(
       )
     }
     if (FILE_MUTATING.has(ctx.name)) {
-      const rel = extractFilePath(ctx.args)
+      const rel = filePathFromArgs(ctx.args)
       if (!rel) {
         throw new PlanModeGuardError(
           'Plan mode: only the session plan file can be written.',

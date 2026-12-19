@@ -85,8 +85,6 @@ export const hookJSONOutputSchema = z
   })
   .passthrough()
 
-export type HookJSONOutput = z.infer<typeof hookJSONOutputSchema>
-
 export type HookBlockingError = {
   blockingError: string
   command: string

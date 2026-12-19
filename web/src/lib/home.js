@@ -6,7 +6,8 @@ export const DESKTOP_HOME_STARTERS = [
   {
     label: '在 Concur 中填写报销单',
     icon: 'browser',
-    prompt: '请帮我在 Concur 里报销一下，我的发票都在这个目录里：【请粘贴发票目录路径】',
+    prompt:
+      '请帮我在 Concur 里报销一下，我的发票都在这个目录里：【请粘贴发票目录路径】',
   },
   {
     label: 'Automate a desktop workflow',

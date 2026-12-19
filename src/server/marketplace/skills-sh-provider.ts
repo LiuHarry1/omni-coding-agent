@@ -1,5 +1,6 @@
 import type { MarketplaceProviderConfig } from '../../core/types.js'
 import {
+  asRecord,
   endpoint,
   fetchWithLimits,
   MarketplaceError,
@@ -15,12 +16,6 @@ import type {
   MarketplaceQuery,
   MarketplaceRequestContext,
 } from './types.js'
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-    ? (value as Record<string, unknown>)
-    : {}
-}
 
 function mapItem(providerId: string, value: unknown): MarketplaceItem {
   const row = asRecord(value)

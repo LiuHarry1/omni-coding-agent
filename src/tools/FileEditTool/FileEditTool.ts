@@ -1,3 +1,4 @@
+import { findEditMatch } from '../../utils/edit-match.js'
 import { tool } from 'ai'
 import { z } from 'zod'
 import * as fs from 'fs'
@@ -79,18 +80,13 @@ function planEdit(
   { file_path, old_string, new_string, replace_all = false }: EditInput,
   exact = false,
 ): { error: string } | { matchCount: number; newContent: string } {
-  let search = old_string
-  let matchCount = countOccurrences(content, search)
-  if (matchCount === 0) {
-    const fuzzyResult = !exact && fuzzyFind(content, old_string)
-    if (!fuzzyResult) {
-      return {
-        error: `Error: old_string not found in ${file_path}. Make sure it matches exactly (including whitespace and indentation).`,
-      }
+  const match = findEditMatch(content, old_string, exact)
+  if (!match) {
+    return {
+      error: `Error: old_string not found in ${file_path}. Make sure it matches exactly (including whitespace and indentation).`,
     }
-    search = fuzzyResult
-    matchCount = countOccurrences(content, search)
   }
+  const { search, matchCount } = match
   if (matchCount > 1 && !replace_all) {
     return {
       error: `Error: found ${matchCount} matches in ${file_path}. Include more context or set replace_all: true.`,
@@ -408,37 +404,4 @@ export const definition: ToolDefinition = {
       },
     })
   },
-}
-
-function countOccurrences(text: string, search: string): number {
-  let count = 0
-  let pos = 0
-  while ((pos = text.indexOf(search, pos)) !== -1) {
-    count++
-    pos += search.length
-  }
-  return count
-}
-
-function fuzzyFind(content: string, search: string): string | null {
-  const contentLines = content.split('\n')
-  const searchLines = search.split('\n')
-
-  if (searchLines[searchLines.length - 1] === '') searchLines.pop()
-  if (searchLines.length === 0) return null
-
-  for (let i = 0; i <= contentLines.length - searchLines.length; i++) {
-    let matches = true
-    for (let j = 0; j < searchLines.length; j++) {
-      if (contentLines[i + j].trim() !== searchLines[j].trim()) {
-        matches = false
-        break
-      }
-    }
-    if (matches) {
-      return contentLines.slice(i, i + searchLines.length).join('\n')
-    }
-  }
-
-  return null
 }

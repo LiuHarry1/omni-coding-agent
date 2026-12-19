@@ -267,7 +267,3 @@ export function getMdComponents({ streaming = false } = {}) {
 }
 
 export const mdComponents = MD_COMPONENTS_IDLE
-
-export function createMdComponents({ streaming = false } = {}) {
-  return getMdComponents({ streaming })
-}

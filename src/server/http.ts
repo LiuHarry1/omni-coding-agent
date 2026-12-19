@@ -18,13 +18,20 @@ export const MAX_BODY_SIZE = 20 * 1024 * 1024
 
 export function readBody(
   req: IncomingMessage,
+  {
+    maxBytes = MAX_BODY_SIZE,
+    allowEmpty = false,
+  }: {
+    maxBytes?: number
+    allowEmpty?: boolean
+  } = {},
 ): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
     req.on('data', (c: Buffer) => {
       size += c.length
-      if (size > MAX_BODY_SIZE) {
+      if (size > maxBytes) {
         req.destroy()
         reject(new Error('Body too large'))
         return
@@ -33,7 +40,11 @@ export function readBody(
     })
     req.on('end', () => {
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString()))
+        resolve(
+          allowEmpty && size === 0
+            ? {}
+            : JSON.parse(Buffer.concat(chunks).toString()),
+        )
       } catch {
         reject(new Error('Invalid JSON'))
       }

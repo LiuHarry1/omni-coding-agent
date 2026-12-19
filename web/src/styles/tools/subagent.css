@@ -349,7 +349,6 @@
 }
 
 /* Pill buttons on other tool rows (a background shell's Stop). */
-.subagent-action-btn,
 .subagent-stop-btn {
   padding: 1px 8px;
   border-radius: 999px;
@@ -362,16 +361,11 @@
   cursor: pointer;
   flex-shrink: 0;
 }
-.subagent-action-btn:hover:not(:disabled) {
-  border-color: var(--border-light);
-  background: rgba(255, 255, 255, 0.08);
-}
 .subagent-stop-btn:hover:not(:disabled) {
   background: rgba(248, 81, 73, 0.12);
   border-color: rgba(248, 81, 73, 0.45);
   color: var(--red);
 }
-.subagent-action-btn:disabled,
 .subagent-stop-btn:disabled {
   opacity: 0.55;
   cursor: default;

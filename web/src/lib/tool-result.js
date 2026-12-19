@@ -13,15 +13,3 @@ export function getTur(part) {
   if (tur && typeof tur === 'object') return tur
   return null
 }
-
-/**
- * Prefer TUR field, then fallback.
- * @param {{ toolUseResult?: unknown, result?: unknown }} part
- * @param {string} key
- * @param {unknown} [fallback]
- */
-export function turField(part, key, fallback = undefined) {
-  const tur = getTur(part)
-  if (tur && key in tur && tur[key] != null) return tur[key]
-  return fallback
-}
