@@ -4,13 +4,13 @@
       "provider": "anthropic",
       "baseURL": "http://localhost:4141/v1",
       "apiKey": "not-needed",
-      "model": "claude-fable-5.1"
+      "model": "claude-opus-5.5"
     },
     "medium": {
       "provider": "anthropic",
       "baseURL": "http://localhost:4141/v1",
       "apiKey": "not-needed",
-      "model": "claude-fable-5.1"
+      "model": "claude-opus-5.5"
     },
     "small": {
       "provider": "anthropic",
