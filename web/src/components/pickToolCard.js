@@ -13,6 +13,7 @@ import ListDirCard from './ListDirCard.jsx'
 import BashCard from './BashCard.jsx'
 import WebSearchCard from './WebSearchCard.jsx'
 import WebFetchCard from './WebFetchCard.jsx'
+import GenerateImageCard from './GenerateImageCard.jsx'
 import SubagentCard from './SubagentCard.jsx'
 import GlobCard from './GlobCard.jsx'
 import GrepCard from './GrepCard.jsx'
@@ -35,6 +36,7 @@ import {
   LIST_DIR,
   WEB_SEARCH,
   WEB_FETCH,
+  GENERATE_IMAGE,
   GLOB,
   GREP,
   TOOL_SEARCH,
@@ -59,6 +61,7 @@ const TOOL_CARDS = {
   [TASK_STOP]: TaskStopCard,
   [WEB_SEARCH]: WebSearchCard,
   [WEB_FETCH]: WebFetchCard,
+  [GENERATE_IMAGE]: GenerateImageCard,
   [GLOB]: GlobCard,
   [GREP]: GrepCard,
   [TOOL_SEARCH]: ToolSearchCard,

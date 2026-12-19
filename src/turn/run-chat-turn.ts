@@ -16,6 +16,15 @@ import type {
 } from '../core/types.js'
 import type { QueryStopReason } from '../core/query/types.js'
 import { offloadChatImageRefs } from '../utils/chat-uploads.js'
+import {
+  IMAGE_REFERENCE_PRELUDE,
+  userImageUpload,
+} from '../session/user-input.js'
+import { createMetaUserMessage } from '../core/message-factory.js'
+import { GENERATE_IMAGE_TOOL_NAME } from '../constants/tool_names.js'
+import { getImageGenerationConfig } from '../services/image-generation/config.js'
+import { createGenerateImageTool } from '../tools/GenerateImageTool/GenerateImageTool.js'
+import { createSaveImageTool } from '../tools/GenerateImageTool/SaveImageTool.js'
 import { isRoleMessage } from '../core/types.js'
 import type { ModelRegistry } from '../services/llm/index.js'
 import { EventBus } from '../core/event-bus.js'
@@ -332,12 +341,21 @@ export async function runChatTurn(
   middleware.use('beforeTool', createPlanModeGuardMiddleware(session, cwd))
   if (hasPluginHooks()) applyPluginHooks(middleware, eventBus)
 
+  // Credentials and availability belong to this user/turn, never the global registry.
+  const registry = defaultRegistry.fork()
+  const imageConfig = getImageGenerationConfig(
+    resolvedSettings.config.imageGeneration,
+  )
+  if (!isMeta && imageConfig.enabled) {
+    registry.register(createGenerateImageTool(imageConfig))
+    registry.register(createSaveImageTool())
+  }
   const prepared = await profileSpan('turn_prepare', () =>
     prepareChatTurn({
       message: chatCommandText(message, inputParts),
       workspace,
       session,
-      registry: defaultRegistry.fork(),
+      registry,
       config: resolvedSettings.config,
       provider: baseProvider,
       models,
@@ -348,6 +366,23 @@ export async function runChatTurn(
       turnProfiler: turnProfile,
     }),
   )
+  // Vision messages contain pixels, not the URL needed for a subsequent edit.
+  // Include refs even when the chat model itself cannot accept images.
+  if (prepared.tools[GENERATE_IMAGE_TOOL_NAME]) {
+    const refs = new Set(imageRefs)
+    for (const part of [...(inputParts ?? []), ...(attachments ?? [])]) {
+      if ('url' in part && userImageUpload(part.url, session.id))
+        refs.add(part.url)
+    }
+    if (refs.size) {
+      attachmentPrelude ??= []
+      attachmentPrelude.push(
+        createMetaUserMessage(
+          IMAGE_REFERENCE_PRELUDE + JSON.stringify([...refs]),
+        ),
+      )
+    }
+  }
   const projected = projectChatInput(
     message,
     inputParts,

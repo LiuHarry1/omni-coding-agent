@@ -12,6 +12,7 @@ import {
   LIST_DIR,
   WEB_SEARCH,
   WEB_FETCH,
+  GENERATE_IMAGE,
   GLOB,
   GREP,
   LSP,
@@ -36,6 +37,7 @@ import {
  * @typedef {object} ToolMetaEntry
  * @property {ToolChromeKind} chrome
  * @property {boolean} [exploreGroupable]
+ * @property {boolean} [inlineResult] - keep outside collapsed work groups
  * @property {boolean} [suppressTranscript] - hide tool_call row (shown elsewhere)
  * @property {boolean} [suppressInSubagent] - hide inside Explorer/Plan step lists
  * @property {DensityKind} [density]
@@ -108,6 +110,7 @@ export const TOOL_META = {
 
   [WRITE]: { chrome: 'card' },
   [EDIT]: { chrome: 'card' },
+  [GENERATE_IMAGE]: { chrome: 'line', inlineResult: true },
   write_file: { chrome: 'card' },
   edit_file: { chrome: 'card' },
 

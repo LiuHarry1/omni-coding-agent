@@ -617,6 +617,18 @@ export function createAssistantMutators(set, get) {
 
     _updateProcessOutput: data => {
       toolSet.schedule(s => {
+        const progress = {
+          liveOutput: data.output,
+          liveDone: data.done,
+          liveElapsed: data.elapsed,
+        }
+        // Target a particular call when provided. Legacy shell events have no id.
+        if (data.toolCallId) {
+          const id = toolBubbleId(data.toolCallId)
+          const bubble = s.bubblesById[id]
+          if (bubble?.kind !== 'tool' || bubble.status === 'done') return s
+          return transcriptPatch(patchBubble(s, id, progress))
+        }
         for (let i = s.bubbleOrder.length - 1; i >= 0; i--) {
           const b = s.bubblesById[s.bubbleOrder[i]]
           if (
@@ -624,13 +636,7 @@ export function createAssistantMutators(set, get) {
             (b.name === 'Bash' || b.name === 'PowerShell') &&
             b.status !== 'done'
           ) {
-            return transcriptPatch(
-              patchBubble(s, b.id, {
-                liveOutput: data.output,
-                liveDone: data.done,
-                liveElapsed: data.elapsed,
-              }),
-            )
+            return transcriptPatch(patchBubble(s, b.id, progress))
           }
         }
         return s

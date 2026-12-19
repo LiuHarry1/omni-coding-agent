@@ -1,6 +1,14 @@
-import { createContext, useContext, useMemo } from 'react'
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { useChatStore } from '../stores/chat-store.js'
 import { useSubagentTabsStore } from '../stores/subagent-tabs-store.js'
+import { authEnabled, getUser } from './auth.js'
+import { newId } from './utils.js'
 
 /**
  * Transcript interaction callbacks for leaf tool / control cards.
@@ -13,6 +21,51 @@ import { useSubagentTabsStore } from '../stores/subagent-tabs-store.js'
  */
 
 const ChatActionsContext = createContext(null)
+
+function viewer() {
+  return authEnabled() ? getUser()?.email : null
+}
+
+function watchViewer(update) {
+  if (!authEnabled()) return () => {}
+  window.addEventListener('storage', update)
+  return () => window.removeEventListener('storage', update)
+}
+
+/** Keep image actions scoped to the conversation that rendered the card. */
+export function useImageChatActions() {
+  const sessionId = useChatStore(s => s.currentSessionId)
+  const readOnly = useChatStore(s => s.sessionReadOnly || s.sessionLoading)
+  const currentViewer = useSyncExternalStore(watchViewer, viewer, viewer)
+  const [initialViewer] = useState(currentViewer)
+
+  function activeChat() {
+    const chat = useChatStore.getState()
+    if (
+      sessionId &&
+      sessionId === chat.currentSessionId &&
+      initialViewer === viewer() &&
+      !chat.sessionReadOnly &&
+      !chat.sessionLoading
+    )
+      return chat
+    return null
+  }
+
+  return {
+    sessionId,
+    viewerChanged: currentViewer !== initialViewer,
+    readOnly,
+    draft(parts) {
+      const chat = activeChat()
+      if (!chat || chat.restoredDraft) return false
+      // InputArea restores ordered parts alongside any unsent draft; this
+      // never queues a message or invokes a tool.
+      useChatStore.setState({ restoredDraft: { id: newId(), parts } })
+      return true
+    },
+  }
+}
 
 /** Show a subagent's conversation in a tab of its own, beside the chat. */
 function openSubagent(target) {

@@ -11,6 +11,7 @@ import type {
   UserContentPart,
 } from '../core/types.js'
 import { isRoleMessage } from '../core/types.js'
+import { GENERATE_IMAGE_TOOL_NAME } from '../constants/tool_names.js'
 import { isUserQueuedMessage } from '../utils/attachments/queued-commands.js'
 import {
   chatUploadUrl,
@@ -18,7 +19,12 @@ import {
   resolveChatUploadFileAbs,
 } from '../utils/chat-uploads.js'
 import { getCachedSessionLocation } from './paths.js'
-import { userImageUpload, userInputOf, type UserInput } from './user-input.js'
+import {
+  IMAGE_REFERENCE_PRELUDE,
+  userImageUpload,
+  userInputOf,
+  type UserInput,
+} from './user-input.js'
 import {
   fileHistoryCanRestore,
   fileHistoryChangedFiles,
@@ -159,7 +165,9 @@ function forkImageCopier(sourceId: string, forkId: string) {
     return chatUploadUrl(forkId, fileName)
   }
 
-  return <T extends ChatInputPart | UserContentPart>(parts: T[]): T[] => {
+  function copyImages<T extends ChatInputPart | UserContentPart>(
+    parts: T[],
+  ): T[] {
     return parts.flatMap<T>(part => {
       if (part.type !== 'image') return part
       if ('url' in part) {
@@ -173,6 +181,65 @@ function forkImageCopier(sourceId: string, forkId: string) {
       return image ? { ...part, image } : []
     })
   }
+  // Only rewrite references created by the host, never strings in user prompts.
+  function forkRef(ref: string) {
+    return userImageUpload(ref, sourceId) ? (copyUpload(ref) ?? '') : ref
+  }
+
+  function copyMessageImages(copy: Message) {
+    if (!isRoleMessage(copy)) return
+    if (copy.role === 'user') {
+      if (Array.isArray(copy.content)) copy.content = copyImages(copy.content)
+      else if (
+        copy.isMeta &&
+        copy.content.startsWith(IMAGE_REFERENCE_PRELUDE)
+      ) {
+        copy.content = copy.content.replace(
+          /\/sessions\/[\w-]+\/uploads\/[\w-]+\.\w+/g,
+          forkRef,
+        )
+      }
+      if (copy.displayParts) copy.displayParts = copyImages(copy.displayParts)
+      return
+    }
+    if (copy.role !== 'assistant' && copy.role !== 'tool') return
+    for (const part of copy.content) {
+      if (part.type !== 'tool-call' && part.type !== 'tool-result') continue
+      if (part.toolName !== GENERATE_IMAGE_TOOL_NAME) continue
+      if (part.type === 'tool-call') {
+        const refs = part.input?.reference_image_paths
+        if (Array.isArray(refs))
+          part.input.reference_image_paths = refs.map(forkRef)
+        continue
+      }
+      const data = part.toolUseResult as Record<string, unknown> | undefined
+      if (
+        !data ||
+        typeof data.url !== 'string' ||
+        !userImageUpload(data.url, sourceId)
+      )
+        continue
+      const oldUrl = data.url
+      const url = forkRef(oldUrl)
+      data.url = url
+      data.sessionId = forkId
+      data.thumbnailUrl =
+        typeof data.thumbnailUrl === 'string'
+          ? forkRef(data.thumbnailUrl) || url
+          : url
+      if (Array.isArray(data.references))
+        data.references = data.references.map(forkRef)
+      const replace = (text: string) =>
+        text.replaceAll(oldUrl, url || '[image unavailable]')
+      if (part.output.type === 'text')
+        part.output.value = replace(part.output.value)
+      else
+        for (const block of part.output.value) {
+          if (block.type === 'text') block.text = replace(block.text)
+        }
+    }
+  }
+  return { copyImages, copyMessageImages }
 }
 
 /**
@@ -208,13 +275,10 @@ export function forkSession(
   }
   fileHistoryCopy(source.id, fork.id, messageUuid)
 
-  const copyImages = forkImageCopier(source.id, fork.id)
+  const { copyImages, copyMessageImages } = forkImageCopier(source.id, fork.id)
   for (const message of source.messages.slice(0, index)) {
     const copy = structuredClone(message)
-    if (isRoleMessage(copy) && copy.role === 'user') {
-      if (Array.isArray(copy.content)) copy.content = copyImages(copy.content)
-      if (copy.displayParts) copy.displayParts = copyImages(copy.displayParts)
-    }
+    copyMessageImages(copy)
     fork.messages.push(copy)
     appendMessage(fork.id, copy)
   }

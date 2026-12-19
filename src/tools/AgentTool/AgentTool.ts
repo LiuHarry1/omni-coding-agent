@@ -37,6 +37,8 @@ import {
 } from './runAsyncAgent.js'
 import {
   AGENT_TOOL_NAME,
+  GENERATE_IMAGE_TOOL_NAME,
+  SAVE_IMAGE_TOOL_NAME,
   GLOB_TOOL_NAME,
   FILE_READ_TOOL_NAME,
   WRITE_FILE_TOOL_NAME,
@@ -531,6 +533,8 @@ assistant: Uses the ${AGENT_TOOL_NAME} tool to launch the ${PLAN_AGENT_TYPE} age
             }
             delete subTools[AGENT_TOOL_NAME]
             delete subTools[SEND_MESSAGE_TOOL_NAME]
+            delete subTools[GENERATE_IMAGE_TOOL_NAME]
+            delete subTools[SAVE_IMAGE_TOOL_NAME]
             if (def.mcpServers) {
               agentMcp = await connectAgentMcp(def.mcpServers, context.mcpTools)
             }

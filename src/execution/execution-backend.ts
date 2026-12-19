@@ -38,6 +38,8 @@ export interface ExecutionBackend {
   ): Promise<TextRangeResult>
   /** Rejects when the file is larger than `maxBytes`. */
   readBytes(absPath: string, maxBytes: number): Promise<Buffer>
+  /** Null preflights the same exclusive, symlink-free create without writing. */
+  createWorkspaceFile?(absPath: string, bytes: Buffer | null): Promise<void>
   /** A hash requires a matching version; null means create exclusively. */
   writeText(
     absPath: string,

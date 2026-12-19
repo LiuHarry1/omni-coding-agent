@@ -1139,6 +1139,10 @@ export interface AutoMemoryConfig {
 export interface AppConfig {
   /** Three-tier profiles; medium/small fall back to large when omitted in settings. */
   models: ModelProfiles
+  /** Effective models.vision profile; not part of the chat model fallback chain. */
+  imageGeneration?: Partial<
+    import('../services/image-generation/settings.js').ImageGenerationConfig
+  >
   /**
    * Tier to switch to for the rest of a turn when a larger tier's model stays
    * overloaded. Unset: no fallback, the turn fails once retries run out.

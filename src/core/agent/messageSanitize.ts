@@ -12,6 +12,7 @@ import {
   createToolMessage,
 } from '../message-factory.js'
 import type { IProvider } from '../../services/llm/types.js'
+import { GENERATE_IMAGE_TOOL_NAME } from '../../constants/tool_names.js'
 import { toolResultOutputToText } from '../../utils/tool-result-content.js'
 import { reviveBuffersInMessages } from '../../session/json-serialize.js'
 import { hydrateToolResultImagesFromDisk } from '../../session/persist-project.js'
@@ -108,6 +109,22 @@ export function projectMessagesForApi(
       return {
         ...m,
         content: (m.content as ToolResultPart[]).map(p => {
+          // A fallback model (or a later turn) may not support the preview.
+          if (
+            p.toolName === GENERATE_IMAGE_TOOL_NAME &&
+            provider?.supportsImageInput?.() === false
+          ) {
+            return {
+              type: p.type,
+              toolName: p.toolName,
+              toolCallId: p.toolCallId,
+              isError: p.isError,
+              output: {
+                type: 'text' as const,
+                value: toolResultOutputToText(p.output),
+              },
+            }
+          }
           const withShot = hydrateToolResultImagesFromDisk(p)
           if (
             withShot.type !== 'tool-result' ||

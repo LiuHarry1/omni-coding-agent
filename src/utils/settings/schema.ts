@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import { promptProfileSchema } from '../../prompts/model-profile.js'
+import { ImageGenerationSettingsSchema } from '../../services/image-generation/settings.js'
 
 const ModelProfileSchema = z.object({
   provider: z.enum(['anthropic', 'openai', 'openai-compatible']).optional(),
@@ -28,11 +29,18 @@ const ModelProfileSchema = z.object({
   contextWindow: z.number().int().positive().optional(),
 })
 
-const ModelsSchema = z.object({
-  large: ModelProfileSchema,
-  medium: ModelProfileSchema.optional(),
-  small: ModelProfileSchema.optional(),
-})
+const ModelsSchema = z
+  .object({
+    large: ModelProfileSchema.optional(),
+    medium: ModelProfileSchema.optional(),
+    small: ModelProfileSchema.optional(),
+    // An Images API provider, independent of chat tiers and their vision flags.
+    vision: ImageGenerationSettingsSchema.optional(),
+  })
+  .refine(models => models.large || models.vision, {
+    path: ['large'],
+    message: 'Expected a large chat model or a vision profile.',
+  })
 
 const CompactionConfigSchema = z.object({
   enabled: z.boolean().optional(),

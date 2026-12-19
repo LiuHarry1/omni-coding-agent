@@ -11,6 +11,8 @@ export const LIST_DIR_TOOL_NAME = 'list_dir'
 export const TODO_WRITE_TOOL_NAME = 'TodoWrite'
 export const WEB_SEARCH_TOOL_NAME = 'WebSearch'
 export const WEB_FETCH_TOOL_NAME = 'WebFetch'
+export const GENERATE_IMAGE_TOOL_NAME = 'GenerateImage'
+export const SAVE_IMAGE_TOOL_NAME = 'SaveImage'
 export const GLOB_TOOL_NAME = 'Glob'
 export const GREP_TOOL_NAME = 'Grep'
 export const LSP_TOOL_NAME = 'LSP'
@@ -106,6 +108,8 @@ export const MUTATING_TOOLS: readonly string[] = [
   WRITE_FILE_TOOL_NAME,
   EDIT_FILE_TOOL_NAME,
   TODO_WRITE_TOOL_NAME,
+  GENERATE_IMAGE_TOOL_NAME,
+  SAVE_IMAGE_TOOL_NAME,
 ]
 
 export const INTERACTIVE_TOOLS: readonly string[] = [

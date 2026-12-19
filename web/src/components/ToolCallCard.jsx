@@ -11,6 +11,7 @@ function formatArgs(name, args) {
   if (!args) return ''
   if (args.file_path) return args.file_path
   if (args.path) return args.path
+  if (args.output_path) return args.output_path
   if (args.command) return args.command
   if ((name === 'Bash' || name === 'PowerShell') && args.pid != null) {
     return args.kill ? `kill pid ${args.pid}` : `check pid ${args.pid}`

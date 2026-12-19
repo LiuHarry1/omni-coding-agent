@@ -193,7 +193,7 @@ export function BubbleView({
     const part = toolBubbleToPart(bubble)
     if (SUPPRESSED_TOOL_CARDS.has(part.name)) return null
     const Card = pickCard(part)
-    return wrap(<Card part={part} />)
+    return wrap(<Card part={part} readOnly={readOnly} />)
   }
 
   if (bubble.kind === 'assistant_text') {

@@ -12,6 +12,7 @@ import type {
   RuntimeServerMessage,
   WorkerFsOp,
 } from '../execution/runtime-protocol.js'
+import { createWorkspaceFile } from '../execution/create-workspace-file.js'
 import {
   configureLspHost,
   runLspOp,
@@ -155,6 +156,15 @@ async function runFsOp(op: WorkerFsOp, requestId: string): Promise<unknown> {
       }
       const buf = await fs.promises.readFile(op.path)
       return { base64: buf.toString('base64') }
+    }
+    case 'createWorkspaceFile': {
+      if (!boundCwd) throw new Error('No project bound to the worker.')
+      await createWorkspaceFile(
+        boundCwd,
+        op.path,
+        op.base64 === null ? null : Buffer.from(op.base64, 'base64'),
+      )
+      return null
     }
     case 'writeTextChecked': {
       if (op.directEdit) assertDirectEditPath(op.path)

@@ -66,7 +66,11 @@ export function applySseEvent(data, { set, get, mutators: m }) {
   }
 
   if (data.type === 'tool_progress') {
-    m._updateProcessOutput({ output: data.output, done: false })
+    m._updateProcessOutput({
+      output: data.output,
+      done: false,
+      ...(toolUseId(data) && { toolCallId: toolUseId(data) }),
+    })
     return
   }
 

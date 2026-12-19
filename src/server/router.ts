@@ -667,7 +667,7 @@ export function createRouter({ staticDir }: RouterOptions) {
         return
       }
 
-      if (method === 'GET' && url?.startsWith('/settings')) {
+      if (method === 'GET' && url?.split('?')[0] === '/settings') {
         const cwd = resolveSettingsRequestCwd(authed, url)
         const effective = await resolveEffectiveSettings(cwd)
         const ssoMode = isAuthEnabled() && !!authed.userWorkspace

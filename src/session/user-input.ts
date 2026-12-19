@@ -3,6 +3,9 @@ import { chatUploadUrl, parseChatUploadUrl } from '../utils/chat-uploads.js'
 
 export type UserInput = { prompt: string; parts?: ChatInputPart[] }
 
+export const IMAGE_REFERENCE_PRELUDE =
+  'Current image attachment references for GenerateImage edits or SaveImage (only if the user asks): '
+
 export function userMessageText(
   content: UserMessage['content'] | ChatInputPart[],
 ): string {

@@ -18,7 +18,11 @@ import type {
 } from '../core/types.js'
 import type { WireEmitter } from '../core/wire-emitter.js'
 import { buildConcurrencyPolicy } from '../core/concurrency-policy.js'
-import { AGENT_TOOL_NAME } from '../constants/tool_names.js'
+import {
+  AGENT_TOOL_NAME,
+  GENERATE_IMAGE_TOOL_NAME,
+  SAVE_IMAGE_TOOL_NAME,
+} from '../constants/tool_names.js'
 import { SKILL_TOOL_NAME } from '../tools/SkillTool/SkillTool.js'
 import { SUBAGENT_NO_OUTPUT_MARKER } from '../tools/AgentTool/finalizeAgentTool.js'
 import { isToolNameDisallowed } from '../tools/AgentTool/toolGlob.js'
@@ -117,6 +121,8 @@ export async function runSkillFork(opts: RunSkillForkOptions): Promise<string> {
     }
   }
   delete subTools[AGENT_TOOL_NAME]
+  delete subTools[GENERATE_IMAGE_TOOL_NAME]
+  delete subTools[SAVE_IMAGE_TOOL_NAME]
   delete subTools[SKILL_TOOL_NAME]
 
   if (!forkProvider) {

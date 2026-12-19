@@ -5,51 +5,39 @@
 import { useEffect, useState } from 'react'
 import { apiUrl, withAuth } from '../lib/api/_http.js'
 
+export async function fetchImageBlob(path, signal) {
+  const res = await fetch(apiUrl(path), withAuth({ signal }))
+  if (!res.ok) throw new Error(`Image unavailable (${res.status})`)
+  return res.blob()
+}
+
 export function useAuthedImage(path) {
-  const [src, setSrc] = useState(null)
-  const [failed, setFailed] = useState(false)
+  const [loaded, setLoaded] = useState(null)
+  const direct = /^(?:data:|blob:|https?:\/\/)/i.test(path)
 
   useEffect(() => {
-    if (!path) {
-      setSrc(null)
-      setFailed(false)
-      return undefined
-    }
-
-    // data: / blob: need no auth fetch
-    if (
-      path.startsWith('data:') ||
-      path.startsWith('blob:') ||
-      path.startsWith('http://') ||
-      path.startsWith('https://')
-    ) {
-      setSrc(path)
-      setFailed(false)
-      return undefined
-    }
-
-    let revoked = false
+    if (!path || direct) return
+    const controller = new AbortController()
     let objectUrl = null
 
-    fetch(apiUrl(path), withAuth())
-      .then(res =>
-        res.ok ? res.blob() : Promise.reject(new Error(res.status)),
-      )
+    fetchImageBlob(path, controller.signal)
       .then(blob => {
-        if (revoked) return
+        if (controller.signal.aborted) return
         objectUrl = URL.createObjectURL(blob)
-        setSrc(objectUrl)
-        setFailed(false)
+        setLoaded({ path, src: objectUrl, failed: false })
       })
       .catch(() => {
-        if (!revoked) setFailed(true)
+        if (!controller.signal.aborted)
+          setLoaded({ path, src: null, failed: true })
       })
 
     return () => {
-      revoked = true
+      controller.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [path])
+  }, [path, direct])
 
-  return { src, failed }
+  if (direct) return { src: path, failed: false }
+  // Never paint a previous session's image while the next request is pending.
+  return loaded && loaded.path === path ? loaded : { src: null, failed: false }
 }

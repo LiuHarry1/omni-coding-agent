@@ -25,6 +25,8 @@ export type WorkerFsOp =
   | { op: 'read_cancel'; targetRequestId: string }
   /** Raw bytes as base64 (NDJSON carries strings only); rejects above maxBytes. */
   | { op: 'readBytes'; path: string; maxBytes: number }
+  /** Null checks for conflicts and worker support before generating the bytes. */
+  | { op: 'createWorkspaceFile'; path: string; base64: string | null }
   | { op: 'writeText'; path: string; content: string }
   | {
       op: 'writeTextChecked'

@@ -17,6 +17,14 @@
       "baseURL": "http://localhost:4141/v1",
       "apiKey": "sk-xxx",
       "model": "claude-sonnet-5.5"
+    },
+    "vision": {
+      "provider": "openai-compatible",
+      "baseURL": "http://localhost:4141/v1",
+      "model": "gpt-image-2.5-flare",
+      "quality": "medium",
+      "size": "1024x1024",
+      "timeout": 200000
     }
   },
   "compaction": {

@@ -22,6 +22,12 @@ import {
 } from '../../services/llm/index.js'
 import { loadPlugins } from '../../services/plugins/index.js'
 import {
+  type ImageGenerationConfig,
+  mergeImageSettings,
+  requiresManagedImageEndpoint,
+  resolveImageSettings,
+} from '../../services/image-generation/settings.js'
+import {
   getAppDirName,
   getUserAppDir,
   LOCAL_SETTINGS_FILE_NAME,
@@ -139,7 +145,7 @@ export interface SettingsSource {
 }
 
 export interface ResolvedSettings {
-  config: AppConfig
+  config: AppConfig & { imageGeneration: ImageGenerationConfig }
   /** Winning settings-file scope for each merged MCP server. */
   mcpSources: Record<string, SettingsScope>
   sources: SettingsSource[]
@@ -347,6 +353,12 @@ function deepMergeSettingsLayer(
       ...(base.models as object | undefined),
       ...(overlay.models as object | undefined),
     } as PartialAppConfig['models']
+    if (out.models && overlay.models?.vision) {
+      out.models.vision = mergeImageSettings(
+        base.models?.vision ?? {},
+        overlay.models.vision,
+      )
+    }
     for (const tier of ['large', 'medium', 'small'] as const) {
       const b = (base.models as Record<string, unknown> | undefined)?.[tier]
       const o = (overlay.models as Record<string, unknown> | undefined)?.[tier]
@@ -684,7 +696,8 @@ function markExplicit(config: AppConfig, tier: 'medium' | 'small'): void {
 }
 
 function applyLayer(config: AppConfig, layer: PartialAppConfig): void {
-  const hasModels = isRecord(layer.models)
+  const hasModels =
+    layer.models?.large || layer.models?.medium || layer.models?.small
   if (hasModels) {
     const layerModels = layer.models as Record<string, unknown>
     if (isRecord(layerModels.medium)) markExplicit(config, 'medium')
@@ -867,6 +880,16 @@ function applySettingsSource(
   }
   if (!settings) return
 
+  // A local project may supply a standalone provider, never a partial override
+  // of the user's endpoint, API key or explicit opt-out.
+  if (
+    source.scope === 'user' ||
+    (source.scope === 'project' &&
+      !requiresManagedImageEndpoint() &&
+      !config.imageGeneration)
+  ) {
+    config.imageGeneration = settings.models?.vision
+  }
   let toApply: PartialAppConfig = settings
   if (source.scope === 'project' || source.scope === 'local') {
     toApply = stripUntrustedAutoMemoryDirectory(settings, source.path)
@@ -922,6 +945,7 @@ function resolveSettingsFromDisk(cwd: string): ResolvedSettings {
 
   // Managed / policySettings — loadManagedFileSettings then one apply.
   const managed = loadManagedFileSettings()
+  const imagePolicy = managed.settings?.models?.vision
   validationErrors.push(...managed.validationErrors)
   const managedSource: SettingsSource = {
     scope: 'managed',
@@ -950,7 +974,13 @@ function resolveSettingsFromDisk(cwd: string): ResolvedSettings {
   }
 
   return {
-    config,
+    config: {
+      ...config,
+      imageGeneration: resolveImageSettings(
+        config.imageGeneration,
+        imagePolicy,
+      ),
+    },
     mcpSources,
     sources,
     validationErrors,
@@ -959,7 +989,7 @@ function resolveSettingsFromDisk(cwd: string): ResolvedSettings {
 }
 
 export function resolveSettings(cwd: string): ResolvedSettings {
-  const cacheKey = path.resolve(cwd)
+  const cacheKey = `${path.resolve(cwd)}:${requiresManagedImageEndpoint()}`
   const paths = resolveSettingsPaths(cwd)
   const mtimeKey = settingsMtimeKey([
     paths.userPath,
@@ -1030,14 +1060,18 @@ function maskProfile<T extends { apiKey?: string }>(profile: T): T {
 
 export function getSafeSettings(
   resolved: ResolvedSettings,
-): Omit<AppConfig, 'mcpServers'> {
-  const copy = structuredClone(resolved.config)
+): Omit<AppConfig, 'mcpServers' | 'imageGeneration'> {
+  const {
+    imageGeneration: _vision,
+    mcpServers: _mcp,
+    ...settings
+  } = resolved.config
+  const copy = structuredClone(settings)
   copy.models = {
     large: maskProfile(copy.models.large),
     medium: maskProfile(copy.models.medium),
     small: maskProfile(copy.models.small),
   }
-  delete (copy as Partial<AppConfig>).mcpServers
   return copy
 }
 
@@ -1192,7 +1226,7 @@ function mergePatch(
 export function patchSettings(
   cwd: string,
   scope: WritableSettingsScope,
-  patch: Partial<AppConfig>,
+  patch: Partial<Omit<AppConfig, 'imageGeneration'>>,
 ): ResolvedSettings {
   const filePath = pathForScope(cwd, scope)
   const existing = readWritableSettings(filePath)

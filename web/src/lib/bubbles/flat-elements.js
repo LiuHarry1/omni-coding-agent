@@ -8,6 +8,7 @@ import {
   isExploreTool,
   coalesceToolRuns,
 } from '../tool-density.js'
+import { getToolMeta } from '../tool-registry-meta.js'
 import { formatWorkedDuration } from '../timeline.js'
 
 const FOLDABLE_KINDS = new Set([
@@ -225,24 +226,24 @@ export function buildFlatElements(
       }
       if (lastText > 0) {
         const prefix = segmentIds.slice(0, lastText)
-        if (
-          prefix.every(pid => PREFIX_KINDS.has(byId[pid]?.kind)) &&
-          hasRealWork(prefix, byId)
-        ) {
+        if (prefix.every(pid => PREFIX_KINDS.has(byId[pid]?.kind))) {
           split = lastText
         }
       }
     }
 
-    const prefixIds = segmentIds.slice(0, split)
     const suffixIds = segmentIds.slice(split)
 
-    if (prefixIds.length > 0) {
+    // An image is part of the answer. Fold only the stretches between
+    // deliverables, preserving their order and the live row's React key.
+    let prefixIds = []
+    let durationMs = turnDurationMs(userBubble)
+    const flushWork = () => {
+      if (!prefixIds.length) return
       const prefixView = expandFoldableSegment(prefixIds, byId)
-      if (keepWorkGroup(prefixView)) {
-        const durationMs = turnDurationMs(userBubble)
+      if (keepWorkGroup(prefixView) && hasRealWork(prefixIds, byId)) {
         result.push({
-          id: `work:${turnId || prefixIds[0]}:done`,
+          id: `work:${prefixIds[0]}:done`,
           type: 'work_group',
           turnId,
           memberIds: prefixIds,
@@ -250,10 +251,23 @@ export function buildFlatElements(
           durationLabel: formatWorkedDuration(durationMs),
           state: 'completed',
         })
+        // The timing covers the whole turn, not each group separately.
+        durationMs = undefined
       } else {
         result.push(...prefixView)
       }
+      prefixIds = []
     }
+    for (let j = 0; j < split; j++) {
+      const b = byId[segmentIds[j]]
+      if (b.kind === 'tool' && getToolMeta(b.name)?.inlineResult) {
+        flushWork()
+        result.push({ id: b.id, type: 'bubble', bubbleId: b.id })
+      } else {
+        prefixIds.push(b.id)
+      }
+    }
+    flushWork()
 
     const suffixView = expandFoldableSegment(suffixIds, byId)
     // A trailing tool group can keep growing between requests.

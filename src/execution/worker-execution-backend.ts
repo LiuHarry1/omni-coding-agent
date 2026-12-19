@@ -367,6 +367,17 @@ export class WorkerExecutionBackend implements ExecutionBackend {
     return Buffer.from(data.base64, 'base64')
   }
 
+  async createWorkspaceFile(
+    absPath: string,
+    bytes: Buffer | null,
+  ): Promise<void> {
+    await this.requestFs<null>({
+      op: 'createWorkspaceFile',
+      path: absPath,
+      base64: bytes === null ? null : bytes.toString('base64'),
+    })
+  }
+
   async writeText(
     absPath: string,
     content: string,

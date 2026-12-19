@@ -1,0 +1,101 @@
+.generated-image-preview,
+.generated-image-original {
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: repeating-conic-gradient(
+      var(--bg-tertiary) 0 25%,
+      transparent 0 50%
+    )
+    0 0 / 20px 20px;
+  color: inherit;
+  cursor: zoom-in;
+  outline-offset: -3px;
+}
+
+.generated-image-preview {
+  width: 100%;
+  max-width: 480px;
+  min-height: 96px;
+  margin-block: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  font-size: 12px;
+}
+.generated-image-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.generated-image-notice {
+  padding-block: 2px 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A native modal escapes the older transcript slots' paint containment. */
+.generated-image-dialog {
+  margin: auto;
+  padding: 0;
+  max-width: 94vw;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  font-size: 13px;
+}
+.generated-image-dialog::backdrop {
+  background: rgb(0 0 0 / 75%);
+}
+.generated-image-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 10px;
+}
+.generated-image-toolbar span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.generated-image-toolbar button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.generated-image-toolbar button:hover {
+  background: var(--bg-tertiary);
+}
+.generated-image-viewport {
+  max-height: 80vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.generated-image-original {
+  margin: auto;
+  min-height: 120px;
+  min-width: 200px;
+}
+.generated-image-original img {
+  max-width: 92vw;
+  max-height: 80vh;
+}
+.generated-image-original[aria-pressed='true'] {
+  cursor: zoom-out;
+}
+.generated-image-original[aria-pressed='true'] img {
+  max-width: none;
+  max-height: none;
+}
