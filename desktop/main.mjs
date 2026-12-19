@@ -45,6 +45,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, '..')
+const APP_ICON = path.join(__dirname, 'icons', 'Brikwing-Lift.png')
 const APP_NAME = brand.name
 const SLUG = brand.slug || 'baize'
 const DEFAULT_PORT = 4567
@@ -474,6 +475,7 @@ function createWindow(kind = 'app', reason = '') {
     minWidth: 500,
     minHeight: 560,
     title: APP_NAME,
+    icon: APP_ICON,
     // Match the dark header so the first frame is not a light system bar.
     backgroundColor: '#0d1117',
     ...(mac && !login
@@ -671,6 +673,10 @@ if (!gotLock) {
   app
     .whenReady()
     .then(async () => {
+      // In development the macOS bundle still carries Electron's own icon.
+      if (!app.isPackaged && process.platform === 'darwin') {
+        app.dock.setIcon(APP_ICON)
+      }
       const configuredPort = Number.parseInt(
         process.env.BAIZE_DESKTOP_PORT ||
           process.env.PORT ||

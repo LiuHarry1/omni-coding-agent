@@ -78,6 +78,7 @@ module.exports = {
   files: [
     'desktop/**/*',
     '!desktop/**/*.test.mjs',
+    '!desktop/icons/*.{icns,ico}',
     ...(!sso ? ['!desktop/auth/**/*', '!desktop/login/**/*'] : []),
     'dist/agent/**/*',
     '!dist/agent/**/*.map',
@@ -115,12 +116,15 @@ module.exports = {
   ],
   asar: false,
   win: {
+    icon: 'desktop/icons/Brikwing-Lift.ico',
     target: ['nsis'],
   },
   mac: {
+    icon: 'desktop/icons/Brikwing-Lift.icns',
     target: ['dmg'],
   },
   linux: {
+    icon: 'desktop/icons/Brikwing-Lift.png',
     target: ['AppImage'],
   },
 }
