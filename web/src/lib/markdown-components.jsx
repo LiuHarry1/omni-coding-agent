@@ -163,16 +163,25 @@ function PreviewLink({ href, children, ...props }) {
               {error}
             </div>
           )}
-          {src && (
-            <iframe
+          {src?.startsWith('data:image/svg+xml') ? (
+            <img
               className='chart-preview-frame'
               src={src}
-              title={previewTitle}
-              // Chrome's built-in PDF viewer does not render in a sandboxed
-              // iframe. PDF stays in the browser's isolated viewer; HTML
-              // previews retain the stricter workspace-content sandbox.
-              sandbox={isPdf ? undefined : 'allow-scripts allow-downloads'}
+              alt={previewTitle}
+              style={{ objectFit: 'contain', minHeight: 0 }}
             />
+          ) : (
+            src && (
+              <iframe
+                className='chart-preview-frame'
+                src={src}
+                title={previewTitle}
+                // Chrome's built-in PDF viewer does not render in a sandboxed
+                // iframe. PDF stays in the browser's isolated viewer; HTML
+                // previews retain the stricter workspace-content sandbox.
+                sandbox={isPdf ? undefined : 'allow-scripts allow-downloads'}
+              />
+            )
           )}
         </section>
       </div>,

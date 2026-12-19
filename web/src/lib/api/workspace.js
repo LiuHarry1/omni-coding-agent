@@ -113,8 +113,7 @@ function filenameFromContentDisposition(header) {
   return null
 }
 
-/** Fetch a download with auth headers (anchor href can't send them). */
-async function fetchDownloadBlob(resourcePath, path) {
+async function fetchAuthenticatedResource(resourcePath) {
   const res = await fetch(apiUrl(resourcePath), withAuth())
   if (res.status === 401) {
     handleUnauthorized()
@@ -130,6 +129,12 @@ async function fetchDownloadBlob(resourcePath, path) {
     err.status = res.status
     throw err
   }
+  return res
+}
+
+/** Fetch a download with auth headers (anchor href can't send them). */
+async function fetchDownloadBlob(resourcePath, path) {
+  const res = await fetchAuthenticatedResource(resourcePath)
   const blob = await res.blob()
   const name =
     filenameFromContentDisposition(res.headers.get('Content-Disposition')) ||
@@ -174,19 +179,19 @@ export async function fetchAuthenticatedBlobUrl(
 }
 
 /**
- * Fetch an authenticated API resource (session upload/browser artifact or
- * workspace preview) and expose it as a short-lived object URL.
+ * Blob URLs inherit the app origin but not the response CSP. Give SVG an
+ * opaque origin instead, even if the image is opened in a separate tab.
  */
 export async function fetchAuthenticatedResourceBlobUrl(resourcePath) {
-  const res = await fetch(apiUrl(resourcePath), withAuth())
-  if (res.status === 401) {
-    handleUnauthorized()
-    throw new Error('Unauthorized')
+  const res = await fetchAuthenticatedResource(resourcePath)
+  const blob = await res.blob()
+  if (blob.type.split(';')[0].trim() === 'image/svg+xml') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(blob)
+    })
   }
-  if (!res.ok) {
-    const err = new Error(`HTTP ${res.status}`)
-    err.status = res.status
-    throw err
-  }
-  return URL.createObjectURL(await res.blob())
+  return URL.createObjectURL(blob)
 }

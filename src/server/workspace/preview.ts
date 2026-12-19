@@ -18,6 +18,7 @@ const PREVIEW_CONTENT_TYPES: Record<string, string> = {
   '.gif': 'image/gif',
   '.webp': 'image/webp',
   '.avif': 'image/avif',
+  '.svg': 'image/svg+xml',
   '.pdf': 'application/pdf',
 }
 
@@ -52,10 +53,12 @@ function previewHeaders(
     'Content-Type': contentType,
     'Content-Length': String(size),
     'Content-Disposition': contentDispositionInline(name),
-    // Previewed HTML is workspace-controlled. Keep scripts functional for
-    // offline charts while forcing an opaque origin so direct navigation
-    // cannot read the Coding Agent SPA's localStorage/JWT.
-    'Content-Security-Policy': 'sandbox allow-scripts allow-downloads',
+    // Direct navigation treats SVG as a document. Allow embedded styles and
+    // images, but reserve script execution for interactive HTML charts.
+    'Content-Security-Policy':
+      contentType === 'image/svg+xml'
+        ? "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+        : 'sandbox allow-scripts allow-downloads',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
   }
@@ -72,7 +75,7 @@ function contentTypeForPreview(pathParam: string): string {
   if (!contentType) {
     throw new FsOpError(
       'EINVAL',
-      'Preview only supports PPTX, HTML, PDF, PNG, JPEG, GIF, WebP, and AVIF files',
+      'Preview only supports PPTX, HTML, PDF, PNG, JPEG, GIF, WebP, AVIF, and SVG files',
     )
   }
   return contentType

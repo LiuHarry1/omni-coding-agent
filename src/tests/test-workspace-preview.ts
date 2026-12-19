@@ -24,6 +24,20 @@ const SAMPLE_PNG = Buffer.from(
   'base64',
 )
 const SAMPLE_PDF = Buffer.from('%PDF-1.4\n% workspace preview fixture\n%%EOF\n')
+const SAMPLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <circle cx="50" cy="50" r="40" fill="gold"/>
+</svg>`
+
+async function assertSvgPreview(res: Response) {
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('content-type'), 'image/svg+xml')
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(
+    res.headers.get('content-security-policy'),
+    "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+  )
+  assert.equal(await res.text(), SAMPLE_SVG)
+}
 
 function sampleChartHtml(): string {
   return `<!doctype html>
@@ -70,6 +84,8 @@ async function main() {
   fs.writeFileSync(chartPath, sampleChartHtml(), 'utf8')
   const imagePath = path.join(root, 'charts', 'sample.png')
   fs.writeFileSync(imagePath, SAMPLE_PNG)
+  const svgPath = path.join(root, 'charts', 'bird_swimming.svg')
+  fs.writeFileSync(svgPath, SAMPLE_SVG)
   const pdfPath = path.join(root, 'charts', 'sample.pdf')
   fs.writeFileSync(pdfPath, SAMPLE_PDF)
   fs.writeFileSync(path.join(root, 'notes.txt'), 'not html', 'utf8')
@@ -78,6 +94,7 @@ async function main() {
   const remoteFiles = new Map<string, Buffer>([
     [`${remoteRoot}/charts/remote.html`, remoteHtml],
     [`${remoteRoot}/images/remote.png`, SAMPLE_PNG],
+    [`${remoteRoot}/images/remote.SVG`, Buffer.from(SAMPLE_SVG)],
     [`${remoteRoot}/reports/remote.pdf`, SAMPLE_PDF],
     ['/workspace/outside.html', Buffer.from(SAMPLE_HTML, 'utf8')],
   ])
@@ -140,6 +157,12 @@ async function main() {
         assert.equal(imageRes.headers.get('content-type'), 'image/png')
         assert.deepEqual(Buffer.from(await imageRes.arrayBuffer()), SAMPLE_PNG)
 
+        await assertSvgPreview(
+          await fetch(
+            `${base}/workspace/preview?path=${encodeURIComponent(svgPath)}`,
+          ),
+        )
+
         const pdfRes = await fetch(
           `${base}/workspace/preview?path=${encodeURIComponent(pdfPath)}`,
         )
@@ -185,6 +208,12 @@ async function main() {
         assert.deepEqual(
           Buffer.from(await remoteImageRes.arrayBuffer()),
           SAMPLE_PNG,
+        )
+
+        await assertSvgPreview(
+          await fetch(
+            `${base}/workspace/preview?environmentId=cloud%3Aowned&path=images%2Fremote.SVG`,
+          ),
         )
 
         const remotePdfRes = await fetch(
