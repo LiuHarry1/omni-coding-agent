@@ -24,12 +24,13 @@ function longLivedChildCommand(
 ): string {
   const script = [
     `const fs=require('node:fs')`,
-    `fs.writeFileSync(${JSON.stringify(pidFile)},String(process.pid))`,
     terminationFile
       ? `process.on('SIGTERM',()=>{fs.writeFileSync(${JSON.stringify(
           terminationFile,
         )},'terminated');process.exit(0)})`
       : '',
+    // The parent can cancel as soon as it sees this file.
+    `fs.writeFileSync(${JSON.stringify(pidFile)},String(process.pid))`,
     `setInterval(()=>{},1000)`,
   ]
     .filter(Boolean)
