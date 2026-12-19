@@ -27,7 +27,7 @@ export function registerFont(family, filePath) {
   if (!family || !filePath) throw new Error('registerFont requires family and filePath')
   if (!fs.existsSync(filePath)) throw new Error(`Font file not found: ${filePath}`)
   if (!fontkit || !FontLibrary) {
-    throw new Error('Font registration requires fontkit and skia-canvas in the Baix runtime')
+    throw new Error('Font registration requires fontkit and skia-canvas in the BrickWing runtime')
   }
   const font = fontkit.openSync(filePath)
   FontLibrary.use(family, [filePath])

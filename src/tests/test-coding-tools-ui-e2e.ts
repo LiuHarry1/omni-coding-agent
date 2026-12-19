@@ -1,5 +1,5 @@
 /**
- * Live, browser-driven Coding Agent Web UI E2E.
+ * Live, browser-driven BrickWing Web UI E2E.
  *
  * This test spends real model tokens and is therefore opt-in:
  *   $env:RUN_CODING_TOOLS_E2E = '1'
@@ -328,7 +328,7 @@ async function run(): Promise<void> {
     )
   }
   await Promise.all([
-    requireReachable('Coding Agent backend', endpoint(AGENT_URL, 'health')),
+    requireReachable('BrickWing backend', endpoint(AGENT_URL, 'health')),
     requireReachable('Vite Web UI', UI_URL, true),
     requireReachable('Vite-to-agent proxy', endpoint(UI_URL, 'health')),
   ])

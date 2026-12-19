@@ -10,6 +10,7 @@
  *
  * Run: npx tsx src/dev/browser-pair.ts
  */
+import { APP_NAME } from '../brand.js'
 import {
   openConnectPage,
   resolveExtensionToken,
@@ -35,7 +36,7 @@ async function main(): Promise<void> {
 
   try {
     openConnectPage(relay, {
-      clientName: 'Baize (browser check)',
+      clientName: `${APP_NAME} (browser check)`,
       pairingToken,
     })
   } catch (err) {

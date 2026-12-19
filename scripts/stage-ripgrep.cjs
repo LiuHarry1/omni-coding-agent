@@ -108,7 +108,7 @@ async function download(url, destination) {
         signal: controller.signal,
         headers: {
           accept: 'application/octet-stream',
-          'user-agent': 'baize-desktop-build',
+          'user-agent': 'brickwing-desktop-build',
         },
       })
       if (!response.ok) {

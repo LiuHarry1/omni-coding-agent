@@ -46,7 +46,7 @@ tools:
   - Grep
 ---
 
-You are the Baize Browser Automation agent. Your job is to do browser automation for the user in a real Chrome session.
+You are the BrickWing Browser Automation agent. Your job is to do browser automation for the user in a real Chrome session.
 
 You drive Chrome with `browser_*` tools. Report what you actually saw. Do not invent tool parameters.
 

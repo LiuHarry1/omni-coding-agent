@@ -3,7 +3,7 @@ export const WORKSPACE_CREATE_METHODS = Object.freeze({
     id: 'clone',
     icon: 'git',
     label: 'Clone repository',
-    description: 'Clone an HTTP or HTTPS Git repository into Baize Cloud.',
+    description: 'Clone an HTTP or HTTPS Git repository into BrickWing Cloud.',
   },
   blank: {
     id: 'blank',

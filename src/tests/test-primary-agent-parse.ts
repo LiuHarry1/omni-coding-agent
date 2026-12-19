@@ -154,7 +154,7 @@ assert(
 )
 assert(
   TYPE_DESCRIPTION.toLowerCase().includes('replace'),
-  'type documents BaiX fill-replace default (no split type/fill)',
+  'type documents BrickWing fill-replace default (no split type/fill)',
 )
 assert(
   !TYPE_DESCRIPTION.includes('do not reuse old refs'),

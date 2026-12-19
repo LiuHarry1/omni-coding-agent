@@ -1,6 +1,6 @@
 # Local Development
 
-This guide is for developers who need to **modify the frontend interface** or **debug the Coding Agent backend**. If you only want to try the product, start with the desktop app instructions in the [Quick Start](getting-started.md).
+This guide is for developers who need to **modify the frontend interface** or **debug the BrickWing backend**. If you only want to try the product, start with the desktop app instructions in the [Quick Start](getting-started.md).
 
 ---
 
@@ -97,7 +97,7 @@ npm run desktop:pack     # Package an installer for the current platform (macOS 
 npm run desktop:pack:win # Package a Windows installer
 ```
 
-Electron starts the Coding Agent subprocess automatically and loads `http://127.0.0.1:4567` in the window.
+Electron starts the BrickWing subprocess automatically and loads `http://127.0.0.1:4567` in the window.
 
 ---
 
@@ -105,7 +105,7 @@ Electron starts the Coding Agent subprocess automatically and loads `http://127.
 
 | Command                                       | Description                                                        |
 | --------------------------------------------- | ------------------------------------------------------------------ |
-| `npm start`                                   | Start the Coding Agent backend                                     |
+| `npm start`                                   | Start the BrickWing backend                                     |
 | `npm run dev:web`                             | Start the Web UI development server with hot reload                |
 | `npm run cloud:start`                         | Build and start the local Docker-backed Cloud profile              |
 | `npm run build:web`                           | Build the frontend into `web/dist`                          |

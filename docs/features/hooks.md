@@ -40,9 +40,9 @@ The command runs in the workspace directory with `CLAUDE_PROJECT_DIR` and `AGENT
 
 ### Formatting after Edit or Write
 
-When all matching `PostToolUse` commands succeed after a local `Edit` or `Write`, Baize checks the file again. A timestamp-only change is silent. If the text changed, Baize refreshes the file snapshot and tells the model. A second `Edit` can target unchanged text without an extra `Read`. If the formatter changed the target itself, the model should read that region first.
+When all matching `PostToolUse` commands succeed after a local `Edit` or `Write`, BrickWing checks the file again. A timestamp-only change is silent. If the text changed, BrickWing refreshes the file snapshot and tells the model. A second `Edit` can target unchanged text without an extra `Read`. If the formatter changed the target itself, the model should read that region first.
 
-An editor can save during the hook too. Baize cannot tell which process made each change, so a whole-file `Write` still requires a full `Read` after a rewrite. No formatter is enabled automatically.
+An editor can save during the hook too. BrickWing cannot tell which process made each change, so a whole-file `Write` still requires a full `Read` after a rewrite. No formatter is enabled automatically.
 
 ### Answering with an exit code
 

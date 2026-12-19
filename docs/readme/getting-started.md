@@ -1,6 +1,6 @@
-# Coding Agent Quick Start
+# BrickWing Quick Start
 
-Coding Agent is a **browser automation assistant**: tell it what to do, and it can open web pages, click buttons, fill in forms, and report what it sees on the page. It also provides programming assistance such as reading and writing code and running commands.
+BrickWing is an **AI coding assistant** that can read and edit code, run commands, and automate browser tasks. This guide walks you through starting the desktop app and trying browser automation.
 
 This guide is for **first-time users**. Getting started from scratch takes about 15–30 minutes.
 
@@ -14,9 +14,9 @@ This guide is for **first-time users**. Getting started from scratch takes about
 | Item                                            | Requirement                                                        |
 | ----------------------------------------------- | ------------------------------------------------------------------ |
 | Computer                                        | Windows 10/11, macOS, or Linux                                     |
-| [Node.js](https://nodejs.org/)                  | **Version 20 or later** (select “Add to PATH” during installation) |
+| [Node.js](https://nodejs.org/)                  | **Version 22 or later** (select “Add to PATH” during installation) |
 | [Google Chrome](https://www.google.com/chrome/) | Required only when using your own browser's signed-in session      |
-| LLM API                                         | Ask your team for the API endpoint and key                         |
+| LLM API                                         | API endpoint, key, and model name from your provider               |
 
 ### Open a terminal
 
@@ -30,7 +30,7 @@ node -v
 npm -v
 ```
 
-If the commands display versions such as `v20.x.x` and `10.x.x`, respectively, the environment is ready.
+If the commands display versions such as `v22.x.x` and `10.x.x`, respectively, the environment is ready.
 
 ---
 
@@ -39,19 +39,19 @@ If the commands display versions such as `v20.x.x` and `10.x.x`, respectively, t
 ### Option A — Use Git (recommended)
 
 ```bash
-git clone <your-repository-url>
-cd coding-agent
+git clone https://github.com/LiuHarry1/omni-coding-agent.git
+cd omni-coding-agent
 ```
 
 ### Option B — Download a ZIP file
 
 1. Open the GitHub repository page.
 2. Click the green **Code** button, then **Download ZIP**.
-3. Extract it to a location such as `C:\Users\your-name\coding-agent`.
+3. Extract it to a location such as `C:\Users\your-name\omni-coding-agent`.
 4. Navigate to that folder in the terminal:
 
 ```bash
-cd C:\Users\your-name\coding-agent
+cd C:\Users\your-name\omni-coding-agent
 ```
 
 ---
@@ -81,11 +81,11 @@ cp .ai-agent/settings.example.json .ai-agent/settings.json
 If `cp` is unavailable on Windows, use File Explorer to copy `.ai-agent/settings.example.json` manually and rename it to `settings.json`.
 
 2. Open `.ai-agent/settings.json` in Notepad or VS Code.
-3. Replace `baseURL`, `apiKey`, and `model` with the values provided by your team.
+3. Set `provider`, `baseURL`, `apiKey`, and `model` for your model provider.
 
 Save the file.
 
-**Optional: mid-conversation system messages.** For supported Claude models (Opus, Sonnet and Haiku 5.5, Fable 5.2 and Opus 4.8), Baize sends runtime context, skill listings, hook context and recalled memories as separate system messages on the direct Anthropic API. Third-party gateways keep the existing reminder format by default. Set `models.large.midConversationSystem` to `true` only if your Anthropic or `openai-compatible` gateway preserves system messages after user and tool messages. Set it to `false` to opt out. Configure each fallback endpoint separately; `promptProfile` selects wording, not API support.
+**Optional: mid-conversation system messages.** For supported Claude models (Opus, Sonnet and Haiku 5.5, Fable 5.2 and Opus 4.8), BrickWing sends runtime context, skill listings, hook context and recalled memories as separate system messages on the direct Anthropic API. Third-party gateways keep the existing reminder format by default. Set `models.large.midConversationSystem` to `true` only if your Anthropic or `openai-compatible` gateway preserves system messages after user and tool messages. Set it to `false` to opt out. Configure each fallback endpoint separately; `promptProfile` selects wording, not API support.
 
 | Configuration                                     | Location                                           |
 | ------------------------------------------------- | -------------------------------------------------- |
@@ -105,7 +105,7 @@ npm run desktop:dev
 
 The first launch may take longer because it builds the interface.
 
-**Success indicator**: a desktop window opens with the Coding Agent chat interface.
+**Success indicator**: a desktop window opens with the BrickWing chat interface.
 
 > The desktop app starts the agent automatically in the background. You generally **do not need** to run `npm start` separately.
 

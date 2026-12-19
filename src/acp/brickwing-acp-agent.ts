@@ -32,7 +32,7 @@ import { AcpTurnSink } from './translate-outbound.js'
 import { APP_NAME } from '../brand.js'
 import { historyNotifications } from './history.js'
 
-export class BaizeAcpAgent {
+export class BrickWingAcpAgent {
   readonly #runAgent: RunAgentFn
   readonly #defaultCwd: string
   readonly #sessions = new AcpSessionRegistry()

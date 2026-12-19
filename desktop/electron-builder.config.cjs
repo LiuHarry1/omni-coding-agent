@@ -116,15 +116,15 @@ module.exports = {
   ],
   asar: false,
   win: {
-    icon: 'desktop/icons/Brikwing-Lift.ico',
+    icon: 'desktop/icons/BrickWing-Lift.ico',
     target: ['nsis'],
   },
   mac: {
-    icon: 'desktop/icons/Brikwing-Lift.icns',
+    icon: 'desktop/icons/BrickWing-Lift.icns',
     target: ['dmg'],
   },
   linux: {
-    icon: 'desktop/icons/Brikwing-Lift.png',
+    icon: 'desktop/icons/BrickWing-Lift.png',
     target: ['AppImage'],
   },
 }

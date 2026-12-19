@@ -8,7 +8,7 @@ const path = require('path')
 
 const root = path.join(__dirname, '..')
 const brand = JSON.parse(fs.readFileSync(path.join(root, 'brand.json'), 'utf8'))
-const slug = brand.slug || 'baize'
+const slug = brand.slug
 const agentFile = `${slug}-agent.cjs`
 const outfile = path.join(root, 'dist', 'agent', agentFile)
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))

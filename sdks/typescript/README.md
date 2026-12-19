@@ -1,6 +1,6 @@
 # `@ai-agent/client`
 
-TypeScript client for the coding agent HTTP API — discover skills, invoke
+TypeScript client for the BrickWing HTTP API — discover skills, invoke
 skills directly, and run free-form chat (buffered or streaming).
 
 Works in Node 18+, browsers, Bun, edge runtimes. No `EventSource` dependency.
@@ -11,7 +11,7 @@ Works in Node 18+, browsers, Bun, edge runtimes. No `EventSource` dependency.
 // your project's package.json
 {
   "dependencies": {
-    "@ai-agent/client": "file:../baize/sdks/typescript"
+    "@ai-agent/client": "file:../omni-coding-agent/sdks/typescript"
   }
 }
 ```

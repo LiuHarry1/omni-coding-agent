@@ -2,6 +2,10 @@
 .desktop-titlebar {
   display: flex;
   align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
   flex: none;
   height: max(32px, calc(env(titlebar-area-height, 0px) + 1px));
   padding-inline: 11px max(0px, 100vw - env(titlebar-area-width, 100vw));
@@ -12,15 +16,6 @@
 }
 html.desktop-darwin:not(.desktop-fullscreen) .desktop-titlebar {
   padding-left: 84px;
-}
-.desktop-titlebar .baize-logo {
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  background: var(--text-secondary);
-  color: var(--bg-secondary);
-  font-size: 11px;
-  box-shadow: none;
 }
 
 /* Both panel headers share the same baseline, including during resizing. */

@@ -383,6 +383,8 @@ describe('conversation title', () => {
     useWorkspaceIdeStore.setState({ open: true })
     const html = render()
     expect(html).toContain('desktop-titlebar')
+    expect(html).toContain('brickwing.png')
+    expect(html).toContain('BrickWing')
     expect(html).not.toMatch(/>(File|Edit|View|Help|Home)</)
     expect(texts(html, 'header-title')).toEqual([])
     expect(html.match(/aria-label="New chat"/g)).toHaveLength(1)
@@ -459,6 +461,17 @@ describe('conversation title', () => {
 })
 
 describe('the home page, above the composer', () => {
+  it.each(['desktop', 'cloud'])(
+    'shows the BrickWing identity on %s',
+    profile => {
+      useCapabilitiesStore.setState({ profile })
+      const html = hero()
+      expect(html).toContain('brickwing.png')
+      expect(html).toContain('BrickWing')
+      expect(html).toContain('Give Your Code Wings.')
+    },
+  )
+
   it('introduces Desktop as a personal assistant for everyday work', () => {
     const html = hero()
     expect(html).toMatch(/<h1 class="home-hero__title">[^<]+<\/h1>/)

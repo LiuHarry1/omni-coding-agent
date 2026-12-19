@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1000 620" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Coding Agent turn host and query loop based on the current implementation">
+<svg viewBox="0 0 1000 620" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BrickWing turn host and query loop based on the current implementation">
   <defs>
     <marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto">
       <path d="M0,0 L8,4 L0,8" fill="#64748b"/>
@@ -21,7 +21,7 @@
 
   <rect width="1000" height="620" rx="18" fill="#f8fafc"/>
 
-  <text x="36" y="40" font-size="22" font-weight="700" fill="#0f172a">Coding Agent Loop</text>
+  <text x="36" y="40" font-size="22" font-weight="700" fill="#0f172a">BrickWing Loop</text>
   <text x="36" y="62" font-size="12" fill="#64748b">One user turn can contain multiple model and tool steps</text>
 
   <!-- Entry -->

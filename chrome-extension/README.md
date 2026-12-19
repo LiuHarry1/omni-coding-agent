@@ -1,4 +1,4 @@
-# Baize Agent Browser Bridge
+# BrickWing Browser Bridge
 
 Lets the agent drive tabs in **your** Chrome instead of a separate one it
 launches. Pages then load with your real cookies and sessions, so the agent can
@@ -97,8 +97,7 @@ the extension.
 
 ## Hide the debugging banner
 
-When the extension attaches to a tab, Chrome shows a top infobar: *"Baize Agent
-Browser Bridge has started debugging this browser"*. The extension cannot
+When the extension attaches to a tab, Chrome shows a top infobar: *"BrickWing Browser Bridge has started debugging this browser"*. The extension cannot
 suppress it — it is a browser security notice. Other tools that use
 `chrome.debugger` (OpenClaw, Codex, etc.) show the same banner; they only avoid
 Chrome's separate blocking **Allow remote debugging?** modal.

@@ -161,7 +161,7 @@ async function main() {
   const chrome = await launchChromeWithExtension({
     userDataDir: profile,
     headless: !HEADED,
-    pair: { connectUrl: relay.connectUrl('Baize e2e') },
+    pair: { connectUrl: relay.connectUrl('BrickWing e2e') },
   })
   let workerSession = chrome.workerSession
   const chromeDownloadDir = path.join(profile, 'Downloads')
@@ -2726,7 +2726,7 @@ async function main() {
     const wrongRelay = await startRelayServer()
     try {
       await chrome.cdp.send('Target.createTarget', {
-        url: wrongRelay.connectUrl('Baize e2e', 'not-the-token'),
+        url: wrongRelay.connectUrl('BrickWing e2e', 'not-the-token'),
       })
       await new Promise(r => setTimeout(r, 1500))
       assert.equal(
@@ -2743,7 +2743,7 @@ async function main() {
     try {
       const connectPagesBefore = await countConnectPages()
       await chrome.cdp.send('Target.createTarget', {
-        url: tokenRelay.connectUrl('Baize e2e', pairingToken),
+        url: tokenRelay.connectUrl('BrickWing e2e', pairingToken),
       })
       await waitFor('auto-connect with token', () => tokenRelay.isConnected())
       await waitFor(

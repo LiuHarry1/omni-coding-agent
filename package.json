@@ -1,7 +1,7 @@
 {
-  "name": "baize",
+  "name": "brickwing",
   "version": "1.0.0",
-  "description": "Baize (白泽) coding agent: HTTP server, ACP agent, stdio CLI and desktop runtime",
+  "description": "BrickWing — Give Your Code Wings. Local AI coding agent for desktop, web, CLI and IDEs.",
   "author": "harry",
   "license": "MIT",
   "private": true,

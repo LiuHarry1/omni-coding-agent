@@ -99,7 +99,7 @@ state that visual QA is incomplete.
 
 ## Runtime
 
-Baix Cloud Workspace provides Node.js 22, PptxGenJS, Sharp, Skia Canvas,
+BrickWing Cloud Workspace provides Node.js 22, PptxGenJS, Sharp, Skia Canvas,
 LineBreak, Fontkit, and `pdftoppm`. Do not install packages during a Skill run.
 The default Gotenberg endpoint is `http://10.150.10.210:8030`; override it with
 `GOTENBERG_URL` when necessary.

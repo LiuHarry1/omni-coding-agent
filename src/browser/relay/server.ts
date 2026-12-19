@@ -17,6 +17,7 @@
 import { createHmac, randomUUID } from 'crypto'
 import http from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
+import { APP_NAME } from '../../brand.js'
 import { BrowserError } from '../types.js'
 import { BRIDGE_EXTENSION_ID, BRIDGE_EXTENSION_ORIGIN } from './extension-id.js'
 import {
@@ -37,7 +38,7 @@ import {
 
 const REQUEST_TIMEOUT_MS = 30_000
 
-export const DEFAULT_CLIENT_NAME = 'Baize Agent'
+export const DEFAULT_CLIENT_NAME = APP_NAME
 
 export interface RelayServer {
   readonly port: number

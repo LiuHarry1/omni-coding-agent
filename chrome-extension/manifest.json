@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Baize Agent Browser Bridge",
+  "name": "BrickWing Browser Bridge",
   "version": "1.0.0",
-  "description": "Lets the Baize coding agent drive tabs in this browser, so pages load with your real logged-in session.",
+  "icons": { "128": "brickwing.png" },
+  "description": "Lets the BrickWing coding agent drive tabs in this browser, so pages load with your real logged-in session.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyyySLeAiFoBQz6+9ABDXiRzpboLgd1Dlsa7BNMyW2Zy9UOv07xPprEoCpgjKETLY+FwUc+TV2bJ83i5DbKubRWi0Vf+NYvQY6uF53P+Rq7zRB9oQyG9AA5cE89eFR3ciuvpvTx5W//Hv2qr/a96GT99AKce/Efcc0UQwviyZscMEnq8B1hdgWDnPcssD5SV6JJ1VFrWrg78+64VS57iNv99Cl0k7GazgZcE1NVxaP+WNIPGyFzRQigNW2WYb/Vu1VfMSrwhlrE1B2eQpJvfxUZEcCMDm4sk52Eq5BXMPnxfIpXKlyuzoCkBciuuRZViP9JPTXPSlU7dF3IV9e8UeVwIDAQAB",
   "permissions": ["debugger", "tabs", "tabGroups", "storage", "alarms", "downloads"],
@@ -12,6 +13,6 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Baize Agent Browser Bridge"
+    "default_title": "BrickWing Browser Bridge"
   }
 }

@@ -8,6 +8,7 @@ applyRuntimeModulePath()
 
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import { AGENT_PROGRAM } from '../brand.js'
 import { getRepoRoot } from '../execution/worker-paths.js'
 import { handleEarlyArgs } from './early-args.js'
 
@@ -23,6 +24,6 @@ function readPackageVersion(): string {
   }
 }
 
-handleEarlyArgs({ program: 'baize-agent', readVersion: readPackageVersion })
+handleEarlyArgs({ program: AGENT_PROGRAM, readVersion: readPackageVersion })
 
 void import('./cli.js')

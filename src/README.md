@@ -1,6 +1,8 @@
-# Agent (`src/`)
+# BrickWing Agent (`src/`)
 
-Coding agent 核心实现：`tools/*Tool/` 包、根级 `tools.ts` 注册表、以及 `core/` / `services/` / `commands/` / `skills/`。
+> 让代码拥有翅膀。
+
+BrickWing 核心实现：`tools/*Tool/` 包、根级 `tools.ts` 注册表、以及 `core/` / `services/` / `commands/` / `skills/`。
 
 由仓库根目录 [`start.js`](../start.js) 加载（`npm start` / `--stdio` / `--acp`）。
 

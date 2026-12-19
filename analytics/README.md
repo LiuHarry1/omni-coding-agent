@@ -1,4 +1,4 @@
-# Coding Agent Analytics
+# BrickWing Analytics
 
 A standalone Python (FastAPI) backend that collects **usage, cost, and event
 telemetry** from the coding agent. The agent POSTs lightweight, fire-and-forget
@@ -80,9 +80,12 @@ Reports default to Cloud, including rows written before the migration.
 
 ### Desktop
 
-Apply [the MySQL migration](scripts/migrate_desktop_events.sql) before updating Analytics.
-Set `ANALYTICS_DESKTOP_ENABLED=true` in `deploy/.env` and redeploy Analytics **before**
-distributing [Desktop builds](../deploy/desktop/README.md). Both editions use the existing
+Desktop reporting is **off by default** for both standard and SSO builds. No Analytics
+service is required. To accept opt-in reports, apply [the MySQL migration](scripts/migrate_desktop_events.sql),
+set `ANALYTICS_DESKTOP_ENABLED=true` in `deploy/.env` and redeploy Analytics.
+This does not enable clients: each [desktop edition](../deploy/desktop/README.md)
+requires explicit consent and an HTTPS destination. Question previews require a
+separate opt-in. Both editions use the existing
 events and usage endpoints. `client_type` identifies the client; `source` still means agent/subagent.
 Use `/dashboard?client_type=desktop` or add `client_type=desktop&version=1.2.3` to
 `/v1/stats/summary` and `/v1/stats/usage`. The dashboard shows aggregates, not question text.

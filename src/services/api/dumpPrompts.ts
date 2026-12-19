@@ -5,7 +5,7 @@
  * call in the agent loop. State machine / record types:
  *   init | system_update | message | response
  *
- * Baize calls `dumpRequest` / `dumpResponse` from `runOneStep` with the
+ * BrickWing calls `dumpRequest` / `dumpResponse` from `runOneStep` with the
  * post-sanitize `streamText` payload (the interception point for the
  * multi-provider AI SDK).
  *
@@ -124,7 +124,7 @@ function dumpRequest(
     }
 
     // Only new user messages (assistant captured in response).
-    // Baize AI SDK also places tool results on role:"tool" — include those
+    // BrickWing AI SDK also places tool results on role:"tool" — include those
     // so tool trajectory is visible in the same incremental stream.
     for (const msg of messages.slice(state.messageCountSeen)) {
       if (msg.role === 'user' || msg.role === 'tool') {

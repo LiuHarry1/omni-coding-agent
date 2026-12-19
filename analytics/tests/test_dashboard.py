@@ -43,7 +43,7 @@ def test_dashboard_renders_with_data(client):
     assert "text/html" in r.headers["content-type"]
     body = r.text
     # Server-embedded data + the user row should be present.
-    assert "Coding Agent Analytics" in body
+    assert "BrickWing Analytics" in body
     assert "alice@co.com" in body
     assert "__DATA__" not in body  # placeholder was substituted
 
@@ -51,4 +51,4 @@ def test_dashboard_renders_with_data(client):
 def test_dashboard_empty_ok(client):
     r = client.get("/dashboard")
     assert r.status_code == 200
-    assert "Coding Agent Analytics" in r.text
+    assert "BrickWing Analytics" in r.text

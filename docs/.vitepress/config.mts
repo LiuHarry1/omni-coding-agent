@@ -1,15 +1,18 @@
 import { defineConfig } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
+import brand from '../../brand.json'
 
 export default withMermaid(defineConfig({
-  title: 'Coding Agent',
-  description: 'Visual guides to Coding Agent usage, architecture, and extension points',
+  title: brand.name,
+  description: `${brand.name} — ${brand.tagline}`,
+  head: [['link', { rel: 'icon', type: 'image/png', href: '/brickwing.png' }]],
   lang: 'en-US',
   cleanUrls: true,
   lastUpdated: true,
   ignoreDeadLinks: true,
   srcExclude: ['to_be_delete/**'],
   themeConfig: {
+    logo: '/brickwing.png',
     nav: [
       { text: 'Get started', link: '/readme/getting-started' },
       { text: 'Architecture', link: '/architecture/' },
@@ -68,7 +71,7 @@ export default withMermaid(defineConfig({
     docFooter: { prev: 'Previous', next: 'Next' },
     lastUpdated: { text: 'Last updated' },
     footer: {
-      message: 'Coding Agent documentation',
+      message: `${brand.name} documentation`,
       copyright: 'The repository implementation is the source of truth',
     },
   },

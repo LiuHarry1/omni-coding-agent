@@ -23,14 +23,14 @@ export function loadRuntimePackage(name) {
       try {
         return require(path.join(root, name))
       } catch {
-        // Try the next Baix runtime package root.
+        // Try the next BrickWing runtime package root.
       }
     }
     const roots = candidateRoots().join(', ') || '(none)'
     throw new Error(
       `Missing Create-PPT runtime package "${name}". ` +
         `Checked local node_modules and: ${roots}. ` +
-        `Rebuild the Baix workspace image with deploy/Dockerfile.workspace.`,
+        `Rebuild the BrickWing workspace image with deploy/Dockerfile.workspace.`,
       { cause: initialError },
     )
   }

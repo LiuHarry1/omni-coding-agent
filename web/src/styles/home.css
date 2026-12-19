@@ -50,6 +50,16 @@
   padding: 64px 0;
   justify-content: center;
 }
+.home-hero__brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
 .home-hero__signal {
   width: clamp(112px, 19cqw, 144px);
   flex-shrink: 0;

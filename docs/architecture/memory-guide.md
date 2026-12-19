@@ -1,4 +1,4 @@
-# Coding Agent Memory System Development Guide
+# BrickWing Memory System Development Guide
 
 > This document describes the current implementation under `src/` in this repository. It was last verified on 2026-09-13.
 > Here, “memory” includes Project Rules, Auto Memory, Session Memory, and Compaction. These are not four names for one feature; they are four layers with different lifecycles, storage locations, and consumers.

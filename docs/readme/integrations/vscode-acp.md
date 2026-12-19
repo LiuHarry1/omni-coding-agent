@@ -1,6 +1,6 @@
 # VS Code / Cursor (ACP)
 
-Use Coding Agent from the VS Code or Cursor sidebar through **ACP** (Agent Client Protocol).
+Use BrickWing from the VS Code or Cursor sidebar through **ACP** (Agent Client Protocol).
 
 ---
 
@@ -24,9 +24,9 @@ Add the following to User Settings (JSON):
 ```json
 {
   "acp.agents": {
-    "Coding Agent": {
+    "BrickWing": {
       "command": "npx",
-      "args": ["tsx", "/path/to/coding-agent/start.js", "--acp"],
+      "args": ["tsx", "/path/to/omni-coding-agent/start.js", "--acp"],
       "env": {}
     }
   }
@@ -34,7 +34,7 @@ Add the following to User Settings (JSON):
 ```
 
 Use double backslashes in Windows paths, for example
-`C:\\Users\\you\\coding-agent\\start.js`.
+`C:\\Users\\you\\omni-coding-agent\\start.js`.
 
 > **`args` must contain `tsx` first**, followed by the absolute path to `start.js`. Omitting `tsx` prevents the agent from starting and causes the sidebar to display **Failed to load sessions**.
 
@@ -43,7 +43,7 @@ Use double backslashes in Windows paths, for example
 ## Usage
 
 1. Open the **ACP** panel from the Activity Bar.
-2. Click **Coding Agent** to connect.
+2. Click **BrickWing** to connect.
 
 Optional: append `"--workspace", "/path/to/project"` to `args` to set a fixed default workspace.
 

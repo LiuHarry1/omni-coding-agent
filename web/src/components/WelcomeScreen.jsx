@@ -1,7 +1,9 @@
 import { useChatStore } from '../stores/chat-store.js'
 import { useComposerStore } from '../stores/composer-store.js'
+import { APP_NAME, APP_TAGLINE } from '../lib/brand.js'
 import { homeStarters } from '../lib/home.js'
 import { useCapabilitiesStore } from '../stores/capabilities-store.js'
+import BrickWingLogo from './BrickWingLogo.jsx'
 
 function StarterIcon({ icon }) {
   const props = {
@@ -109,9 +111,11 @@ export default function WelcomeScreen() {
   return (
     <div className='home-hero'>
       <div>
-        <h1 className='home-hero__title'>
-          {cloud ? 'What are we working on?' : 'How can I help today?'}
-        </h1>
+        <div className='home-hero__brand'>
+          <BrickWingLogo />
+          {APP_NAME}
+        </div>
+        <h1 className='home-hero__title'>{APP_TAGLINE}</h1>
         <p className='home-hero__sub'>
           {cloud
             ? 'Develop SmarTest 8 and Memory Test programs or automate a task.'

@@ -7,21 +7,22 @@ import brand from '../brand.json' with { type: 'json' }
 export const APP_NAME: string = brand.name
 export const APP_TAGLINE: string = brand.tagline
 export const APP_SLUG: string = brand.slug
+export const AGENT_PROGRAM = `${APP_SLUG}-agent`
 
-/** Bundled worker filename, e.g. baize-worker.cjs */
+/** Bundled worker filename, e.g. brickwing-worker.cjs */
 export const WORKER_BUNDLE_NAME = `${APP_SLUG}-worker.cjs`
 
-/** Bundled desktop agent filename, e.g. baize-agent.cjs */
-export const AGENT_BUNDLE_NAME = `${APP_SLUG}-agent.cjs`
+/** Bundled desktop agent filename, e.g. brickwing-agent.cjs */
+export const AGENT_BUNDLE_NAME = `${AGENT_PROGRAM}.cjs`
 
-/** Native compiled agent (Bun --compile), e.g. baize-agent.exe on Windows */
+/** Native compiled agent (Bun --compile), e.g. brickwing-agent.exe on Windows */
 export function agentNativeFileName(
   platform: NodeJS.Platform = process.platform,
 ): string {
-  return platform === 'win32' ? `${APP_SLUG}-agent.exe` : `${APP_SLUG}-agent`
+  return platform === 'win32' ? `${AGENT_PROGRAM}.exe` : AGENT_PROGRAM
 }
 
-/** Remote/local worker install dir under $HOME, e.g. .baize-agent-worker */
+/** Remote/local worker install dir under $HOME, e.g. .brickwing-agent-worker */
 export const WORKER_HOME_DIRNAME = `.${APP_SLUG}-agent-worker`
 
 /** Temp cwd-tracking file prefix for shell sessions */

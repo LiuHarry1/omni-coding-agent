@@ -2,7 +2,7 @@
 
 > Installing and pairing for the first time? Start with the [Quick Start](getting-started.md).
 
-Coding Agent can open web pages, click elements, fill in forms, take screenshots, and report what it sees. Typical uses include verifying frontend changes and retrieving data from an admin page.
+BrickWing can open web pages, click elements, fill in forms, take screenshots, and report what it sees. Typical uses include verifying frontend changes and retrieving data from an admin page.
 
 ## Choose one of two modes
 
@@ -28,7 +28,7 @@ Start the backend:
 npm start
 ```
 
-Then tell Coding Agent, “Open http://localhost:5173 and check whether the sign-in button renders correctly.”
+Then tell BrickWing, “Open http://localhost:5173 and check whether the sign-in button renders correctly.”
 
 The browser is **headless** by default, so it is not visible. To watch the agent work, add the following to `.ai-agent/settings.json`:
 
@@ -78,7 +78,7 @@ Your everyday Chrome browser **does not need to be restarted**:
 npm start
 ```
 
-**This step is required.** The relay service listens only when the **Browser Automation** expert is selected (or `browser.enabled: true`) and `mode` is `extension` or `auto`. The default Coding Agent does not start the relay. The startup log should contain:
+**This step is required.** BrickWing starts the relay only when the **Browser Automation** expert is selected (or `browser.enabled: true`) and `mode` is `extension` or `auto`. The startup log should contain:
 
 ```
 [browser] extension relay listening on 127.0.0.1:53417
@@ -96,20 +96,20 @@ If no tab appears, run `npm run browser:pair`. It performs the same exchange in 
 
 ### 5. Verify the connection
 
-Tell Coding Agent, “Open `<a-page-where-you-are-signed-in>` and tell me which
+Tell BrickWing, “Open `<a-page-where-you-are-signed-in>` and tell me which
 account is currently signed in.” It should identify your account instead of
 showing the sign-in page.
 
 ---
 
-## What Coding Agent can and cannot see
+## What BrickWing can and cannot see
 
 This access boundary is the most important aspect of `extension` mode:
 
 - **Visible**: tabs opened by the agent and tabs you explicitly share by clicking **Share this tab** in the extension popup
 - **Not visible**: all your other tabs. The agent cannot list them or read their content
 
-To let Coding Agent access a page that is already open, share it from the popup first. The popup lists every tab currently shared with the agent, and you can revoke access at any time. Tabs used by the agent are automatically placed in an **Agent** tab group so you can identify them easily.
+To let BrickWing access a page that is already open, share it from the popup first. The popup lists every tab currently shared with the agent, and you can revoke access at any time. Tabs used by the agent are automatically placed in an **Agent** tab group so you can identify them easily.
 
 If you disable the extension or revoke access, the agent immediately loses access.
 
@@ -180,7 +180,7 @@ Place all fields under `browser` in `.ai-agent/settings.json`:
 | Field                  | Default    | Description                                                                                                                                                                    |
 | ---------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `mode`                 | `isolated` | `isolated`, `extension`, or `auto` (use the extension if it is already connected, otherwise fall back to `isolated` without prompting)                                          |
-| `enabled`              | `false`    | By default, Coding Agent and other primary agents have no `browser_*` tools; `true` restores deferred availability. The **Browser Automation** expert always has browser tools |
+| `enabled`              | `false`    | By default, the coding agent and other primary agents have no `browser_*` tools; `true` restores deferred availability. The **Browser Automation** expert always has browser tools |
 | `headless`             | `true`     | `isolated` mode only; set to `false` to show the window                                                                                                                        |
 | `relayPort`            | unset      | `extension` mode only; pins the loopback port instead of letting the operating system assign one. Only needed behind a strict local firewall                                    |
 | `channel`              | `chrome`   | `isolated` mode only; specifies the Chrome channel                                                                                                                             |

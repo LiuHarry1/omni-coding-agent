@@ -133,7 +133,7 @@ docker compose -f deploy/docker-compose.sso.yml up -d
 ```
 
 Microsoft Entra 只需注册 auth-service 的 callback
-`https://baix.advantest.com/sso/microsoft/callback`；Coding Agent 不需要单独的
+`https://baix.advantest.com/sso/microsoft/callback`；BrickWing 不需要单独的
 Microsoft 应用或 callback。登录成功后 auth-service 会回跳
 `https://baix.advantest.com/code/#token=...`，Agent 使用共享 `JWT_SECRET`
 验证该 KnowBot JWT。

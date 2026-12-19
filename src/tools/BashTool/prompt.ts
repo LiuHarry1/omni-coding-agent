@@ -1,6 +1,6 @@
 /**
  * Bash tool prompt — `getSimplePrompt`.
- * Non-embedded / non-ant / non-MONITOR_TOOL path only (BaiX has no those gates).
+ * Non-embedded / non-ant / non-MONITOR_TOOL path only (BrickWing has no those gates).
  * Omits the sandbox and commit/PR sections; workspace/git guidance lives in
  * the system prompt.
  */

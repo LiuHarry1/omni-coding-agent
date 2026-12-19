@@ -1,6 +1,6 @@
 # @ai-agent/protocol
 
-Transport-agnostic wire protocol for the coding agent. This is the **single
+Transport-agnostic wire protocol for BrickWing. This is the **single
 source of truth** for every message that crosses the boundary between the
 agent engine and a GUI. It is shared by:
 

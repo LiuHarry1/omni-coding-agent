@@ -12,7 +12,7 @@ if (reason === 'expired') {
     'Your session expired. Sign in again to open your local workspace.'
 } else if (reason === 'unavailable') {
   message.textContent =
-    'BaiX could not verify your session. Check your connection and sign in again.'
+    'BrickWing could not verify your session. Check your connection and sign in again.'
 }
 
 let phase = 'idle'
@@ -35,7 +35,7 @@ sso.onStarting(() => {
   cancel.hidden = true
   cancel.disabled = true
   error.textContent = ''
-  message.textContent = 'Signed in. Starting BaiX…'
+  message.textContent = 'Signed in. Starting BrickWing…'
 })
 
 login.addEventListener('click', async () => {
@@ -43,7 +43,7 @@ login.addEventListener('click', async () => {
   phase = 'authenticating'
   error.textContent = ''
   message.textContent =
-    'Finish signing in with Microsoft in your default browser, then return to BaiX.'
+    'Finish signing in with Microsoft in your default browser, then return to BrickWing.'
   login.hidden = true
   restore.disabled = true
   cancel.hidden = false

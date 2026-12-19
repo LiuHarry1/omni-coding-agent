@@ -2,7 +2,7 @@
  * Locate the cua-driver binary the desktop app embeds.
  *
  * A bundled copy under Electron resources wins. Otherwise the standard
- * installer path is used, still spawned by Baize so macOS TCC stays on Baize.
+ * installer path is used, still spawned by BrickWing so macOS TCC stays on BrickWing.
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'

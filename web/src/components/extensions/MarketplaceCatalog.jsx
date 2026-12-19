@@ -201,7 +201,7 @@ export default function MarketplaceCatalog({
         file => file.state === 'conflict' || file.state === 'modified',
       ).length
       const confirmed = window.confirm(
-        `${conflicts} existing ${targetLabel} target file(s) will be replaced with the BaiX versions from this bundle. The current files will be backed up and restored if you uninstall the bundle. Continue?`,
+        `${conflicts} existing ${targetLabel} target file(s) will be replaced with the BrickWing versions from this bundle. The current files will be backed up and restored if you uninstall the bundle. Continue?`,
       )
       if (!confirmed) return
     }

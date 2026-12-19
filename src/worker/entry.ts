@@ -1,6 +1,6 @@
 /**
  * Standalone worker bundle entry (esbuild → dist/worker/{slug}-worker.cjs).
- * The unified agent uses --worker-stdio on baize-agent instead; this slim
+ * The unified agent uses --worker-stdio on brickwing-agent instead; this slim
  * artifact remains for optional SSH deploy when upload size matters.
  */
 import { runWorkerStdio } from './main.js'

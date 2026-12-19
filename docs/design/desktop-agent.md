@@ -4,7 +4,7 @@
 
 ## 1. 目标
 
-在 Baize 桌面版里新增一个 `desktop` 主 Agent，让它能像人一样操作 Windows 桌面程序：看界面、点击、输入、滚动、切换窗口，并且全程可见、可暂停、可审计。第一期只做 Windows，接口按跨平台设计，以后再加 macOS。
+在 BrickWing 桌面版里新增一个 `desktop` 主 Agent，让它能像人一样操作 Windows 桌面程序：看界面、点击、输入、滚动、切换窗口，并且全程可见、可暂停、可审计。第一期只做 Windows，接口按跨平台设计，以后再加 macOS。
 
 ## 2. 调研结论
 
@@ -41,7 +41,7 @@
 | [opensymph/open-computer-use](https://github.com/opensymph/open-computer-use) | 底层引擎，MCP 服务器加 CLI；Windows 和 Linux 用 Go，macOS 用 Swift | MIT | **备选引擎**，只能用 MIT 时选它 |
 | [CursorTouch/Windows-MCP](https://github.com/CursorTouch/Windows-MCP) | MCP 服务器，只支持 Windows | MIT | 依赖 Python 3.14，打包太重，只适合做原型 |
 | [vectora-foundry/native-devtools-mcp](https://github.com/vectora-foundry/native-devtools-mcp) | MCP 服务器，支持 Windows 和 macOS | MIT | 规模小，代码适合学习参考 |
-| [bytedance/UI-TARS-desktop](https://github.com/bytedance/UI-TARS-desktop) | 完整 Agent 应用 | Apache-2.0 | 自带决策循环，会和 Baize 冲突，只参考思路 |
+| [bytedance/UI-TARS-desktop](https://github.com/bytedance/UI-TARS-desktop) | 完整 Agent 应用 | Apache-2.0 | 自带决策循环，会和 BrickWing 冲突，只参考思路 |
 | [simular-ai/Agent-S](https://github.com/simular-ai/Agent-S) | 完整 Agent 框架 | Apache-2.0 | 同上 |
 | [trycua/cua](https://github.com/trycua/cua) | 虚拟机和沙箱基础设施 | 大部分 MIT | 解决的是隔离问题，不负责操作用户本机 |
 | [microsoft/OmniParser](https://github.com/microsoft/OmniParser) | 把截图解析成可点击元素 | — | 纯视觉兜底时可以参考 |
@@ -151,7 +151,7 @@ flowchart LR
   - 当前是 `desktop` 主 Agent，或者设置了 `desktop.enabled: true`；
   - 平台是 win32；
   - 运行在 desktop 运行时。
-- **状态卡片**：Electron 里一个置顶、无边框、默认点击穿透的窗口，显示“Baize 正在使用你的电脑”、当前步骤、暂停和停止按钮。调用 `setContentProtection(true)`，让它不出现在 Agent 的截图里。
+- **状态卡片**：Electron 里一个置顶、无边框、默认点击穿透的窗口，显示“BrickWing 正在使用你的电脑”、当前步骤、暂停和停止按钮。调用 `setContentProtection(true)`，让它不出现在 Agent 的截图里。
 - **急停**：`globalShortcut` 注册急停快捷键，默认 `Ctrl+Alt+Esc`，可配置。
 - **用户一动就暂停**：
   - 第一版在 Electron 里每秒轮询 `powerMonitor.getSystemIdleTime()`，空闲时间归零就说明用户在操作。agent-desktop 默认不注入真实输入，所以不会被自己误触发；`--headed` 动作执行期间忽略这个信号。
@@ -202,7 +202,7 @@ flowchart LR
 - `src/desktop/`：`types.ts`、`engine/`（`DesktopEngine` 接口和 agent-desktop 实现）、`manager.ts`、`enablement.ts`。
 - `src/tools/DesktopTool/`：`defineDesktopTool` 包装，加上只读工具和基础操作工具。
 - 工具注册、配置 schema、`desktop.md`。
-- 验收标准：在 Baize 里对 desktop Agent 说“打开记事本，写一段话并保存到桌面”，能完成。
+- 验收标准：在 BrickWing 里对 desktop Agent 说“打开记事本，写一段话并保存到桌面”，能完成。
 
 **第 2 阶段：稳健性和兜底，约 1 周**
 

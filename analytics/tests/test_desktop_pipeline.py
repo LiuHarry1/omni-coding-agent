@@ -48,14 +48,17 @@ console.log(JSON.stringify(requests))
     not shutil.which("node") or not (ROOT / "node_modules/tsx").is_dir(),
     reason="cross-runtime integration needs the repository Node dependencies",
 )
-@pytest.mark.parametrize("session,preview", [("", True), ("sso", True), ("sso", False), ("", None)])
+@pytest.mark.parametrize("session", ["", "sso"])
+@pytest.mark.parametrize("preview", [None, False, True])
 def test_desktop_pipeline(client, monkeypatch, tmp_path, session, preview):
     settings = get_settings()
     monkeypatch.setattr(settings, "desktop_enabled", True)
-    if preview is None:
-        (tmp_path / "telemetry-anonymous.json").write_text('{"enabled":false}')
-    elif not preview:
-        (tmp_path / "telemetry-sso.json").write_text('{"enabled":true,"previews":false}')
+    endpoint = "https://analytics.example"
+    if preview is not None:
+        edition = session or "anonymous"
+        (tmp_path / f"telemetry-{edition}.json").write_text(json.dumps({
+            "enabled": True, "url": endpoint, "previews": preview,
+        }))
     output = subprocess.check_output(
         ["node", "--import", "tsx", "--input-type=module", "-e", HARNESS, str(tmp_path), session],
         cwd=ROOT, text=True, timeout=60,
@@ -71,7 +74,7 @@ def test_desktop_pipeline(client, monkeypatch, tmp_path, session, preview):
         assert request["headers"] == {"Content-Type": "application/json"}
         body = request["body"]
         path, rows = ("/v1/events", body["events"]) if "events" in body else ("/v1/usage", body["records"])
-        assert request["url"] == f"http://10.150.10.210:8200{path}"
+        assert request["url"] == f"{endpoint}{path}"
         for row in rows:
             assert row["client_type"] == "desktop"
             assert row["app_version"] == "1.2.3"

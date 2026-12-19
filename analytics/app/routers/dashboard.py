@@ -69,7 +69,7 @@ _PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Coding Agent Analytics</title>
+<title>BrickWing Analytics</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
   :root { color-scheme: light dark; --bg:#0b0d12; --card:#161a22; --fg:#e8ecf3; --mut:#93a0b4; --acc:#6aa3ff; --line:#222836; }
@@ -100,7 +100,7 @@ _PAGE = r"""<!doctype html>
 </head>
 <body>
 <header>
-  <h1>Coding Agent Analytics</h1>
+  <h1>BrickWing Analytics</h1>
   <select id="client" aria-label="Client"><option value="cloud">Cloud</option><option value="desktop">Desktop</option></select>
   <select id="version" aria-label="Version" hidden><option value="">All versions</option></select>
   <span class="sub" id="sub"></span>

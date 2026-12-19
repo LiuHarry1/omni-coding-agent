@@ -207,22 +207,23 @@ export function assertSafeDesktopDataRoot(target, homeDir) {
   return root
 }
 
-const analyticsUrl = 'http://10.150.10.210:8200'
-
-// Respect existing local opt-outs at startup. No file, installation ID or
-// separate transport is needed for the internal distribution.
+// Desktop sharing requires an explicit opt-in and destination for this edition.
+// Never pick up a cloud endpoint from the shell or the workspace's .env.
 function desktopSharing(root, edition) {
   try {
     const file = path.join(root, `telemetry-${edition}.json`)
     const prefs = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (prefs.enabled !== true || typeof prefs.url !== 'string') return null
+    const url = new URL(prefs.url)
+    if (url.protocol !== 'https:' || url.href !== `${url.origin}/`) return null
     if (
       prefs.scope &&
-      prefs.scope !== JSON.stringify([analyticsUrl, edition, 'notice', 3])
+      prefs.scope !== JSON.stringify([url.origin, edition, 'notice', 3])
     )
       return null
-    return prefs.enabled === true ? { previews: prefs.previews === true } : null
-  } catch (error) {
-    return error.code === 'ENOENT' ? { previews: true } : null
+    return { url: url.origin, previews: prefs.previews === true }
+  } catch {
+    return null
   }
 }
 
@@ -267,7 +268,7 @@ export function buildAgentSpawnEnv(
     AGENT_ROOT: appRoot,
     AUTH_ENABLED: 'false',
     BAIZE_RUNTIME_PROFILE: 'desktop',
-    ANALYTICS_URL: sharing ? analyticsUrl : '',
+    ANALYTICS_URL: sharing?.url ?? '',
     ANALYTICS_APP_VERSION: sharing ? appVersion : '',
     ANALYTICS_PREVIEWS: sharing?.previews ? 'true' : 'false',
     ANALYTICS_INGEST_API_KEY: '',

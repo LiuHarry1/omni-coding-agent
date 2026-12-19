@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1040 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Coding Agent high-level architecture diagram">
+<svg viewBox="0 0 1040 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BrickWing high-level architecture diagram">
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6" fill="#94a3b8"/></marker>
     <marker id="arrow-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6" fill="#2563eb"/></marker>

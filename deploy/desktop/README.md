@@ -123,14 +123,16 @@ SSO 版首次联网登录成功后，自动将本机未绑定的数据（包括�
 
 #### Desktop 使用统计（普通版和 SSO 版）
 
-先更新 [Analytics](../../analytics/README.md#desktop)。安装包默认向内网
-`http://10.150.10.210:8200` 发送版本、模型用量及通过本地筛查的新提问（最多 200 字符），
-不发送账号和附件。HTTP 明文传输，筛查不能排除所有敏感信息，数据长期保存。
-仅限获准的受控内网分发，分发前须向用户告知并取得所需授权。开发模式不上报。
+两个版本均默认关闭统计和提问预览，不内置上报地址，也不继承云端的 `ANALYTICS_URL`。
+开发模式始终关闭。旧配置若没有指定地址，升级后也不会上报。
 
-可在数据目录（默认 `~/.ai-agent/`）创建或编辑 `telemetry-anonymous.json` 或
-`telemetry-sso.json`：`{"enabled":false}` 停止上报，`{"enabled":true,"previews":false}`
-只报指标。重启生效；已有关闭选择不会被覆盖。
+如需启用，请先配置 [Analytics](../../analytics/README.md#desktop) 并取得用户授权。
+在数据目录（默认 `~/.ai-agent/`）中，普通版使用 `telemetry-anonymous.json`，
+SSO 版使用 `telemetry-sso.json`，分别配置，重启后生效。
+
+- `{"enabled":true,"url":"https://analytics.example"}`：仅上报版本、用量和事件指标。将示例地址替换为可信的 HTTPS 源，不含路径、查询参数或凭据。
+- 另加 `"previews":true` 才会上报通过本地筛查的提问预览（最多 200 字符）。筛查不能排除所有敏感信息。
+- `{"enabled":false}` 或删除对应文件即可关闭。配置缺失、无法读取或地址无效时也保持关闭。
 
 #### SSO 验收
 

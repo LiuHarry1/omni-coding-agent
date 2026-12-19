@@ -79,7 +79,7 @@ try {
     })
     const opened = electronApp.waitForEvent('window', { timeout: 60_000 })
     await signIn.click()
-    await window.getByText('Signed in. Starting BaiX…').waitFor()
+    await window.getByText('Signed in. Starting BrickWing…').waitFor()
     // A cancel already in transit must not return the UI to an idle login.
     await window.evaluate(() => window.desktop.sso.cancel())
     assert.ok(await signIn.isHidden())

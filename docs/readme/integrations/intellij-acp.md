@@ -1,6 +1,6 @@
 # IntelliJ IDEA (ACP)
 
-Connect a JetBrains IDE to Coding Agent through **ACP** (Agent Client Protocol). Communication uses stdio, so no HTTP service needs to run on `:4567`. The IDE starts the agent as a subprocess and exchanges JSON-RPC messages over stdin/stdout.
+Connect a JetBrains IDE to BrickWing through **ACP** (Agent Client Protocol). Communication uses stdio, so no HTTP service needs to run on `:4567`. The IDE starts the agent as a subprocess and exchanges JSON-RPC messages over stdin/stdout.
 
 ---
 
@@ -12,7 +12,7 @@ Connect a JetBrains IDE to Coding Agent through **ACP** (Agent Client Protocol).
 - A terminal smoke test:
 
 ```bash
-cd /path/to/coding-agent
+cd /path/to/omni-coding-agent
 npm run acp -- --workspace /path/to/your/project
 ```
 
@@ -24,7 +24,7 @@ You should see `[start] Loading agent from src/` and `[acp] workspace=...`, afte
 
 ## Configure `acp.json`
 
-The agent registry under Settings → AI Assistant → **Agents** → Install is **not** the entry point for custom agents. Add Coding Agent through **`~/.jetbrains/acp.json`**:
+The agent registry under Settings → AI Assistant → **Agents** → Install is **not** the entry point for custom agents. Add BrickWing through **`~/.jetbrains/acp.json`**:
 
 1. Open **AI Chat** → **⚙** in the upper-right corner → **Add Custom Agent**. This creates or opens `~/.jetbrains/acp.json`. Alternatively, edit the file manually:
 
@@ -41,11 +41,11 @@ mkdir -p ~/.jetbrains
     "use_custom_mcp": true
   },
   "agent_servers": {
-    "Coding Agent": {
+    "BrickWing": {
       "command": "/opt/homebrew/opt/node@22/bin/npx",
       "args": [
         "tsx",
-        "/Users/you/coding-agent/start.js",
+        "/Users/you/omni-coding-agent/start.js",
         "--acp",
         "--workspace",
         "/Users/you/IdeaProjects/my-app"
@@ -70,11 +70,11 @@ The API key is normally loaded from `.env` or `settings.json` in the repository 
 
 ---
 
-## Use Coding Agent in AI Chat
+## Use BrickWing in AI Chat
 
 1. Open your project in IntelliJ.
 2. Open **AI Chat**.
-3. Select **Coding Agent** from the agent menu, not Junie or Claude Agent.
+3. Select **BrickWing** from the agent menu, not Junie or Claude Agent.
 4. Send a message such as `/help` or `List files in src`.
 
 IntelliJ also passes the project directory (`cwd`) in ACP `session/new`. If you always open the target project first, you can omit `--workspace` from `args`. Keep `--workspace` if you need a fixed default directory.

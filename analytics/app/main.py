@@ -29,7 +29,7 @@ async def lifespan(_app: FastAPI):
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
-        title="Coding Agent Analytics",
+        title="BrickWing Analytics",
         version=__version__,
         summary="Collects usage, cost, and event telemetry from the coding agent.",
         lifespan=lifespan,

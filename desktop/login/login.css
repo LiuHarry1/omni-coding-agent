@@ -6,7 +6,6 @@
   --text: light-dark(#1f2328, #e6edf3);
   --muted: light-dark(#59636e, #a3adb9);
   --accent: light-dark(#0969da, #58a6ff);
-  --purple: light-dark(#8250df, #bc8cff);
   --danger: light-dark(#b4232e, #ff8079);
   background: var(--page);
   color: var(--text);
@@ -33,19 +32,10 @@ main {
 
 .logo {
   position: relative;
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
+  width: 68px;
+  height: 68px;
   margin: auto;
-  border-radius: 14px;
-  color: white;
-  font:
-    bold 28px/1 'Segoe UI',
-    -apple-system,
-    sans-serif;
-  background: linear-gradient(145deg, var(--accent), var(--purple));
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 28%, transparent);
+  background: url('../icons/BrickWing-Lift.png') center / contain no-repeat;
 }
 
 .logo::before {

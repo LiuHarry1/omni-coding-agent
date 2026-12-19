@@ -2,9 +2,12 @@
 layout: home
 
 hero:
-  name: Coding Agent
-  text: See how an AI coding system works
-  tagline: Visual, source-grounded guides for users and maintainers.
+  name: BrickWing
+  text: Give Your Code Wings.
+  tagline: A local AI coding assistant for your desktop, browser, and IDE.
+  image:
+    src: /brickwing.png
+    alt: BrickWing
   actions:
     - theme: brand
       text: Get started
@@ -27,7 +30,7 @@ features:
 
 ## Choose a reading path
 
-### I am new to Coding Agent
+### I am new to BrickWing
 
 Start with [Quick start](./readme/getting-started.md), then read the
 [system overview](./architecture/index.md). Each architecture chapter begins

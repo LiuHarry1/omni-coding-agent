@@ -1,5 +1,5 @@
 /**
- * Baize agent browser bridge — service worker.
+ * BrickWing agent browser bridge — service worker.
  *
  * Deliberately thin: it owns the socket, decides *which tabs the agent may
  * touch*, and forwards everything else straight to `chrome.debugger`. All the

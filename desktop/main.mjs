@@ -45,9 +45,9 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, '..')
-const APP_ICON = path.join(__dirname, 'icons', 'Brikwing-Lift.png')
+const APP_ICON = path.join(__dirname, 'icons', 'BrickWing-Lift.png')
 const APP_NAME = brand.name
-const SLUG = brand.slug || 'baize'
+const SLUG = brand.slug
 const DEFAULT_PORT = 4567
 let agentProc = null
 let cuaProc = null
@@ -77,7 +77,7 @@ function trusted(event, kind) {
 
 function requireApp(event) {
   if (auth && (!trusted(event, 'app') || !auth.user() || busy()))
-    throw new Error('Sign in to BaiX first')
+    throw new Error(`Sign in to ${APP_NAME} first`)
 }
 
 function getAppRoot() {
@@ -192,7 +192,7 @@ function hostPermissionGranted(bin, socket) {
 
 /**
  * Start cua-driver as a direct child of this app. Embedded mode keeps
- * Accessibility and Screen Recording on Baize instead of CuaDriver.app.
+ * Accessibility and Screen Recording on BrickWing instead of CuaDriver.app.
  * A packaged app uses only its bundled binary: computer use is chosen at pack
  * time, so a per-user Cua install must not turn it on. Returns null when no
  * binary is available.
@@ -275,10 +275,9 @@ function promptForCuaPermissions() {
   return dialog.showMessageBox({
     type: 'info',
     buttons: ['OK'],
-    title: 'Allow Baize to control this Mac',
-    message: 'Turn on Accessibility and Screen Recording for Baize.',
-    detail:
-      'System Settings is open. Enable both for Baize, then quit Baize and open it again. Permission already given to CuaDriver does not apply.',
+    title: `Allow ${APP_NAME} to control this Mac`,
+    message: `Turn on Accessibility and Screen Recording for ${APP_NAME}.`,
+    detail: `System Settings is open. Enable both for ${APP_NAME}, then quit ${APP_NAME} and open it again. Permission already given to CuaDriver does not apply.`,
   })
 }
 
@@ -593,8 +592,8 @@ async function lock(reason = '') {
     if (!app.isQuitting) createWindow('login', reason)
   } catch {
     dialog.showErrorBox(
-      'BaiX',
-      'Could not stop local services. BaiX will close.',
+      APP_NAME,
+      `Could not stop local services. ${APP_NAME} will close.`,
     )
     app.quit()
   } finally {
@@ -659,6 +658,20 @@ async function initializeSso(config) {
   else createWindow('login')
 }
 
+// Keep the existing Electron profile (including local storage) across the rename.
+// A custom --user-data-dir always takes precedence.
+app.setName(APP_NAME)
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  const legacy = path.join(
+    app.getPath('appData'),
+    app.isPackaged ? 'Baize' : 'baize',
+  )
+  if (fs.existsSync(legacy) && !fs.existsSync(app.getPath('userData'))) {
+    app.setPath('userData', legacy)
+    app.setPath('sessionData', legacy)
+  }
+}
+
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
@@ -704,7 +717,7 @@ if (!gotLock) {
       }
     })
     .catch(error => {
-      dialog.showErrorBox('Failed to start BaiX', error.message)
+      dialog.showErrorBox(`Failed to start ${APP_NAME}`, error.message)
       app.quit()
     })
 

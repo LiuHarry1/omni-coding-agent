@@ -25,7 +25,7 @@ if (unknownOptions.length > 0) {
 if (options.has('--help')) {
   console.log(`Usage: npm run cloud:start [-- --skip-build]
 
-Build and start a local cloud-profile Coding Agent backed by Docker.
+Build and start a local cloud-profile BrickWing instance backed by Docker.
 
 Options:
   --skip-build  Reuse the existing web build and workspace image.

@@ -1,7 +1,7 @@
 # Large Tool Outputs
 
 Large tool results should remain available without occupying the model context
-on every later step. Coding Agent uses a claim-check pattern: keep a compact
+on every later step. BrickWing uses a claim-check pattern: keep a compact
 reference in the conversation and persist the full payload in tool storage.
 
 ## Data flow

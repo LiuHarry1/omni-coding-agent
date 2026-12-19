@@ -8,59 +8,65 @@ import {
   type PromptRequest,
   type PromptResponse,
 } from '@agentclientprotocol/sdk'
+import { AGENT_PROGRAM } from '../brand.js'
 import type { RunAgentFn } from '../core/types.js'
-import { BaizeAcpAgent } from './baize-acp-agent.js'
+import { BrickWingAcpAgent } from './brickwing-acp-agent.js'
 
 export function runAcp(
   runAgent: RunAgentFn,
   defaultCwd: string,
 ): {
   connection: AgentConnection
-  agent: BaizeAcpAgent
+  agent: BrickWingAcpAgent
 } {
   const output = Writable.toWeb(process.stdout)
   const input = Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>
   const stream = ndJsonStream(output, input)
 
-  const baizeAgent = new BaizeAcpAgent(runAgent, defaultCwd)
-  const connection = agent({ name: 'baize-agent' })
+  const brickWingAgent = new BrickWingAcpAgent(runAgent, defaultCwd)
+  const connection = agent({ name: AGENT_PROGRAM })
     .onRequest(methods.agent.initialize, ctx =>
-      baizeAgent.initialize(ctx.params),
+      brickWingAgent.initialize(ctx.params),
     )
     .onRequest(methods.agent.authenticate, ctx =>
-      baizeAgent.authenticate(ctx.params),
+      brickWingAgent.authenticate(ctx.params),
     )
     .onRequest(methods.agent.session.new, ctx =>
-      baizeAgent.newSession(ctx.params),
+      brickWingAgent.newSession(ctx.params),
     )
     .onRequest(methods.agent.session.load, ctx =>
-      baizeAgent.loadSession(ctx.params, ctx.client),
+      brickWingAgent.loadSession(ctx.params, ctx.client),
     )
     .onRequest(methods.agent.session.setMode, ctx =>
-      baizeAgent.setSessionMode(ctx.params),
+      brickWingAgent.setSessionMode(ctx.params),
     )
     .onRequest(methods.agent.session.prompt, ctx =>
-      runPromptWithCancellation(baizeAgent, ctx.params, ctx.client, ctx.signal),
+      runPromptWithCancellation(
+        brickWingAgent,
+        ctx.params,
+        ctx.client,
+        ctx.signal,
+      ),
     )
     .onNotification(methods.agent.session.cancel, ctx =>
-      baizeAgent.cancel(ctx.params),
+      brickWingAgent.cancel(ctx.params),
     )
     .connect(stream)
 
-  return { connection, agent: baizeAgent }
+  return { connection, agent: brickWingAgent }
 }
 
 function runPromptWithCancellation(
-  baizeAgent: BaizeAcpAgent,
+  brickWingAgent: BrickWingAcpAgent,
   params: PromptRequest,
   client: AgentContext,
   signal: AbortSignal,
 ): Promise<PromptResponse> {
   const onAbort = () => {
-    baizeAgent.cancel({ sessionId: params.sessionId })
+    brickWingAgent.cancel({ sessionId: params.sessionId })
   }
   signal.addEventListener('abort', onAbort, { once: true })
-  return baizeAgent.prompt(params, client, signal).finally(() => {
+  return brickWingAgent.prompt(params, client, signal).finally(() => {
     signal.removeEventListener('abort', onAbort)
   })
 }

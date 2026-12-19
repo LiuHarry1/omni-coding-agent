@@ -1,4 +1,4 @@
-"""Build the two-section Coding Agent deck, in Chinese and English.
+"""Build the two-section BrickWing deck, in Chinese and English.
 
 Section 01 covers what the agent can do; section 02 covers architecture and the
 implementation details behind it. Both are also real PowerPoint sections, so the
@@ -422,7 +422,7 @@ CONTENT = {
         "style": {"grid_body": 10},
         "cover": {
             "eyebrow": "产品与架构介绍",
-            "title": "Coding Agent\n能力全景与架构实现",
+            "title": "BrickWing\n能力全景与架构实现",
             "subtitle": "桌面端、Web、IDE 与 API 共用同一个 Agent 引擎。",
             "pill": "本地可运行 · 可私有部署",
             "footer": "自有模型  ·  自有数据  ·  源码级可扩展",
@@ -890,7 +890,7 @@ CONTENT = {
             "subtitle": "src/acp/ 下的实现：会话管理、汇流到共享 turn host、出站翻译与权限桥。",
             "comp_title": "组件职责",
             "comps": [
-                ("BaizeAcpAgent", "initialize / newSession / prompt / setSessionMode / cancel"),
+                ("BrickWingAcpAgent", "initialize / newSession / prompt / setSessionMode / cancel"),
                 ("AcpSessionRegistry", "按 sessionId 记录会话与 cwd，负责取消"),
                 ("runAcpPromptTurn", "把 ACP prompt 汇流到共享的 turn host"),
                 ("AcpTurnSink", "实现 ProtocolSink，把出站 wire 消息翻译成通知"),
@@ -982,7 +982,7 @@ CONTENT = {
                 "浏览器自动化验证一次登录流程",
                 "SSH 远端工作区上的检索与编辑",
             ],
-            "footer": "Questions  ·  Coding Agent",
+            "footer": "Questions  ·  BrickWing",
         },
     },
 
@@ -1005,7 +1005,7 @@ CONTENT = {
         "style": {"grid_body": 9.5},
         "cover": {
             "eyebrow": "Product & architecture",
-            "title": "Coding Agent\nCapabilities and architecture",
+            "title": "BrickWing\nCapabilities and architecture",
             "subtitle": "Desktop, Web, IDE, and API all share one agent engine.",
             "pill": "Runs locally · Private deployment",
             "footer": "Your models  ·  Your data  ·  Extensible at the source",
@@ -1481,7 +1481,7 @@ CONTENT = {
             "subtitle": "Inside src/acp/: session management, convergence on the shared turn host, outbound translation, permission bridge.",
             "comp_title": "Component responsibilities",
             "comps": [
-                ("BaizeAcpAgent", "initialize / newSession / prompt / setSessionMode / cancel"),
+                ("BrickWingAcpAgent", "initialize / newSession / prompt / setSessionMode / cancel"),
                 ("AcpSessionRegistry", "Tracks sessions and cwd by sessionId, handles cancellation"),
                 ("runAcpPromptTurn", "Converges an ACP prompt onto the shared turn host"),
                 ("AcpTurnSink", "Implements ProtocolSink, translates outbound wire messages"),
@@ -1573,7 +1573,7 @@ CONTENT = {
                 "Verify a login flow with browser automation",
                 "Search and edit inside an SSH remote workspace",
             ],
-            "footer": "Questions  ·  Coding Agent",
+            "footer": "Questions  ·  BrickWing",
         },
     },
 }
@@ -1859,7 +1859,7 @@ def slide_acp_feature(prs, blank, c):
     left_w = 5.1
     add_code(slide, [
         '"acp.agents": {',
-        '  "Coding Agent": {',
+        '  "BrickWing": {',
         '    "command": "npx",',
         '    "args": ["tsx", "<repo>/start.js", "--acp"],',
         '    "env": {}',

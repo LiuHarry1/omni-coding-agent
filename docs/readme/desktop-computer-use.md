@@ -15,9 +15,9 @@ This guide is for the desktop app. Select **Work Assistant** in the agent picker
 
 ## 1. Install Cua Driver
 
-The desktop app starts Cua in embedded mode: Baize spawns `cua-driver serve --embedded` itself, and the MCP process only proxies to that daemon. macOS then records Accessibility and Screen Recording on **Baize**. A grant already given to CuaDriver.app does not carry over. After changing those switches, quit Baize and open it again.
+The desktop app starts Cua in embedded mode: BrickWing spawns `cua-driver serve --embedded` itself, and the MCP process only proxies to that daemon. macOS then records Accessibility and Screen Recording on **BrickWing**. A grant already given to CuaDriver.app does not carry over. After changing those switches, quit BrickWing and open it again.
 
-Packaging copies a `cua-driver` binary into the app (`npm run stage:cua-driver`). When that file is absent, Baize uses the standard per-user install (`~/.local/bin/cua-driver` on macOS and Linux, `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe` on Windows) and still embeds it. Install once per machine only for that fallback:
+Packaging copies a `cua-driver` binary into the app (`npm run stage:cua-driver`). When that file is absent, BrickWing uses the standard per-user install (`~/.local/bin/cua-driver` on macOS and Linux, `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe` on Windows) and still embeds it. Install once per machine only for that fallback:
 
 ### Windows
 
@@ -39,7 +39,7 @@ In Terminal:
 cua-driver permissions grant
 ```
 
-The installer puts `cua-driver` on `~/.local/bin` and installs `CuaDriver.app`. With the desktop app open, grant **Accessibility** and **Screen Recording** to **Baize**. `permissions grant` is for a standalone CuaDriver.app, which the embedded desktop app does not use.
+The installer puts `cua-driver` on `~/.local/bin` and installs `CuaDriver.app`. With the desktop app open, grant **Accessibility** and **Screen Recording** to **BrickWing**. `permissions grant` is for a standalone CuaDriver.app, which the embedded desktop app does not use.
 
 Check:
 
@@ -75,7 +75,7 @@ The same block is in `.ai-agent/settings.example.json`. `settings.local.json` ov
 
 Packaged desktop app: the workspace seed ships the same server in `deploy/desktop/workspace-seed/.ai-agent/settings.local.json`. After you change MCP settings, restart the app.
 
-The desktop app adds the Cua installer directory to the agent `PATH` (`~/.local/bin` on macOS and Linux, `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin` on Windows) for the fallback that still launches `command: "cua-driver"`. Embedded mode does not use that lookup: it spawns the absolute binary Baize already resolved.
+The desktop app adds the Cua installer directory to the agent `PATH` (`~/.local/bin` on macOS and Linux, `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin` on Windows) for the fallback that still launches `command: "cua-driver"`. Embedded mode does not use that lookup: it spawns the absolute binary BrickWing already resolved.
 
 ## 3. Start a Work Assistant session
 
@@ -94,7 +94,7 @@ The agent uses `cua-driver_*` tools: list windows, snapshot a window, click or t
 ### Platform notes
 
 - **Windows:** Cua prefers background input, which classic Win32 apps (for example Windows 10 Notepad) often ignore. Typing and shortcuts may need `delivery_mode: "foreground"`, which briefly takes focus; `hotkey` is the least reliable. Launch apps by full path when a name is ambiguous: `notepad` can resolve to Notepad++. One app with a hung UI Automation provider can make whole-desktop accessibility reads time out; `cua-driver doctor` reports this as `ax_capability`.
-- **macOS:** permissions belong to Baize, as above.
+- **macOS:** permissions belong to BrickWing, as above.
 - **All platforms:** most actions return `effect: "unverifiable"`. That means the input was sent, not that it worked; the agent should read the window back before continuing.
 
 ## What you can ask for

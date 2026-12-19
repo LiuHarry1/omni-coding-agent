@@ -160,7 +160,10 @@ function getCode(origin, openExternal, challenge, signal) {
       const codes = params.getAll('code')
       if (codes.length !== 1 || !validText(codes[0]))
         return reply(400, 'Invalid callback')
-      reply(200, 'Return to BaiX to finish signing in. You can close this tab.')
+      reply(
+        200,
+        'Return to BrickWing to finish signing in. You can close this tab.',
+      )
       finish(null, codes[0])
     })
 

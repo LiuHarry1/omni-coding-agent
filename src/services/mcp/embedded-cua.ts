@@ -1,9 +1,9 @@
 /**
- * Point the cua-driver MCP server at the daemon Baize itself started.
+ * Point the cua-driver MCP server at the daemon BrickWing itself started.
  *
  * Electron sets CUA_DRIVER_BIN and CUA_DRIVER_EMBEDDED_SOCKET after spawning
  * `cua-driver serve --embedded`. The MCP process is only a proxy; macOS TCC
- * stays on Baize because the daemon is Baize's child.
+ * stays on BrickWing because the daemon is BrickWing's child.
  */
 import type { MCPServerConfig, MCPServerStdio } from '../../core/types.js'
 

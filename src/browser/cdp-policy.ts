@@ -5,7 +5,7 @@
  * Method blocks: cookie/cache, file-input, and CDP navigation/history.
  * Input.* gets a dedicated error so the model is sent back to click/type/fill.
  *
- * Extra BaiX denials: whole-document DOM dumps always overflow the inline
+ * Extra BrickWing denials: whole-document DOM dumps always overflow the inline
  * budget on real pages and leave a useless 100KB+ JSON file — models then
  * waste turns Bash/Read-ing it instead of using snapshot / evaluate.
  */

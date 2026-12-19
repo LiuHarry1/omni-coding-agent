@@ -414,7 +414,7 @@ function transformBundleContents(
     return Buffer.from(matter.stringify(parsed.content, data), 'utf8')
   } catch (error) {
     throw new MarketplaceError(
-      `Cannot convert rule '${sourcePath}' to BaiX: ${(error as Error).message}`,
+      `Cannot convert rule '${sourcePath}' to BrickWing: ${(error as Error).message}`,
       400,
     )
   }
@@ -446,7 +446,7 @@ function validateBundleDeployment(files: BundleDeployFile[]): void {
         `${skillPrefix}${skillName}/skill.md`.toLowerCase(),
     )
     // Bundles may place shared scripts or references next to actual skill
-    // directories. BaiX keeps those relative paths available to the skills,
+    // directories. BrickWing keeps those relative paths available to the skills,
     // but only directories containing SKILL.md are independently loadable.
     if (!skillFile) continue
     let parsed: matter.GrayMatterFile<string>
@@ -489,7 +489,7 @@ async function bundleDeploymentFiles(
     const existing = targets.get(key)
     if (existing) {
       throw new MarketplaceError(
-        `AI Bundle files '${existing}' and '${file.path}' map to the same BaiX path '${targetPath}'`,
+        `AI Bundle files '${existing}' and '${file.path}' map to the same BrickWing path '${targetPath}'`,
         400,
       )
     }
@@ -1051,11 +1051,11 @@ export async function previewMarketplaceBundle(
     const archiveOnly = materialized.files.length - deployFiles.length
     if (deployFiles.length === 0) {
       warnings.push(
-        'No supported BaiX resources were found. This bundle cannot be installed.',
+        'No supported BrickWing resources were found. This bundle cannot be installed.',
       )
     } else if (artifact.item.platformType !== 'baix') {
       warnings.push(
-        `${deployFiles.length} file(s) will be converted to BaiX paths under ${getAppDirName()}.`,
+        `${deployFiles.length} file(s) will be converted to BrickWing paths under ${getAppDirName()}.`,
       )
     }
     if (archiveOnly > 0) {
@@ -1203,7 +1203,7 @@ async function installMarketplaceArtifactLocked(
       )
       if (deployFiles.length === 0) {
         throw new MarketplaceError(
-          'AI Bundle contains no resources that can be converted to BaiX',
+          'AI Bundle contains no resources that can be converted to BrickWing',
           400,
         )
       }

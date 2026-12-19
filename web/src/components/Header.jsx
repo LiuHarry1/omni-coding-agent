@@ -15,7 +15,7 @@ import SessionSidebar, {
   startNewChat,
 } from './SessionSidebar.jsx'
 import WorkspaceIDE from './workspace-ide/index.js'
-import BaizeLogo from './BaizeLogo.jsx'
+import BrickWingLogo from './BrickWingLogo.jsx'
 import WorkspaceManager from './workspaces/WorkspaceManager.jsx'
 import WorkspaceQuickSwitcher from './workspaces/WorkspaceQuickSwitcher.jsx'
 import { useCloudWorkspaceStore } from '../stores/cloud-workspace-store.js'
@@ -420,7 +420,8 @@ export default function Header({ onOpenExtensions, children }) {
     <>
       {desktopChrome && (
         <div className='desktop-titlebar' aria-hidden='true'>
-          <BaizeLogo size='sm' />
+          <BrickWingLogo size={20} />
+          {APP_NAME}
         </div>
       )}
       <div
@@ -433,7 +434,7 @@ export default function Header({ onOpenExtensions, children }) {
           >
             {layout.docked && !desktopChrome && (
               <div className='logo'>
-                <BaizeLogo size='sm' />
+                <BrickWingLogo />
                 <span className='logo-text'>{APP_NAME}</span>
               </div>
             )}
@@ -618,8 +619,8 @@ export default function Header({ onOpenExtensions, children }) {
               <p>
                 This permanently deletes your default workspace, chats, saved
                 API keys, memories, scheduled tasks, custom agents and skills,
-                and BaiX browser data and settings. A successful reset unlinks
-                this account. To keep your data, sign out instead.
+                and {APP_NAME} browser data and settings. A successful reset
+                unlinks this account. To keep your data, sign out instead.
               </p>
             ) : (
               <p>

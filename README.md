@@ -1,10 +1,10 @@
-# Coding Agent
+<img src="web/public/brickwing.png" width="80" alt="" />
 
-> Formerly known as Baize (白泽).
->
+# BrickWing — Give Your Code Wings.
+
 > **First time here?** Start with the [Quick Start](docs/readme/getting-started.md) (download the code → install dependencies → run the desktop app → pair a browser).
 
-A locally runnable AI coding assistant for chat, reading and editing code, tool use, and browser automation. Supports the **desktop app**, **Web UI**, and **VS Code / Cursor / IntelliJ** integrations.
+BrickWing is an AI coding assistant that runs on your machine. Read and edit code, run commands, and automate browser tasks from the **desktop app**, **Web UI**, or **VS Code, Cursor, and IntelliJ**.
 
 ---
 
@@ -15,10 +15,10 @@ A locally runnable AI coding assistant for chat, reading and editing code, tool 
 | Get started and try browser automation | [Quick Start](docs/readme/getting-started.md) |
 | Drive native Mac apps (TextEdit, Calculator, …) | [Desktop Computer Use](docs/readme/desktop-computer-use.md) |
 | Develop the frontend locally or debug the agent | [Local Development](docs/readme/development.md) |
-| Use Coding Agent in VS Code or Cursor | [VS Code Integration](docs/readme/integrations/vscode-acp.md) |
-| Use Coding Agent in IntelliJ | [IntelliJ Integration](docs/readme/integrations/intellij-acp.md) |
-| Deploy Coding Agent to a private network | [Docker Deployment](deploy/README.md) |
-| Extend Coding Agent or add tools | [Agent Source Guide](src/README.md) |
+| Use BrickWing in VS Code or Cursor | [VS Code Integration](docs/readme/integrations/vscode-acp.md) |
+| Use BrickWing in IntelliJ | [IntelliJ Integration](docs/readme/integrations/intellij-acp.md) |
+| Deploy BrickWing to a private network | [Docker Deployment](deploy/README.md) |
+| Extend BrickWing or add tools | [Agent Source Guide](src/README.md) |
 
 ---
 
@@ -35,11 +35,11 @@ A locally runnable AI coding assistant for chat, reading and editing code, tool 
 
 ## Five-minute desktop quick start
 
-**Prerequisites:** Node.js 20+ and API configuration supplied by your team (see `.ai-agent/settings.json`)
+**Prerequisites:** Node.js 22+ and a model provider's API endpoint, key, and model name.
 
 ```bash
-git clone <your-repository-url>
-cd coding-agent
+git clone https://github.com/LiuHarry1/omni-coding-agent.git
+cd omni-coding-agent
 npm install   # root + workspaces (web, protocol, sdks/typescript)
 cp .ai-agent/settings.example.json .ai-agent/settings.json   # Add your API configuration
 npm run desktop:dev
@@ -62,6 +62,8 @@ For sites that require authentication, see extension mode and pairing in the [Br
 | Browser mode (`isolated` / `extension`) | `browser` in `.ai-agent/settings.json` |
 
 User-level configuration: `~/.ai-agent/settings.json`. Project-level configuration: `<workspace>/.ai-agent/settings.json`, which takes precedence.
+
+Upgrading to BrickWing? Keep your existing `.ai-agent` directories and `BAIZE_*` environment variables. If you launch a compiled agent directly, rebuild it and update the executable path to `dist/agent/brickwing-agent` (`.exe` on Windows).
 
 ---
 
@@ -86,7 +88,7 @@ User-level configuration: `~/.ai-agent/settings.json`. Project-level configurati
 
 ## Browser automation
 
-Coding Agent can open web pages, click controls, fill forms, take screenshots, and read page content. By default, it launches an isolated browser with no configuration required. It can also control **your own Chrome profile**, allowing access to authenticated sites without login scripts.
+BrickWing can open web pages, click controls, fill forms, take screenshots, and read page content. By default, it launches an isolated browser with no configuration required. It can also control **your own Chrome profile**, allowing access to authenticated sites without login scripts.
 
 ```bash
 npm start                 # Isolated mode works out of the box
@@ -99,7 +101,7 @@ For complete instructions, see [docs/readme/browser.md](docs/readme/browser.md).
 
 ## Desktop Computer Use
 
-On macOS, **Desktop Computer Use** opens and operates native apps (TextEdit, Calculator, and others) through Cua Driver. The desktop app embeds the driver and asks for Accessibility and Screen Recording on **Baize**. A separate install is only the fallback when the app has no bundled binary:
+On macOS, **Desktop Computer Use** opens and operates native apps (TextEdit, Calculator, and others) through Cua Driver. The desktop app embeds the driver and asks for Accessibility and Screen Recording on **BrickWing**. A separate install is only the fallback when the app has no bundled binary:
 
 ```bash
 /bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"

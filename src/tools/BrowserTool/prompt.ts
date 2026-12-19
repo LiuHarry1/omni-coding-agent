@@ -2,7 +2,7 @@
  * Tool descriptions for browser_* tools.
  *
  * Keep these short — one-liners. Shared operating rules live on
- * `.ai-agent/agents/browser.md`. BaiX-only tools and behavior worth flagging
+ * `.ai-agent/agents/browser.md`. BrickWing-only tools and behavior worth flagging
  * are called out in the string when the schema alone is not enough.
  */
 
@@ -17,7 +17,7 @@ export const NAVIGATE_DESCRIPTION =
 export const SNAPSHOT_DESCRIPTION =
   'Capture accessibility snapshot of the current page, this is better than screenshot'
 
-/** BaiX-only. */
+/** BrickWing-only. */
 export const GET_TEXT_DESCRIPTION =
   'Read bounded visible page text (article/main/body or a CSS selector). Prefer this over a full snapshot when you need prose, not clickable refs.'
 
@@ -39,15 +39,15 @@ export const TYPE_DESCRIPTION =
 export const FILL_FORM_DESCRIPTION =
   'Fill multiple form fields by ref in one call. Prefer this over repeated browser_type. Each field is reported as filled, skipped, or failed.'
 
-/** Native selects only; values are visible labels (BaiX/Playwright). */
+/** Native selects only; values are visible labels (BrickWing/Playwright). */
 export const SELECT_OPTION_DESCRIPTION =
   'Select one or more options in a native select element by ref. Custom comboboxes: open and browser_click the option ref.'
 
-/** BaiX-only. */
+/** BrickWing-only. */
 export const FILE_UPLOAD_DESCRIPTION =
   'Set files on an input[type=file] via paths (including hidden inputs). Do not click a visible Upload control — that opens an OS dialog. Omit ref if unsure; empty paths cancel a pending chooser.'
 
-/** BaiX-only. */
+/** BrickWing-only. */
 export const HANDLE_DIALOG_DESCRIPTION =
   'Handle a native window.alert/confirm/prompt only. Call before the click that opens it. In-page modals are snapshot nodes — use browser_click.'
 
@@ -55,7 +55,7 @@ export const HANDLE_DIALOG_DESCRIPTION =
 export const PRESS_KEY_DESCRIPTION =
   'Press a key in the browser page using DOM keyboard events.'
 
-/** BaiX-only. */
+/** BrickWing-only. */
 export const WAIT_FOR_DESCRIPTION =
   'Wait for exactly one condition: text, textGone, selector, url, or a short time. Use timeoutMs to bound condition waits; time is only a pure delay. Avoid for settle after click/type/navigate — those already wait.'
 
@@ -82,11 +82,11 @@ export const SCROLL_DESCRIPTION =
 export const SCREENSHOT_DESCRIPTION =
   "Take a screenshot of the current page or an element. You can't perform actions based on the screenshot, use browser_snapshot for actions."
 
-/** BaiX-only. */
+/** BrickWing-only. */
 export const CONSOLE_DESCRIPTION =
   'Read page console messages since the last browser action (or since clear).'
 
-/** BaiX-only. fetch/XHR metadata, not full CDP Network. */
+/** BrickWing-only. fetch/XHR metadata, not full CDP Network. */
 export const NETWORK_DESCRIPTION =
   'Read fetch/XHR metadata since the last browser action (or since clear). Navigations and static assets are omitted.'
 
@@ -101,10 +101,10 @@ export const TABS_DESCRIPTION = 'List, create, close, or select a browser tab'
 export const DRAG_DESCRIPTION =
   'Drag an element by ref to another ref. Use this instead of CDP Input.* methods.'
 
-/** BaiX-only. */
+/** BrickWing-only. */
 export const RESIZE_DESCRIPTION = 'Resize the browser viewport.'
 
-/** BaiX-only. */
+/** BrickWing-only. */
 export const WAIT_FOR_DOWNLOAD_DESCRIPTION =
   'Wait for a download to finish and save it. Pass ref to click first; omit ref if a click already started the download. Use timeoutMs to bound sites that may not download.'
 

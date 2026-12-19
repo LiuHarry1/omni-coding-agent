@@ -3,7 +3,10 @@ import { createRequire } from 'module'
 import * as os from 'os'
 import * as path from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { resolveWorkspaceSeedDir } from '../desktop/agent-launch.mjs'
+import {
+  buildAgentSpawnEnv,
+  resolveWorkspaceSeedDir,
+} from '../desktop/agent-launch.mjs'
 
 type StageModule = {
   computerUseRequested: (env: NodeJS.ProcessEnv) => boolean
@@ -47,6 +50,58 @@ afterEach(() => {
   for (const dir of temps.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+describe('desktop analytics', () => {
+  const url = 'https://analytics.example'
+  function launch(root: string, desktopSession?: string, packaged = true) {
+    return buildAgentSpawnEnv(
+      root,
+      4567,
+      {
+        ANALYTICS_URL: 'https://cloud.example',
+        ANALYTICS_APP_VERSION: 'inherited',
+        ANALYTICS_PREVIEWS: 'true',
+        ANALYTICS_INGEST_API_KEY: 'inherited',
+      },
+      { packaged, appDataDir: root, appVersion: '1.0.0', desktopSession },
+    )
+  }
+
+  it.each(['anonymous', 'sso'])('defaults to off for %s', edition => {
+    const root = temp()
+    const file = path.join(root, `telemetry-${edition}.json`)
+    const session = edition === 'sso' ? 'test' : undefined
+    for (const prefs of [
+      undefined,
+      '{',
+      JSON.stringify({ enabled: false, url }),
+      JSON.stringify({ enabled: true, previews: true }),
+      JSON.stringify({ enabled: true, url: 'http://analytics.example' }),
+      JSON.stringify({ enabled: true, url, scope: 'other' }),
+    ]) {
+      if (prefs !== undefined) fs.writeFileSync(file, prefs)
+      expect(launch(root, session)).toMatchObject({
+        ANALYTICS_URL: '',
+        ANALYTICS_APP_VERSION: '',
+        ANALYTICS_PREVIEWS: 'false',
+        ANALYTICS_INGEST_API_KEY: '',
+      })
+    }
+  })
+
+  it('keeps opt-in local to one edition and requires separate preview consent', () => {
+    const root = temp()
+    const file = path.join(root, 'telemetry-anonymous.json')
+    fs.writeFileSync(file, JSON.stringify({ enabled: true, url }))
+    expect(launch(root)).toMatchObject({
+      ANALYTICS_URL: url,
+      ANALYTICS_APP_VERSION: '1.0.0',
+      ANALYTICS_PREVIEWS: 'false',
+    })
+    expect(launch(root, 'test').ANALYTICS_URL).toBe('')
+    expect(launch(root, undefined, false).ANALYTICS_URL).toBe('')
+  })
 })
 
 describe('workspace seed per pack', () => {
