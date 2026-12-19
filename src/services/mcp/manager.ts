@@ -335,10 +335,6 @@ export class MCPManager {
     await Promise.allSettled(closing)
   }
 
-  get serverCount(): number {
-    return this.#servers.size
-  }
-
   get connectedCount(): number {
     return [...this.#servers.values()].filter(
       m => m.status.status === 'connected',

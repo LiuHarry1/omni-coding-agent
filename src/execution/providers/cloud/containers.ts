@@ -10,7 +10,6 @@ import {
   dockerOk,
   runDockerCli,
   spawnDockerCli,
-  type DockerResult,
   type DockerRunner,
   type DockerSpawner,
 } from './docker-cli.js'
@@ -419,17 +418,6 @@ export class WorkspaceContainers {
     if (opts.cwd) args.push('--workdir', opts.cwd)
     args.push(this.containerName(id), ...argv)
     return args
-  }
-
-  exec(
-    id: string,
-    argv: string[],
-    opts: WorkspaceExecOptions = {},
-  ): Promise<DockerResult> {
-    this.assertAvailable(id)
-    return this.run(this.execArgs(id, argv, opts), {
-      timeoutMs: opts.timeoutMs,
-    })
   }
 
   async execOk(

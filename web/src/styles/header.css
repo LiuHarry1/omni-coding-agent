@@ -161,25 +161,7 @@
   background: var(--bg-tertiary);
 }
 
-.session-badge {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border);
-  padding: 2px 8px;
-  border-radius: 4px;
-}
-
 /* ── Workspace chip + dropdown ─────────────── */
-.workspace-bar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  position: relative;
-}
-
 .workspace-chip {
   display: inline-flex;
   align-items: center;
@@ -207,14 +189,6 @@
   color: var(--text-primary);
   border-color: var(--border);
   background: var(--bg-primary);
-}
-.workspace-chip--readonly {
-  cursor: default;
-}
-.workspace-chip--readonly:hover {
-  border-color: transparent;
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
 }
 
 .workspace-chip-path {
@@ -625,10 +599,6 @@
 }
 
 /* ── Account menu ─────────────────────────── */
-.header-action-sep {
-  display: none;
-}
-
 .account-menu {
   position: relative;
   margin-left: 8px;
@@ -851,10 +821,6 @@
 }
 [data-theme='light'] .icon-btn:hover {
   color: var(--text-primary);
-}
-[data-theme='light'] .session-badge {
-  color: var(--text-secondary);
-  background: #e8ecf0;
 }
 [data-theme='light'] .workspace-chip:hover,
 [data-theme='light'] .workspace-chip.open {

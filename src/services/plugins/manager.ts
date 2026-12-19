@@ -54,26 +54,4 @@ export class PluginManager {
     }
     this.#initialized = false
   }
-
-  list(): Array<{
-    name: string
-    version?: string
-    description?: string
-    state: string
-  }> {
-    return [...this.#plugins.entries()].map(([name, { plugin, state }]) => ({
-      name,
-      version: plugin.version,
-      description: plugin.description,
-      state,
-    }))
-  }
-
-  get(name: string): Plugin | undefined {
-    return this.#plugins.get(name)?.plugin
-  }
-
-  get context(): PluginContext {
-    return this.#context
-  }
 }

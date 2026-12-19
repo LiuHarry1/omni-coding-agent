@@ -848,13 +848,6 @@
   line-height: 20px;
 }
 
-.waiting-for-subagent {
-  padding: 6px 8px 2px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
 .subagent-step-toggle {
   padding: 0;
   background: none;
@@ -973,19 +966,11 @@
   background: rgba(0, 0, 0, 0.05);
 }
 
-[data-theme='light'] .subagent-action-btn,
 [data-theme='light'] .subagent-stop-btn {
   background: rgba(0, 0, 0, 0.03);
-}
-[data-theme='light'] .subagent-action-btn:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.06);
 }
 
 [data-theme='light'] .subagent-stop-btn:hover:not(:disabled) {
   background: rgba(207, 34, 46, 0.08);
   color: var(--red);
-}
-
-[data-theme='light'] .waiting-for-subagent {
-  color: var(--text-secondary);
 }

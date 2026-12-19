@@ -621,9 +621,6 @@
 [data-theme='light'] .input-textarea[data-placeholder]::before {
   color: #8b949e;
 }
-[data-theme='light'] .input-hint {
-  color: #656d76;
-}
 [data-theme='light'] .attach-btn {
   color: #656d76;
 }

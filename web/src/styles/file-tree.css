@@ -176,14 +176,6 @@
   font-style: italic;
 }
 
-.icon-btn--active {
-  color: var(--accent);
-  background: rgba(88, 166, 255, 0.12);
-}
-[data-theme='light'] .icon-btn--active {
-  background: rgba(9, 105, 218, 0.12);
-}
-
 [data-theme='light'] .tree-file.active {
   background: rgba(9, 105, 218, 0.12);
 }

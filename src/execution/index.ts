@@ -23,7 +23,6 @@ export { EnvironmentRegistry } from './environment-registry.js'
 export { RuntimeBroker } from './runtime-broker.js'
 export { WorkspaceService } from './workspace-service.js'
 export { CredentialBroker } from './credential-broker.js'
-export { PermissionGateway } from './permission-gateway.js'
 export {
   bootstrapExecutionPlane,
   getExecutionPlane,

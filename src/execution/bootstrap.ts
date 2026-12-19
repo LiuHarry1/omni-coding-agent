@@ -2,7 +2,6 @@ import { CredentialBroker } from './credential-broker.js'
 import { EnvironmentRegistry } from './environment-registry.js'
 import { RuntimeBroker } from './runtime-broker.js'
 import { WorkspaceService } from './workspace-service.js'
-import { PermissionGateway } from './permission-gateway.js'
 import { LocalProvider } from './providers/local/local-provider.js'
 import { SshProvider } from './providers/ssh/ssh-provider.js'
 import type { SshSettingsEntry } from './providers/ssh/ssh-config.js'
@@ -13,7 +12,6 @@ export type ExecutionPlane = {
   credentials: CredentialBroker
   runtimes: RuntimeBroker
   workspaces: WorkspaceService
-  permissions: PermissionGateway
   ssh: SshProvider
   local: LocalProvider
 }
@@ -66,14 +64,12 @@ export async function bootstrapExecutionPlane(
 
   const runtimes = new RuntimeBroker(registry, credentials)
   const workspaces = new WorkspaceService(registry)
-  const permissions = new PermissionGateway()
 
   singleton = {
     registry,
     credentials,
     runtimes,
     workspaces,
-    permissions,
     ssh,
     local,
   }

@@ -358,14 +358,6 @@
   opacity: 0.5;
   cursor: default;
 }
-.editor-mode-btn--ghost {
-  background: transparent;
-}
-.editor-mode-btn--ghost:hover:not(:disabled) {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  border-color: var(--border);
-}
 
 .editor-mode-pill {
   font-size: 10.5px;

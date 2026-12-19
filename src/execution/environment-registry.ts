@@ -21,10 +21,6 @@ export class EnvironmentRegistry {
     this.providers.set(provider.kind, provider)
   }
 
-  getProvider(kind: EnvironmentKind): EnvironmentProvider | undefined {
-    return this.providers.get(kind)
-  }
-
   async listAll(): Promise<EnvironmentDescriptor[]> {
     const out: EnvironmentDescriptor[] = []
     for (const p of this.providers.values()) {

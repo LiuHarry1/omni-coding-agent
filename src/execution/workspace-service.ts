@@ -4,7 +4,6 @@ import type {
   EnvironmentId,
   FileStat,
   FsPort,
-  ReadOpts,
   WorkspaceHandle,
 } from './types.js'
 import { formatWorkspaceLabel } from './types.js'
@@ -34,28 +33,6 @@ export class WorkspaceService {
     return { environmentId: handle.environmentId, cwd }
   }
 
-  async list(handle: WorkspaceHandle, dirPath?: string): Promise<DirEntry[]> {
-    const fs = await this.ensureFs(handle.environmentId)
-    if (
-      'listResolved' in fs &&
-      typeof (fs as { listResolved?: unknown }).listResolved === 'function'
-    ) {
-      const result = await (
-        fs as {
-          listResolved: (
-            p: string,
-          ) => Promise<{ dir: string; entries: DirEntry[] }>
-        }
-      ).listResolved(dirPath ?? handle.cwd)
-      Object.defineProperty(result.entries, 'resolvedDir', {
-        value: result.dir,
-        enumerable: false,
-      })
-      return result.entries
-    }
-    return fs.list(dirPath ?? handle.cwd)
-  }
-
   async listWithDir(
     handle: WorkspaceHandle,
     dirPath?: string,
@@ -82,15 +59,6 @@ export class WorkspaceService {
   async stat(handle: WorkspaceHandle, filePath: string): Promise<FileStat> {
     const fs = await this.ensureFs(handle.environmentId)
     return fs.stat(filePath)
-  }
-
-  async read(
-    handle: WorkspaceHandle,
-    filePath: string,
-    opts?: ReadOpts,
-  ): Promise<Uint8Array | string> {
-    const fs = await this.ensureFs(handle.environmentId)
-    return fs.read(filePath, opts)
   }
 
   async label(handle: WorkspaceHandle): Promise<string> {
