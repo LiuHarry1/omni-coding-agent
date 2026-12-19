@@ -84,6 +84,8 @@ Upgrading to BrickWing? Keep your existing `.ai-agent` directories and `BAIZE_*`
 | `npm run typecheck` | Run TypeScript type checking |
 | `npm run format` | Format the code with Prettier |
 
+Maintainers: see [GitHub Release](deploy/desktop/README.md#github-release) to build macOS (Apple Silicon and Intel) and Windows x64 installers from a version tag.
+
 ---
 
 ## Browser automation

@@ -85,6 +85,24 @@ npm run desktop:pack:mac:x64
 npm run desktop:pack:mac:arm64
 ```
 
+### GitHub Release
+
+普通分支推送不会发版。将包含[发布工作流](../../.github/workflows/release.yml)的代码推送到 GitHub 后，在要发布的提交上创建并推送一个**新标签**：
+
+```bash
+git push origin master
+git tag -a v1.0.0-beta.1 -m "BrickWing 1.0.0-beta.1"
+git push origin refs/tags/v1.0.0-beta.1
+```
+
+正式版使用 `v1.0.0` 这样的标签；`-alpha.1`、`-beta.1`、`-rc.1` 等后缀会标记为预发布。版本号只在构建环境中写入 `package.json`，不用另提交版本改动。
+
+在 **Actions → Desktop release** 查看进度。CI 通过后，标准 GitHub 托管运行器并行打包 macOS Apple Silicon、macOS Intel 和 Windows x64。开源版不启用企业 SSO，不内置 Cua Driver，Analytics 默认关闭。工作流使用仓库自带的 `GITHUB_TOKEN`，只有创建草稿的任务需要 `contents: write`。
+
+三个安装包都通过检查后，工作流生成发布说明并创建 **Release 草稿**。在 **Releases** 打开草稿，确认两个 `.dmg`、一个 `.exe` 和 `SHA256SUMS.txt` 齐全。在同一目录下载这四个文件后，可用 `shasum -a 256 -c SHA256SUMS.txt`（macOS）核对。macOS 使用临时签名、未公证，Windows 未签名，系统可能提示安全警告。试装确认后，手动点击 **Publish release** 才会公开。
+
+工作流不会覆盖同标签的草稿或正式发布。如果上传中断，先检查并删除不完整的草稿，再从 Actions 重跑工作流；已发布的版本请使用新标签。
+
 ### Microsoft SSO（可选，与 Computer Use 独立）
 
 上面的所有命令默认生成无 SSO 版，不需要 KnowBot 服务或密钥。只有构建时
