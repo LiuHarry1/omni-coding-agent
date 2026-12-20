@@ -10,11 +10,11 @@
 
 ## Download BrickWing
 
-**[Mac · Apple Silicon](https://github.com/LiuHarry1/BrickWing/releases/download/v1.0.0/BrickWing-1.0.0-mac-arm64.dmg)** &nbsp; · &nbsp;
-**[Mac · Intel](https://github.com/LiuHarry1/BrickWing/releases/download/v1.0.0/BrickWing-1.0.0-mac-x64.dmg)** &nbsp; · &nbsp;
-**[Windows · x64](https://github.com/LiuHarry1/BrickWing/releases/download/v1.0.0/BrickWing-1.0.0-win-x64.exe)**
+**[Mac · Apple Silicon](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.0/BrickWing-1.1.0-mac-arm64.dmg)** &nbsp; · &nbsp;
+**[Mac · Intel](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.0/BrickWing-1.1.0-mac-x64.dmg)** &nbsp; · &nbsp;
+**[Windows · x64](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.0/BrickWing-1.1.0-win-x64.exe)**
 
-Desktop **v1.0.0** · No Git or Node.js required. On a Mac, check **Apple menu → About This Mac**: choose Apple Silicon for an M-series chip. [Verify your download and install](docs/readme/getting-started.md#install).
+Desktop **v1.1.0** · No Git or Node.js required. On a Mac, check **Apple menu → About This Mac**: choose Apple Silicon for an M-series chip. [Verify your download and install](docs/readme/getting-started.md#install).
 
 <a href="docs/readme/assets/brickwing-demo.mp4">
   <picture>
@@ -54,7 +54,7 @@ Desktop **v1.0.0** · No Git or Node.js required. On a Mac, check **Apple menu �
 ## Your first conversation
 
 1. **Install.** Open the `.dmg` and drag BrickWing to Applications, or run the Windows `.exe`. These builds are not notarized on macOS or signed on Windows. Check the installer before proceeding.
-2. **Connect a model.** Have your provider's API key, base URL and model ID ready. **Downloaded v1.0.0?** Follow the [one-time configuration example](docs/readme/getting-started.md#manual-setup). If you built the current source, use [Model setup](docs/readme/getting-started.md#model-setup) instead.
+2. **Connect a model.** In [Model setup](docs/readme/getting-started.md#model-setup), choose your provider, enter the base URL, model ID and API key, then click **Test connection** → **Save & start**. Already configured? Open **Desktop app → Model setup** from the top-right avatar.
 3. **Try Work Assistant.** Send: *“Reply with ‘Connected’ without opening files or running commands.”* If you get a reply, choose a trusted folder and try one of the tasks below.
 
 > BrickWing runs on your computer. Your chosen provider receives prompts and relevant context and may charge for API usage. The desktop workspace allows tools to act without asking each time. Start with a test folder, not sensitive files.
@@ -70,7 +70,7 @@ Desktop **v1.0.0** · No Git or Node.js required. On a Mac, check **Apple menu �
 
 **Do I need a subscription?** BrickWing is MIT licensed. You supply the model. Use OpenAI Responses, Anthropic Messages, or an OpenAI-compatible Chat Completions endpoint, including a local server. Choose a model with tool support.
 
-**Why does the app try `localhost:4141`?** That is the example server in the original desktop workspace. It is not included. [Replace the example with your provider](docs/readme/getting-started.md#manual-setup).
+**Why does the app try `localhost:4141`?** Older workspaces may reference this example server. It isn't bundled. Open [Model setup](docs/readme/getting-started.md#model-setup) and check for custom workspace settings that override your profile.
 
 **Do I need a browser extension?** No for chat or file tasks. Desktop browser automation defaults to connecting to Chrome or Edge with your permission. [Isolated browsing and extension mode](docs/readme/browser.md) are alternatives. Native desktop control requires a [separate Computer Use build](docs/readme/desktop-computer-use.md); the public installers do not bundle Cua Driver.
 

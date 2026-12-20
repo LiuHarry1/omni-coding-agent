@@ -4,7 +4,7 @@
 
 先准备一个支持工具调用的 AI 模型，以及服务商提供的模型 ID、API 基础地址和密钥。聊天会员不一定包含 API 额度。使用桌面安装包不需要 Git、Node.js 或浏览器插件。
 
-[安装 BrickWing 并连接模型 · 38 秒，MP4，英文字幕](./assets/brickwing-setup.mp4) — 教程使用新版社区版向导和本地测试服务。使用 **v1.0.0** 的用户请在安装后按[手动配置](#manual-setup)操作。
+[安装 BrickWing 并连接模型 · 38 秒，MP4，英文字幕](./assets/brickwing-setup.mp4) — 教程使用社区版配置向导和本地测试服务。
 
 <a id="install"></a>
 
@@ -18,13 +18,13 @@
    **macOS 终端**
 
    ```bash
-   shasum -a 256 BrickWing-1.0.0-mac-arm64.dmg
+   shasum -a 256 BrickWing-1.1.0-mac-arm64.dmg
    ```
 
    **Windows PowerShell**
 
    ```powershell
-   Get-FileHash .\BrickWing-1.0.0-win-x64.exe -Algorithm SHA256
+   Get-FileHash .\BrickWing-1.1.0-win-x64.exe -Algorithm SHA256
    ```
 
    将结果与 `SHA256SUMS.txt` 中同名文件对应的校验值比较，忽略字母大小写。如果不一致，请停止安装并重新下载。
@@ -32,11 +32,12 @@
 
 ## 连接 AI 模型
 
-**已下载 v1.0.0？** 请用下面的手动配置方法。新版向导已加入源码，尚未包含在 v1.0.0 安装包中。两种方式只需选一种。
+BrickWing v1.1.0 可直接使用[模型配置向导](#model-setup)，无需手动编辑配置文件。
 
 <a id="manual-setup"></a>
 
-### v1.0.0 手动配置
+<details>
+<summary>还在使用旧版 v1.0.0？展开查看手动配置方法</summary>
 
 1. 首次打开 BrickWing，等到聊天窗口出现，然后彻底退出。Mac 上按 **⌘Q**。
 2. 找到默认工作区的设置文件：
@@ -58,11 +59,13 @@
 4. 将 `YOUR_MODEL_ID` 和 `YOUR_API_KEY` 换成你的模型 ID 和 API 密钥。使用 Anthropic 时，将 `provider` 改为 `anthropic`，地址改为 `https://api.anthropic.com/v1`。使用兼容 Chat Completions 的服务时，将 `provider` 改为 `openai-compatible`，填写服务商的基础地址，不要加 `/chat/completions`。只有本机运行了对应服务时才能使用 `localhost:4141`。
 5. 保存后重新打开 BrickWing。以上配置作用于默认工作区。其他项目可能有自己的 `.ai-agent/settings.json` 或 `.ai-agent/settings.local.json`。手动配置的密钥以明文保存，不要提交到 Git、发到聊天中或放进截图。
 
+</details>
+
 <a id="model-setup"></a>
 
-### 新版模型配置向导
+### 模型配置向导
 
-新版社区版首次启动时，如果没有自定义模型，会打开「连接你的模型」。也可以点击主界面右上角头像 **Desktop app → Model setup**。向导右上角可以切换中英文。
+社区版首次启动时，如果没有自定义模型，会打开「连接你的模型」。也可以点击主界面右上角头像 → **Desktop app → Model setup**。向导右上角可以切换中英文。
 
 **使用公司分发的企业版？** 模型由公司预先配置，不显示向导或个人模型入口。可直接开始对话；如连接失败，请联系管理员。
 
@@ -84,7 +87,7 @@
 
 ## 常见问题
 
-- **没有配置窗口**：v1.0.0 需要[手动配置](#manual-setup)。新版检测到已有模型配置时也会跳过向导。
+- **没有配置窗口**：已有模型配置时，从 **Desktop app → Model setup** 打开向导。旧版 v1.0.0 用户可升级到[最新正式版](https://github.com/LiuHarry1/BrickWing/releases/latest)，或使用[手动配置](#manual-setup)。
 - **401 / 403**：检查 API 密钥、模型权限和服务商。**429**：检查额度或稍后重试。
 - **404 或不回复**：检查接口类型、基础地址、模型 ID 和当前项目配置。如果使用本地模型，请先启动对应服务。
 - **无法安全保存**：检查系统钥匙串和目录权限。请勿用 **Restore initial state** 更换模型，它会删除应用数据、聊天记录和默认工作区。

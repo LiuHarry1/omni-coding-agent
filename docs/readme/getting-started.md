@@ -4,7 +4,7 @@ English · [简体中文](getting-started.zh-CN.md) · [Latest release](https://
 
 You need an AI model with tool support. Have its model ID, API base URL and API key ready. A chat subscription does not necessarily include API access. You do **not** need Git, Node.js or a browser extension to use the desktop installer.
 
-[Install BrickWing and connect a model · 38 seconds, MP4](./assets/brickwing-setup.mp4) — The walkthrough uses the current community wizard and a local test server. For **v1.0.0**, follow [Manual setup](#manual-setup) after installation.
+[Install BrickWing and connect a model · 38 seconds, MP4](./assets/brickwing-setup.mp4) — The walkthrough uses the community setup wizard and a local test server.
 
 ## Install
 
@@ -16,13 +16,13 @@ You need an AI model with tool support. Have its model ID, API base URL and API 
    **macOS Terminal**
 
    ```bash
-   shasum -a 256 BrickWing-1.0.0-mac-arm64.dmg
+   shasum -a 256 BrickWing-1.1.0-mac-arm64.dmg
    ```
 
    **Windows PowerShell**
 
    ```powershell
-   Get-FileHash .\BrickWing-1.0.0-win-x64.exe -Algorithm SHA256
+   Get-FileHash .\BrickWing-1.1.0-win-x64.exe -Algorithm SHA256
    ```
 
    Compare the hash with the matching filename in `SHA256SUMS.txt` (case does not matter). If it differs, stop and download again.
@@ -30,9 +30,11 @@ You need an AI model with tool support. Have its model ID, API base URL and API 
 
 ## Connect a model
 
-**Using the v1.0.0 installer?** Use [Manual setup](#manual-setup). The model wizard is in the current source, not the original release. You only need **one** of the following methods.
+Use [Model setup](#model-setup) in BrickWing v1.1.0. No need to edit a settings file.
 
-### Manual setup
+<a id="manual-setup"></a>
+<details>
+<summary>Still using v1.0.0? Manual setup for the old installer</summary>
 
 1. Open BrickWing once and wait for the chat window. Quit completely. On a Mac, use **⌘Q**.
 2. Open the default workspace settings in a plain-text editor:
@@ -54,9 +56,11 @@ You need an AI model with tool support. Have its model ID, API base URL and API 
 4. Replace both placeholders. For Anthropic use `anthropic` and `https://api.anthropic.com/v1`. For Chat Completions use `openai-compatible` and the provider's base URL, **without** `/chat/completions`. `localhost:4141` only works if you run a service there.
 5. Save and reopen BrickWing. This file applies to the default workspace. Other projects can have their own `.ai-agent/settings.json` and `.ai-agent/settings.local.json`. Manual settings store keys in plain text: never commit them, paste them into chat or include them in screenshots.
 
+</details>
+
 ### Model setup
 
-In current community builds, **Connect your model** opens on first launch if you haven't configured a model. You can also open **Desktop app** (the avatar at the top right) → **Model setup**. To switch languages, use the top-right language button.
+**Connect your model** opens on first launch if you haven't configured a model. You can also open **Desktop app** (the avatar at the top right) → **Model setup**. To switch languages, use the top-right language button.
 
 **Using an enterprise build?** Your company supplies the models, so the wizard and personal model menu are unavailable. Start chatting directly. If the connection fails, contact your administrator.
 
@@ -78,7 +82,7 @@ For a browser task, choose **Browser Automation** and ask *“Open https://examp
 
 ## Troubleshooting
 
-- **No wizard:** v1.0.0 uses [manual setup](#manual-setup). New builds skip the wizard when model settings already exist.
+- **No wizard:** If you already have model settings, open **Desktop app → Model setup**. On v1.0.0, upgrade to the [latest release](https://github.com/LiuHarry1/BrickWing/releases/latest) or use [manual setup](#manual-setup).
 - **Access denied / 401 / 403:** check the API key, model access and chosen provider. **429:** check your API quota or retry later.
 - **No reply / 404:** verify the API protocol, base URL and model ID. A local model server must be running. Check for project overrides before changing global settings.
 - **Cannot save securely:** check your system keychain and folder permissions. Do not use **Restore initial state** to change a model; it deletes app data, chats and the default workspace.

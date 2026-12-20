@@ -10,11 +10,11 @@
 
 ## 下载 BrickWing
 
-**[Mac · 苹果芯片](https://github.com/LiuHarry1/BrickWing/releases/download/v1.0.0/BrickWing-1.0.0-mac-arm64.dmg)** &nbsp; · &nbsp;
-**[Mac · Intel 芯片](https://github.com/LiuHarry1/BrickWing/releases/download/v1.0.0/BrickWing-1.0.0-mac-x64.dmg)** &nbsp; · &nbsp;
-**[Windows · x64](https://github.com/LiuHarry1/BrickWing/releases/download/v1.0.0/BrickWing-1.0.0-win-x64.exe)**
+**[Mac · 苹果芯片](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.0/BrickWing-1.1.0-mac-arm64.dmg)** &nbsp; · &nbsp;
+**[Mac · Intel 芯片](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.0/BrickWing-1.1.0-mac-x64.dmg)** &nbsp; · &nbsp;
+**[Windows · x64](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.0/BrickWing-1.1.0-win-x64.exe)**
 
-桌面版 **v1.0.0**，不需要安装 Git 或 Node.js。Mac 用户可在「苹果菜单 → 关于本机」查看芯片，M 系列选「苹果芯片」。[查看安装和校验说明](docs/readme/getting-started.zh-CN.md#install)
+桌面版 **v1.1.0**，不需要安装 Git 或 Node.js。Mac 用户可在「苹果菜单 → 关于本机」查看芯片，M 系列选「苹果芯片」。[查看安装和校验说明](docs/readme/getting-started.zh-CN.md#install)
 
 <a href="docs/readme/assets/brickwing-demo.mp4">
   <picture>
@@ -54,7 +54,7 @@
 ## 开始第一次对话
 
 1. **安装应用。** Mac 打开 `.dmg`，将 BrickWing 拖到「应用程序」；Windows 运行 `.exe`。Mac 版未公证，Windows 版未签名，安装前请先核对文件。
-2. **连接模型。** 准备服务商提供的 API 密钥、基础地址和模型 ID。**下载的是 v1.0.0？** 按[配置示例](docs/readme/getting-started.zh-CN.md#manual-setup)设置一次即可。从最新源码运行的用户可以直接用[模型配置向导](docs/readme/getting-started.zh-CN.md#model-setup)。
+2. **连接模型。** 在[模型配置向导](docs/readme/getting-started.zh-CN.md#model-setup)中选择服务商，填写基础地址、模型 ID 和 API 密钥，点击「测试连接」→「保存并开始」。已有配置时，可从右上角头像 → **Desktop app → Model setup** 打开向导。
 3. **试试 Work Assistant（工作助手）。** 发送：「请只回复『连接成功』，不要访问文件或运行命令。」收到回复后，选择一个可信的文件夹，试试下面的任务。
 
 > BrickWing 在本机运行。你选择的模型服务商会收到提示词和相关上下文，并可能按用量收费。桌面工作区默认允许工具直接执行操作，不一定每次都询问。建议先用不含敏感数据的测试文件夹。
@@ -70,7 +70,7 @@
 
 **需要付费吗？** BrickWing 按 MIT 协议开源，不包含模型额度。你可以连接 OpenAI Responses、Anthropic Messages 或兼容 OpenAI Chat Completions 的服务，也可以使用本地模型服务。请选择支持工具调用的模型。
 
-**为什么提示无法连接 `localhost:4141`？** 这是原桌面工作区中的示例服务地址，安装包不包含该服务。请[换成自己的模型配置](docs/readme/getting-started.zh-CN.md#manual-setup)。
+**为什么提示无法连接 `localhost:4141`？** 旧工作区可能仍在使用这个示例地址，安装包不包含该服务。请打开[模型配置向导](docs/readme/getting-started.zh-CN.md#model-setup)，并检查工作区的自定义设置是否覆盖了向导配置。
 
 **需要浏览器插件吗？** 聊天和处理文件不需要。桌面版默认在你授权后连接 Chrome 或 Edge，也可使用[独立浏览器或扩展模式](docs/readme/browser.md)。操作原生桌面应用需要[单独的 Computer Use 构建](docs/readme/desktop-computer-use.md)，公开安装包不内置 Cua Driver。
 
