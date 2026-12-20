@@ -16,13 +16,13 @@ You need an AI model with tool support. Have its model ID, API base URL and API 
    **macOS Terminal**
 
    ```bash
-   shasum -a 256 BrickWing-1.1.0-mac-arm64.dmg
+   shasum -a 256 BrickWing-1.1.1-mac-arm64.dmg
    ```
 
    **Windows PowerShell**
 
    ```powershell
-   Get-FileHash .\BrickWing-1.1.0-win-x64.exe -Algorithm SHA256
+   Get-FileHash .\BrickWing-1.1.1-win-x64.exe -Algorithm SHA256
    ```
 
    Compare the hash with the matching filename in `SHA256SUMS.txt` (case does not matter). If it differs, stop and download again.
@@ -30,7 +30,7 @@ You need an AI model with tool support. Have its model ID, API base URL and API 
 
 ## Connect a model
 
-Use [Model setup](#model-setup) in BrickWing v1.1.0. No need to edit a settings file.
+Use [Model setup](#model-setup) in BrickWing v1.1.1. No need to edit a settings file.
 
 <a id="manual-setup"></a>
 <details>
