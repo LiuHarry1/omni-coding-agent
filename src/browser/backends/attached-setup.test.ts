@@ -3,11 +3,10 @@ import * as os from 'os'
 import * as path from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const cdp = vi.hoisted(() => ({
-  connectOverCDP:
-    vi.fn<(endpoint: string, opts?: unknown) => Promise<unknown>>(),
+const connectCdp = vi.hoisted(() => vi.fn())
+vi.mock('../playwright/attached-cdp.js', () => ({
+  connectAttachedCdp: connectCdp,
 }))
-vi.mock('playwright-core', () => ({ chromium: cdp }))
 
 const launch = vi.hoisted(() => ({
   defaultBrowserProduct: vi.fn(),
@@ -55,7 +54,7 @@ function ready() {
   launch.defaultBrowserProduct.mockResolvedValue(null)
   launch.isEndpointListening.mockResolvedValue(true)
   launch.openSetupPage.mockReturnValue(true)
-  cdp.connectOverCDP.mockResolvedValue(fakeBrowser())
+  connectCdp.mockResolvedValue(fakeBrowser())
 }
 
 afterEach(async () => {
@@ -73,7 +72,7 @@ describe('attach without UI automation', () => {
     const backend = await createAttachedBackend({ userDataDir: profile(9501) })
     expect(backend.kind).toBe('attached')
     expect(launch.openSetupPage).not.toHaveBeenCalled()
-    expect(cdp.connectOverCDP).toHaveBeenCalledWith(
+    expect(connectCdp).toHaveBeenCalledWith(
       'ws://127.0.0.1:9501/devtools/browser/id',
       expect.anything(),
     )
@@ -107,7 +106,7 @@ describe('attach without UI automation', () => {
     })
     await createAttachedBackend({ userDataDir: dir, browser: 'chrome' })
     expect(launch.openSetupPage.mock.calls[0][0]).toBe(CHROME)
-    expect(cdp.connectOverCDP).toHaveBeenCalledWith(
+    expect(connectCdp).toHaveBeenCalledWith(
       'ws://127.0.0.1:9504/devtools/browser/id',
       expect.anything(),
     )
@@ -160,17 +159,17 @@ describe('attach without UI automation', () => {
     const backend = await createAttachedBackend(opts)
     expect(backend.kind).toBe('attached')
     expect(launch.openSetupPage).toHaveBeenCalledTimes(1)
-    expect(cdp.connectOverCDP).toHaveBeenCalledTimes(1)
+    expect(connectCdp).toHaveBeenCalledTimes(1)
 
     await createAttachedBackend(opts)
-    expect(cdp.connectOverCDP).toHaveBeenCalledTimes(1)
+    expect(connectCdp).toHaveBeenCalledTimes(1)
   })
 
   it('asks for Allow once the box is ticked', async () => {
     ready()
     launch.isEndpointListening.mockResolvedValue(false)
     const dir = profile()
-    cdp.connectOverCDP.mockReturnValue(new Promise(() => {}))
+    connectCdp.mockReturnValue(new Promise(() => {}))
     launch.openSetupPage.mockImplementation(() => {
       writePort(dir, 9507)
       launch.isEndpointListening.mockResolvedValue(true)

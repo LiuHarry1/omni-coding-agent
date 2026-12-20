@@ -21,8 +21,8 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import type { Browser } from 'playwright-core'
-import { chromium } from 'playwright-core'
 import { BrowserError, type BrowserBackend } from '../types.js'
+import { connectAttachedCdp } from '../playwright/attached-cdp.js'
 import {
   CHROME,
   EDGE,
@@ -62,10 +62,14 @@ export function browserNotRunningMessage(names: string[]): string {
 }
 
 export const AWAITING_ALLOW_MESSAGE =
-  'The browser (Chrome or Edge) is asking the user to allow remote debugging ("Allow remote debugging?"). ' +
-  'Ask the user to click Allow in that browser prompt, then retry this browser call once. ' +
-  'The connection keeps waiting for them, so do not retry in a loop.\n' +
-  'Recovery action: stop and ask the user to click Allow in the browser'
+  'Waiting for Chrome or Edge to open the debugging connection. ' +
+  'If the browser shows "Allow remote debugging?", ask the user to click Allow. ' +
+  'Do not assume a prompt is visible or ask again if already approved.\n' +
+  'Recovery action: retry once after approval; do not retry in a loop'
+
+const INITIALIZING_MESSAGE =
+  'The browser connection is open. CDP initialization is still in progress. ' +
+  'Do not ask for approval again. Retry the browser call once.'
 
 export function awaitingSetupMessage(product: AttachProduct): string {
   return (
@@ -204,10 +208,13 @@ async function findLiveEndpoint(
 }
 
 /** What a caller that stops waiting tells the model; changes as setup moves on. */
-type AttemptStatus = { message: string }
+type AttemptStatus = {
+  key: string
+  message: string
+  controller: AbortController
+}
 
 type Attempt = {
-  key: string
   browser: Promise<Browser>
   status: AttemptStatus
 }
@@ -217,28 +224,36 @@ let connecting: Attempt | null = null
 const browserOf = new WeakMap<BrowserBackend, Browser>()
 
 /**
- * Share one connection per endpoint. `open` resolves with the browser and the
- * endpoint it connected to, which becomes the shared key: a setup attempt
- * starts without one.
+ * Share one connection per endpoint. Setup starts with a provisional key;
+ * connect replaces it once the browser exposes a live endpoint.
  */
 async function sharedBrowser(
   key: string,
-  open: (status: AttemptStatus) => Promise<{ browser: Browser; key: string }>,
+  open: (status: AttemptStatus) => Promise<Browser>,
   waitMs: number,
 ): Promise<Browser> {
   if (shared?.key === key && shared.browser.isConnected()) {
     return shared.browser
   }
   // A restarted Chrome has a new endpoint; the old attempt can never finish.
-  if (connecting?.key !== key) {
+  if (connecting?.status.key !== key) {
     // Record the attempt before any await: a second caller must join it, not
     // open a second prompt.
+    connecting?.status.controller.abort()
     void shared?.browser.close().catch(() => {})
     shared = null
-    const status: AttemptStatus = { message: AWAITING_ALLOW_MESSAGE }
+    const status: AttemptStatus = {
+      key,
+      message: AWAITING_ALLOW_MESSAGE,
+      controller: new AbortController(),
+    }
     const attempt: Promise<Browser> = open(status)
-      .then(({ browser, key: connectedKey }) => {
-        shared = { key: connectedKey, browser }
+      .then(browser => {
+        if (status.controller.signal.aborted) {
+          void browser.close().catch(() => {})
+          throw new BrowserError('Browser connection cancelled.')
+        }
+        shared = { key: status.key, browser }
         browser.on('disconnected', () => {
           if (shared?.browser === browser) shared = null
         })
@@ -249,7 +264,7 @@ async function sharedBrowser(
       })
     // Nobody may be waiting when the attempt settles.
     attempt.catch(() => {})
-    connecting = { key, browser: attempt, status }
+    connecting = { browser: attempt, status }
   }
   return waitFor(connecting, waitMs)
 }
@@ -269,26 +284,16 @@ async function waitFor(attempt: Attempt, waitMs: number): Promise<Browser> {
   }
 }
 
-function attachFailed(endpoint: string, err: unknown): BrowserError {
-  if (err instanceof BrowserError) return err
-  const message = err instanceof Error ? err.message : String(err)
-  return new BrowserError(
-    `Could not attach to the user's browser at ${endpoint}: ${message}\n` +
-      'The browser may have restarted (remote debugging must be re-enabled at ' +
-      'chrome://inspect/#remote-debugging or edge://inspect/#remote-debugging after every restart), ' +
-      'or the user did not click Allow in its "Allow remote debugging?" prompt.\n' +
-      'Recovery action: stop and ask the user to allow remote debugging in the browser; browser tools cannot fix this',
-  )
-}
-
-async function connect(endpoint: string): Promise<Browser> {
-  try {
-    return await chromium.connectOverCDP(endpoint, {
-      timeout: CONSENT_PENDING_MS,
-    })
-  } catch (err) {
-    throw attachFailed(endpoint, err)
-  }
+function connect(endpoint: string, status: AttemptStatus): Promise<Browser> {
+  status.key = endpoint
+  status.message = AWAITING_ALLOW_MESSAGE
+  return connectAttachedCdp(endpoint, {
+    signal: status.controller.signal,
+    handshakeTimeout: CONSENT_PENDING_MS,
+    onHandshake: () => {
+      status.message = INITIALIZING_MESSAGE
+    },
+  })
 }
 
 /**
@@ -299,7 +304,7 @@ async function connect(endpoint: string): Promise<Browser> {
 async function setupAndConnect(
   candidates: AttachCandidate[],
   status: AttemptStatus,
-): Promise<{ browser: Browser; key: string }> {
+): Promise<Browser> {
   const opened = candidates.find(c =>
     openSetupPage(c.product, c.userDataDir, c.defaultDir),
   )
@@ -311,11 +316,9 @@ async function setupAndConnect(
   status.message = awaitingSetupMessage(opened.product)
   const deadline = Date.now() + CONSENT_PENDING_MS
   for (;;) {
+    status.controller.signal.throwIfAborted()
     const endpoint = await findLiveEndpoint(candidates)
-    if (endpoint) {
-      status.message = AWAITING_ALLOW_MESSAGE
-      return { browser: await connect(endpoint), key: endpoint }
-    }
+    if (endpoint) return connect(endpoint, status)
     if (Date.now() >= deadline) {
       throw new BrowserError(remoteDebuggingOffMessage([opened.product]))
     }
@@ -330,14 +333,10 @@ async function attachedBrowser(
   const setupKey = `setup:${candidates.map(c => c.userDataDir).join('|')}`
   // The user may tick the box between calls; the pending setup attempt
   // connects on its own, so joining it avoids a second Allow prompt.
-  if (connecting?.key === setupKey) return waitFor(connecting, waitMs)
+  if (connecting?.status.key === setupKey) return waitFor(connecting, waitMs)
   const endpoint = await findLiveEndpoint(candidates)
   if (endpoint) {
-    return sharedBrowser(
-      endpoint,
-      async () => ({ browser: await connect(endpoint), key: endpoint }),
-      waitMs,
-    )
+    return sharedBrowser(endpoint, status => connect(endpoint, status), waitMs)
   }
   return sharedBrowser(
     setupKey,
@@ -388,6 +387,8 @@ export function isAttachedBackendConnected(backend: BrowserBackend): boolean {
 
 /** Drop the shared connection (process shutdown). The user's Chrome keeps running. */
 export async function disconnectAttachedChrome(): Promise<void> {
+  connecting?.status.controller.abort()
+  connecting = null
   const current = shared
   shared = null
   await current?.browser.close().catch(() => {})

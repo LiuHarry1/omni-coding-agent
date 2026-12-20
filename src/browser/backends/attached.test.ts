@@ -4,11 +4,17 @@ import * as path from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BrowserError, resolveBrowserMode } from '../types.js'
 
-const cdp = vi.hoisted(() => ({
-  connectOverCDP:
-    vi.fn<(endpoint: string, opts?: unknown) => Promise<unknown>>(),
+const connectCdp = vi.hoisted(() =>
+  vi.fn<
+    (
+      endpoint: string,
+      opts: { onHandshake(): void; signal: AbortSignal },
+    ) => Promise<unknown>
+  >(),
+)
+vi.mock('../playwright/attached-cdp.js', () => ({
+  connectAttachedCdp: connectCdp,
 }))
-vi.mock('playwright-core', () => ({ chromium: cdp }))
 vi.mock('./attach-launch.js', async importOriginal => ({
   ...(await importOriginal<object>()),
   defaultBrowserProduct: async () => null,
@@ -108,12 +114,12 @@ function fakeBrowser() {
 describe('waiting for Chrome to allow the connection', () => {
   afterEach(async () => {
     await disconnectAttachedChrome()
-    cdp.connectOverCDP.mockReset()
+    connectCdp.mockReset()
   })
 
   it('tells the model to ask for Allow and keeps one attempt pending', async () => {
     let allow!: (browser: unknown) => void
-    cdp.connectOverCDP.mockReturnValueOnce(
+    connectCdp.mockReturnValueOnce(
       new Promise(resolve => {
         allow = resolve
       }),
@@ -126,28 +132,54 @@ describe('waiting for Chrome to allow the connection', () => {
     await expect(
       createAttachedBackend({ userDataDir, connectWaitMs: 10 }),
     ).rejects.toThrow(AWAITING_ALLOW_MESSAGE)
-    expect(cdp.connectOverCDP).toHaveBeenCalledTimes(1)
+    expect(connectCdp).toHaveBeenCalledTimes(1)
 
     allow(fakeBrowser())
     const backend = await createAttachedBackend({ userDataDir })
     expect(backend.kind).toBe('attached')
-    expect(cdp.connectOverCDP).toHaveBeenCalledTimes(1)
+    expect(connectCdp).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports initialization, not a missing click, once the socket opens', async () => {
+    const userDataDir = chromeProfile(9405)
+    let fail!: (err: Error) => void
+    connectCdp.mockImplementationOnce(async (_, opts) => {
+      opts.onHandshake()
+      return new Promise((_, reject) => {
+        fail = reject
+      })
+    })
+    await expect(
+      createAttachedBackend({ userDataDir, connectWaitMs: 20 }),
+    ).rejects.toThrow('CDP initialization is still in progress')
+    setImmediate(() => fail(new BrowserError('CDP initialization failed')))
+    await expect(createAttachedBackend({ userDataDir })).rejects.toThrow(
+      'CDP initialization failed',
+    )
+    connectCdp.mockResolvedValueOnce(fakeBrowser())
+    expect((await createAttachedBackend({ userDataDir })).kind).toBe('attached')
+    expect(connectCdp).toHaveBeenCalledTimes(2)
   })
 
   it('joins concurrent callers to a single connection', async () => {
-    cdp.connectOverCDP.mockResolvedValue(fakeBrowser())
+    connectCdp.mockResolvedValue(fakeBrowser())
     const userDataDir = chromeProfile(9402)
     const [a, b] = await Promise.all([
       createAttachedBackend({ userDataDir }),
       createAttachedBackend({ userDataDir }),
     ])
     expect(a).not.toBe(b)
-    expect(cdp.connectOverCDP).toHaveBeenCalledTimes(1)
+    expect(connectCdp).toHaveBeenCalledTimes(1)
   })
 
   it('starts over when Chrome restarted on a new port', async () => {
-    cdp.connectOverCDP
-      .mockReturnValueOnce(new Promise(() => {}))
+    let finishOld!: (browser: unknown) => void
+    connectCdp
+      .mockReturnValueOnce(
+        new Promise(resolve => {
+          finishOld = resolve
+        }),
+      )
       .mockResolvedValueOnce(fakeBrowser())
     await expect(
       createAttachedBackend({
@@ -155,14 +187,19 @@ describe('waiting for Chrome to allow the connection', () => {
         connectWaitMs: 10,
       }),
     ).rejects.toThrow(AWAITING_ALLOW_MESSAGE)
-    const backend = await createAttachedBackend({
-      userDataDir: chromeProfile(9404),
-    })
+    const userDataDir = chromeProfile(9404)
+    const backend = await createAttachedBackend({ userDataDir })
     expect(backend.kind).toBe('attached')
-    expect(cdp.connectOverCDP).toHaveBeenLastCalledWith(
+    expect(connectCdp.mock.calls[0][1].signal.aborted).toBe(true)
+    expect(connectCdp).toHaveBeenLastCalledWith(
       'ws://127.0.0.1:9404/devtools/browser/id',
       expect.anything(),
     )
+    const stale = fakeBrowser()
+    finishOld(stale)
+    await vi.waitFor(() => expect(stale.close).toHaveBeenCalledTimes(1))
+    await createAttachedBackend({ userDataDir })
+    expect(connectCdp).toHaveBeenCalledTimes(2)
   })
 })
 

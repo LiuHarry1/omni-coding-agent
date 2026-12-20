@@ -17,7 +17,7 @@ export function browserAgentSessionSection(
 
 Tabs you open here carry the user's cookies and logins. \`browser_tabs\` lists only tabs this chat opened; the user's own tabs are never listed or touched. ${navigation} The first navigation opens a new tab.
 
-The first connection may need the user. If a browser error says the browser is not running or remote debugging is off, relay its instructions to the user and stop; do not retry. If it says the remote debugging page is open or the browser is waiting for Allow, ask the user to tick "Allow remote debugging for this browser instance" if asked and click Allow, then retry once.
+The first connection may need the user. If a browser error says the browser is not running or remote debugging is off, relay its instructions to the user and stop; do not retry. If the setup page is open, ask the user to tick "Allow remote debugging for this browser instance". Ask for Allow only if a prompt is visible. If already approved or CDP initialization stalls, retry once, then report the error without asking for approval again.
 
 If captcha, 2FA, or payment appears, \`browser_lock\` action \`unlock\`, let them finish, then \`lock\`.`
   }

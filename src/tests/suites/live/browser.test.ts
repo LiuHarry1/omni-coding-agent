@@ -1,3 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { chromium } from 'playwright-core'
+import { expect, it } from 'vitest'
+import {
+  createAttachedBackend,
+  disconnectAttachedChrome,
+} from '../../../browser/backends/attached.js'
 import { defineScriptSuite } from '../../lib/script-suite.js'
 
 /**
@@ -18,3 +27,47 @@ defineScriptSuite(
   ],
   { timeoutMs: 600_000 },
 )
+
+it('attaches while an existing Chrome tab has a modal dialog', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'attach-dialog-'))
+  try {
+    const context = await chromium.launchPersistentContext(profile, {
+      channel: 'chrome',
+      headless: true,
+      args: ['--remote-debugging-port=0'],
+      timeout: 15_000,
+    })
+    try {
+      const original = context.pages()[0]
+      await original.setContent(
+        '<title>Existing</title><button onclick="alert(1)">Open</button>',
+      )
+      const opened = original.waitForEvent('dialog', { timeout: 5000 })
+      const click = original.locator('button').click({ timeout: 10_000 })
+      const dialog = await opened
+      const backend = await createAttachedBackend({
+        userDataDir: profile,
+        browser: 'chrome',
+        connectWaitMs: 3000,
+      })
+      try {
+        expect(await backend.listTabs()).toEqual([])
+        const tab = await backend.createTab(
+          'data:text/html,<title>Agent</title>',
+        )
+        expect(tab.title).toBe('Agent')
+      } finally {
+        await backend.dispose()
+      }
+      // The original dialog must still belong to its owner, even after disposal.
+      await dialog.dismiss()
+      await click
+      expect(await original.title()).toBe('Existing')
+    } finally {
+      await disconnectAttachedChrome()
+      await context.close()
+    }
+  } finally {
+    rmSync(profile, { recursive: true, force: true })
+  }
+}, 35_000)
