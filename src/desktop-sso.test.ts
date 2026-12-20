@@ -121,6 +121,20 @@ describe('desktop-only identity', () => {
     session.stop()
   })
 
+  it('restores a valid login across restarts without interactive sign-in', async () => {
+    const first = setup()
+    await first.login()
+    expect(first.storage.encryptString).toHaveBeenCalledOnce()
+    first.session.stop()
+    const restarted = setup()
+    expect(await restarted.session.restore()).toBe(true)
+    expect(restarted.client.refresh).toHaveBeenCalledWith(first.initial.token)
+    expect(restarted.client.login).not.toHaveBeenCalled()
+    expect(restarted.session.user()?.username).toBe('Alice')
+    restarted.session.logout()
+    expect(await setup().session.restore()).toBe(false)
+  })
+
   it('requires online verification on every startup, keeping only a token for retry', async () => {
     const { client, session, login, store } = setup()
     await login()
@@ -178,6 +192,19 @@ describe('desktop-only identity', () => {
     expect(store.load()).toBeNull()
     expect(store.account()).toBe(bound)
     expect(client.refresh).not.toHaveBeenCalled()
+  })
+
+  it('rejects a refresh that changes identity', async () => {
+    const { client, session, login, store, initial } = setup()
+    await login()
+    const bound = store.account()
+    client.refresh.mockResolvedValueOnce({
+      ...initial,
+      user: { ...initial.user, sub: 'other' },
+    })
+    expect(await session.recheck()).toBe(false)
+    expect(session.user()).toBeNull()
+    expect(store.account()).toBe(bound)
   })
 
   it('does not restore rejected tokens or accept a late refresh after logout', async () => {

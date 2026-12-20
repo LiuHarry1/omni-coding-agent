@@ -153,6 +153,8 @@ try { npm run desktop:pack:win } finally {
 BAIZE_DESKTOP_SSO=1 BAIZE_DESKTOP_SSO_ORIGIN=https://auth.example.com npm run desktop:pack:mac:arm64
 ```
 
+只有启用 SSO 的安装包使用系统加密保存登录令牌，重启时联网验证通过即可直接进入。非 SSO 包（包括 GitHub Community 版）不包含登录模块，模型向导以本地明文 JSON 保存配置。
+
 SSO 版首次联网登录成功后，自动将本机未绑定的数据（包括已有聊天、设置和 API Key）
 绑定到该账号，不再弹窗确认。每次启动、休眠唤醒及运行中每 5 分钟
 向 auth-service 在线验证并轮换桌面 JWT。验证失败时停止 Agent 和 Computer Use，

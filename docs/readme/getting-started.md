@@ -70,7 +70,9 @@ Use [Model setup](#model-setup) in BrickWing v1.1.1. No need to edit a settings 
 2. Pick or type an exact model ID supported by your provider. Enter the API key **after** the URL. It is optional for a compatible local server without authentication.
 3. Click **Test connection**. This sends a short request to the chosen provider, not your files. API charges may apply. On success choose **Save & start**, or **Save & restart** if changing the model. Finish any active tasks before restarting.
 
-The wizard encrypts your profile using OS storage. Existing custom settings and managed policies take precedence. **Set up later** opens the app without saving a profile. Adding a new key requires entering it again; the previous key is not displayed.
+Saving writes your API key **in plain text** to `~/.ai-agent/.desktop-model.json`. Programs running as your user can read it. Do not share or commit this file. The wizard does not access Keychain or read the old encrypted profile. If you relied on that profile, enter your settings once after upgrading.
+
+Existing custom settings and managed policies take precedence. **Set up later** opens the app without saving a profile. Adding a new key requires entering it again; the previous key is not displayed.
 
 ## Try your first task
 
@@ -85,6 +87,6 @@ For a browser task, choose **Browser Automation** and ask *“Open https://examp
 - **No wizard:** If you already have model settings, open **Desktop app → Model setup**. On v1.0.0, upgrade to the [latest release](https://github.com/LiuHarry1/BrickWing/releases/latest) or use [manual setup](#manual-setup).
 - **Access denied / 401 / 403:** check the API key, model access and chosen provider. **429:** check your API quota or retry later.
 - **No reply / 404:** verify the API protocol, base URL and model ID. A local model server must be running. Check for project overrides before changing global settings.
-- **Cannot save securely:** check your system keychain and folder permissions. Do not use **Restore initial state** to change a model; it deletes app data, chats and the default workspace.
+- **Cannot save:** check disk space and folder permissions. Do not use **Restore initial state** to change a model; it deletes app data, chats and the default workspace.
 
 Next: [Run from source](development.md) · [VS Code / Cursor](integrations/vscode-acp.md) · [IntelliJ IDEA](integrations/intellij-acp.md) · [All guides](../index.md)

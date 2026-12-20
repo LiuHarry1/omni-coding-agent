@@ -71,34 +71,30 @@ export async function testProfile(profile, request = fetch) {
   }
 }
 
-export function modelStore(root, storage) {
-  const file = path.join(root, '.desktop-model')
-  const available = () =>
-    storage.isEncryptionAvailable() &&
-    storage.getSelectedStorageBackend?.() !== 'basic_text'
+export function modelStore(root) {
+  const file = path.join(root, '.desktop-model.json')
   return {
     load() {
-      if (!fs.existsSync(file) || !available()) return null
       try {
-        return normalizeProfile(
-          JSON.parse(storage.decryptString(fs.readFileSync(file))),
+        return (
+          normalizeProfile(JSON.parse(fs.readFileSync(file, 'utf8'))) ?? null
         )
       } catch {
         return null
       }
     },
     save(profile) {
-      if (!available()) return false
-      const bytes = storage.encryptString(JSON.stringify(profile))
       fs.mkdirSync(root, { recursive: true, mode: 0o700 })
       const tmp = `${file}.${randomUUID()}`
       try {
-        fs.writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o600 })
+        fs.writeFileSync(tmp, JSON.stringify(profile), {
+          flag: 'wx',
+          mode: 0o600,
+        })
         fs.renameSync(tmp, file)
       } finally {
         fs.rmSync(tmp, { force: true })
       }
-      return true
     },
   }
 }

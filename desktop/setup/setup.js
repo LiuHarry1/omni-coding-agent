@@ -1,9 +1,6 @@
 const labels = {
   title: ['Connect your model', '连接你的模型'],
-  intro: [
-    'Use a model that supports tools. Your key is encrypted on this device when you save.',
-    '请选择支持工具调用的模型。保存后，密钥会在本机加密存储。',
-  ],
+  intro: ['Use a model that supports tools.', '请选择支持工具调用的模型。'],
   override: [
     'Your existing settings take priority. This default only applies to workspaces without a custom model.',
     '现有配置优先。此默认模型仅用于没有自定义模型的工作区。',
@@ -16,7 +13,7 @@ const labels = {
   url: ['API base URL', 'API 基础地址'],
   model: ['Model ID', '模型 ID'],
   modelHint: ['Choose or type a model ID', '选择或输入模型 ID'],
-  key: ['API key', 'API 密钥'],
+  key: ['API key (saved locally in plain text)', 'API 密钥（本机明文保存）'],
   keyHint: ['Enter your provider’s API key', '输入服务商提供的 API 密钥'],
   optional: ['Optional for a local server', '本地服务可留空'],
   hint: [
@@ -52,8 +49,8 @@ const labels = {
     '无法连接服务，请检查地址和网络后重试。',
   ],
   storage: [
-    'Unable to save securely. Check your system keychain and folder permissions.',
-    '无法安全保存，请检查系统钥匙串和目录权限。',
+    'Unable to save the model. Check storage availability and folder permissions.',
+    '无法保存模型配置，请检查存储空间和目录权限。',
   ],
 }
 const presets = {

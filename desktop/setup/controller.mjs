@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { assertSafeDesktopDataRoot } from '../agent-launch.mjs'
 import { modelStore, normalizeProfile, testProfile } from '../model-setup.mjs'
@@ -6,7 +6,7 @@ import { modelStore, normalizeProfile, testProfile } from '../model-setup.mjs'
 const page = new URL('./index.html', import.meta.url)
 
 export function createModelSetup({ root, configured, busy, start }) {
-  const store = modelStore(root, safeStorage)
+  const store = modelStore(root)
   let win
   let tested
   let testing
@@ -90,7 +90,7 @@ export function createModelSetup({ root, configured, busy, start }) {
     if (action === 'save' && tested) {
       try {
         assertSafeDesktopDataRoot(root, app.getPath('home'))
-        if (!store.save(tested)) return 'storage'
+        store.save(tested)
       } catch {
         return 'storage'
       }

@@ -26,6 +26,10 @@ export async function connectAttachedCdp(
   const socket = new WebSocket(endpoint, {
     handshakeTimeout,
     perMessageDeflate: false,
+    // Playwright installs frame listeners after awaiting Page.getFrameTree.
+    // Give it a turn before a coalesced Runtime.executionContextCreated event,
+    // or the first evaluate on about:blank can wait forever.
+    allowSynchronousEvents: false,
   })
   const stop = () => socket.terminate()
   signal.addEventListener('abort', stop, { once: true })

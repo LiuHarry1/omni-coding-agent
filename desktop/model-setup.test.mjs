@@ -142,24 +142,19 @@ test('never returns upstream response details or treats a login page as success'
   )
 })
 
-test('only encrypted profiles persist; missing OS encryption never falls back to plaintext', t => {
+test('saves local JSON without touching the legacy profile', t => {
   const root = temp(t)
-  const storage = {
-    isEncryptionAvailable: () => true,
-    getSelectedStorageBackend: () => 'basic_text',
-    encryptString: value => Buffer.from(value).reverse(),
-    decryptString: value => Buffer.from(value).reverse().toString(),
-  }
-  const store = modelStore(root, storage)
-  assert.equal(store.save(profile), false)
-  assert.deepEqual(fs.readdirSync(root), [])
-  storage.getSelectedStorageBackend = () => 'keyring'
-  assert.equal(store.save(profile), true)
-  const file = path.join(root, '.desktop-model')
-  assert.ok(!fs.readFileSync(file).includes(profile.apiKey))
-  assert.deepEqual(store.load(), profile)
+  const legacy = path.join(root, '.desktop-model')
+  fs.writeFileSync(legacy, 'legacy ciphertext')
+  const store = modelStore(root)
+  assert.equal(store.load(), null)
+  store.save(profile)
+  const file = path.join(root, '.desktop-model.json')
+  assert.equal(fs.readFileSync(legacy, 'utf8'), 'legacy ciphertext')
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), profile)
+  assert.deepEqual(modelStore(root).load(), profile)
   if (process.platform !== 'win32')
-    assert.equal(fs.statSync(file).mode & 0o077, 0)
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600)
   fs.writeFileSync(file, 'broken')
   assert.equal(store.load(), null)
 })

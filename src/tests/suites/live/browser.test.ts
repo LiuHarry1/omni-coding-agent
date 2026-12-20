@@ -2,11 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import {
   createAttachedBackend,
   disconnectAttachedChrome,
 } from '../../../browser/backends/attached.js'
+import { navigate } from '../../../browser/playwright/actions.js'
+import { startFixtureServer } from '../../browser-tool-suite.js'
 import { defineScriptSuite } from '../../lib/script-suite.js'
 
 /**
@@ -71,3 +73,36 @@ it('attaches while an existing Chrome tab has a modal dialog', async () => {
     rmSync(profile, { recursive: true, force: true })
   }
 }, 35_000)
+
+it('navigates fresh attached blank tabs before any other page action', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'attach-navigate-'))
+  onTestFinished(() => rmSync(profile, { recursive: true, force: true }))
+  const server = await startFixtureServer()
+  onTestFinished(() => server.close())
+  const context = await chromium.launchPersistentContext(profile, {
+    channel: 'chrome',
+    headless: true,
+    args: ['--remote-debugging-port=0'],
+    timeout: 15_000,
+  })
+  onTestFinished(() => context.close())
+  onTestFinished(() => disconnectAttachedChrome())
+  const backend = await createAttachedBackend({
+    userDataDir: profile,
+    browser: 'chrome',
+    connectWaitMs: 3000,
+  })
+  onTestFinished(() => backend.dispose())
+
+  // browser_tabs(new, url) evaluates in the blank document before goto.
+  // Passing the URL to createTab instead would hide a lost main context.
+  const url = `${server.url}other`
+  for (let i = 0; i < 5; i++) {
+    const tab = await backend.createTab()
+    await navigate(backend, tab.targetId, { url })
+    expect(await backend.listTabs()).toEqual([
+      { targetId: tab.targetId, url, title: 'Other' },
+    ])
+    await backend.closeTab(tab.targetId)
+  }
+}, 30_000)
