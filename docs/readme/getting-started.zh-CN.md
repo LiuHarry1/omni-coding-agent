@@ -18,13 +18,13 @@
    **macOS 终端**
 
    ```bash
-   shasum -a 256 BrickWing-1.1.1-mac-arm64.dmg
+   shasum -a 256 BrickWing-1.1.2-mac-arm64.dmg
    ```
 
    **Windows PowerShell**
 
    ```powershell
-   Get-FileHash .\BrickWing-1.1.1-win-x64.exe -Algorithm SHA256
+   Get-FileHash .\BrickWing-1.1.2-win-x64.exe -Algorithm SHA256
    ```
 
    将结果与 `SHA256SUMS.txt` 中同名文件对应的校验值比较，忽略字母大小写。如果不一致，请停止安装并重新下载。
@@ -32,7 +32,7 @@
 
 ## 连接 AI 模型
 
-BrickWing v1.1.1 可直接使用[模型配置向导](#model-setup)，无需手动编辑配置文件。
+BrickWing v1.1.2 可直接使用[模型配置向导](#model-setup)，无需手动编辑配置文件。
 
 <a id="manual-setup"></a>
 

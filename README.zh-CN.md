@@ -10,11 +10,11 @@
 
 ## 下载 BrickWing
 
-**[Mac · 苹果芯片](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.1/BrickWing-1.1.1-mac-arm64.dmg)** &nbsp; · &nbsp;
-**[Mac · Intel 芯片](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.1/BrickWing-1.1.1-mac-x64.dmg)** &nbsp; · &nbsp;
-**[Windows · x64](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.1/BrickWing-1.1.1-win-x64.exe)**
+**[Mac · 苹果芯片](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.2/BrickWing-1.1.2-mac-arm64.dmg)** &nbsp; · &nbsp;
+**[Mac · Intel 芯片](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.2/BrickWing-1.1.2-mac-x64.dmg)** &nbsp; · &nbsp;
+**[Windows · x64](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.2/BrickWing-1.1.2-win-x64.exe)**
 
-桌面版 **v1.1.1**，不需要安装 Git 或 Node.js。Mac 用户可在「苹果菜单 → 关于本机」查看芯片，M 系列选「苹果芯片」。[查看安装和校验说明](docs/readme/getting-started.zh-CN.md#install)
+桌面版 **v1.1.2**，不需要安装 Git 或 Node.js。Mac 用户可在「苹果菜单 → 关于本机」查看芯片，M 系列选「苹果芯片」。[查看安装和校验说明](docs/readme/getting-started.zh-CN.md#install)
 
 <a href="docs/readme/assets/brickwing-demo.mp4">
   <picture>

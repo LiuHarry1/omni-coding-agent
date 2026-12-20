@@ -10,11 +10,11 @@
 
 ## Download BrickWing
 
-**[Mac · Apple Silicon](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.1/BrickWing-1.1.1-mac-arm64.dmg)** &nbsp; · &nbsp;
-**[Mac · Intel](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.1/BrickWing-1.1.1-mac-x64.dmg)** &nbsp; · &nbsp;
-**[Windows · x64](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.1/BrickWing-1.1.1-win-x64.exe)**
+**[Mac · Apple Silicon](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.2/BrickWing-1.1.2-mac-arm64.dmg)** &nbsp; · &nbsp;
+**[Mac · Intel](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.2/BrickWing-1.1.2-mac-x64.dmg)** &nbsp; · &nbsp;
+**[Windows · x64](https://github.com/LiuHarry1/BrickWing/releases/download/v1.1.2/BrickWing-1.1.2-win-x64.exe)**
 
-Desktop **v1.1.1** · No Git or Node.js required. On a Mac, check **Apple menu → About This Mac**: choose Apple Silicon for an M-series chip. [Verify your download and install](docs/readme/getting-started.md#install).
+Desktop **v1.1.2** · No Git or Node.js required. On a Mac, check **Apple menu → About This Mac**: choose Apple Silicon for an M-series chip. [Verify your download and install](docs/readme/getting-started.md#install).
 
 <a href="docs/readme/assets/brickwing-demo.mp4">
   <picture>
