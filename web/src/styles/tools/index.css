@@ -1,0 +1,18 @@
+/* Chat tool UI styles.
+ *
+ * Layering (conversation output):
+ *   shared    ≈ ui-tool-call-line
+ *   work-group / explored ≈ turn + explore density
+ *   card      ≈ composer-tool-call / ui-tool-call-card shell
+ *   file/web/search/subagent ≈ specialized tool bodies
+ */
+@import './shared.css';
+@import './work-group.css';
+@import './explored.css';
+@import './card.css';
+@import './file.css';
+@import './generated-image.css';
+@import './web.css';
+@import './browser.css';
+@import './search.css';
+@import './subagent.css';

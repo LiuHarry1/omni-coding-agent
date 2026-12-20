@@ -1,0 +1,150 @@
+{
+  "models": {
+    "large": {
+      "provider": "openai-compatible",
+      "baseURL": "http://localhost:4141/v1",
+      "apiKey": "sk-xxx",
+      "model": "claude-opus-4.6",
+      "maxOutputTokens": 64000
+    },
+    "medium": {
+      "provider": "openai-compatible",
+      "baseURL": "http://localhost:4141/v1",
+      "apiKey": "sk-xxx",
+      "model": "claude-sonnet-4.6",
+      "maxOutputTokens": 64000
+    },
+    "small": {
+      "provider": "openai-compatible",
+      "baseURL": "http://localhost:4141/v1",
+      "apiKey": "sk-xxx",
+      "model": "claude-haiku-4.5",
+      "maxOutputTokens": 64000
+    }
+  },
+  "fallbackModelTier": "medium",
+  "toolUseSummaries": true,
+  "compaction": {
+    "enabled": true,
+    "contextWindow": 200000,
+    "microCompactKeepRecent": 5,
+    "maxFilesToRestore": 5,
+    "maxTokensPerFile": 5000,
+    "fileBudget": 50000,
+    "timeBasedMicroEnabled": true,
+    "timeBasedMicroGapMinutes": 5
+  },
+  "sessionMemory": {
+    "enabled": true,
+    "minimumTokensToInit": 10000,
+    "minimumTokensBetweenUpdate": 5000,
+    "toolCallsBetweenUpdates": 3,
+    "cacheSafe": true,
+    "modelTier": "medium",
+    "compactMinTokens": 10000,
+    "compactMaxTokens": 40000,
+    "compactMinTextMessages": 5
+  },
+  "autoMemory": {
+    "enabled": true,
+    "prefetchEnabled": true,
+    "cacheSafe": true,
+    "modelTier": "medium",
+    "prefetchModelTier": "small"
+  },
+  "lspServers": {
+    "typescript": {
+      "command": "npx",
+      "args": ["--yes", "typescript-language-server", "--stdio"],
+      "extensionToLanguage": {
+        ".ts": "typescript",
+        ".tsx": "typescriptreact"
+      },
+      "startupTimeout": 30000
+    },
+    "python": {
+      "command": "npx",
+      "args": [
+        "--yes",
+        "--package",
+        "pyright",
+        "pyright-langserver",
+        "--stdio"
+      ],
+      "extensionToLanguage": {
+        ".py": "python",
+        ".pyi": "python"
+      },
+      "startupTimeout": 30000
+    },
+    "java-language-server": {
+      "command": "npx",
+      "args": ["--yes", "jj-language-server", "--stdio"],
+      "extensionToLanguage": {
+        ".java": "java"
+      },
+      "startupTimeout": 30000
+    },
+    "jdtls": {
+      "command": "jdtls",
+      "args": ["-data", ".jdtls-data"],
+      "_extensionToLanguage": {
+        ".java": "java"
+      },
+      "startupTimeout": 120000
+    }
+  },
+  "environments": {
+    "ssh": [{ "sshHost": "yourhost", "startDirectory": "~/yourworkspace" }]
+  },
+
+  "browser": {
+    "mode": "isolated",
+    "enabled": false,
+    "restoreTabAfterInput": false
+  },
+
+  "mcpServers": {
+    "cua-driver": {
+      "command": "cua-driver",
+      "args": ["mcp"]
+    }
+  },
+  "disabledTools": [],
+
+  "scheduledTasks": {
+    "enabled": true
+  },
+
+  "agents": {
+    "picker": {
+      "modes": ["agent"],
+      "primaries": ["browser"]
+    },
+    "default": {
+      "mode": "agent",
+      "agentType": "browser"
+    }
+  },
+
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": ["Read(docs/**)", "Bash(npm run:*)", "Bash(git commit *)"],
+    "ask": ["Bash(git push:*)"],
+    "deny": [
+      "Bash(rm -rf:*)",
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(**/.env)",
+      "Edit(.env)",
+      "Edit(.env.*)",
+      "Write(.env)",
+      "Write(.env.*)"
+    ],
+    "additionalDirectories": [
+      "C:\\Users\\Harry",
+      "~/Projects",
+      "D:\\shared"
+    ]
+  }
+}

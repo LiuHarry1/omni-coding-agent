@@ -1,0 +1,1429 @@
+/* ── Chat View ─────────────────────────────── */
+.chat-view-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+  /* JS stick-to-bottom owns follow; browser overflow-anchor fights it when
+     content-visibility / streaming growth shifts scrollHeight. */
+  overflow-anchor: none;
+}
+
+.chat-view--streaming .msg-slot--live {
+  /* Live tail must not use content-visibility guesses — those shift
+     scrollHeight and make stick-to-bottom feel like constant jumping. */
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+
+/* While streaming, prefer real layout for the whole visible transcript. */
+.chat-view--streaming .msg-slot--contain {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+
+/* Keep the full gutter draggable. Only the painted thumb changes on hover. */
+.chat-view::-webkit-scrollbar {
+  width: 14px;
+}
+.chat-view::-webkit-scrollbar-track {
+  background: transparent;
+}
+.chat-view::-webkit-scrollbar-thumb {
+  min-height: 36px;
+  border-inline: 4px solid transparent;
+  border-radius: 7px;
+  background: var(--text-tier-4) padding-box;
+}
+.chat-view::-webkit-scrollbar-thumb:hover,
+.chat-view::-webkit-scrollbar-thumb:active {
+  border-inline-width: 2px;
+  background-color: var(--text-tier-3);
+}
+.chat-view::-webkit-scrollbar-thumb:active {
+  background-color: var(--text-tier-2);
+}
+
+.messages {
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  /* Tool rows stack with ~0 gap; prose spacing is on .content */
+  gap: 0;
+}
+
+.session-loading-state {
+  min-height: 180px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: row;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.session-loading-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border);
+  border-top-color: var(--text-secondary);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+/*
+ * Bottom inset: stick-to-bottom lands on this spacer
+ * so the newest lines sit mid-lower — height is set in px from JS (pane-based,
+ * not window vh).
+ */
+.messages-scroll-spacer {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 280px; /* fallback before first measure */
+  pointer-events: none;
+}
+
+/* Long-transcript: let the browser skip layout/paint for older bubbles. */
+.msg-slot--contain {
+  content-visibility: auto;
+  /* Dense tool rows are ~20–28px; 160px placeholders inflated scrollHeight and
+     made stick-to-bottom land on empty space under the real content. */
+  contain-intrinsic-size: auto 48px;
+}
+
+.load-earlier-msgs {
+  align-self: center;
+  margin: 4px 0 12px;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.load-earlier-msgs:hover {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
+/* ── Message Bubbles ───────────────────────── */
+.msg {
+  max-width: 100%;
+  animation: fadeIn 0.2s ease;
+}
+
+.msg-user {
+  width: fit-content;
+  margin-left: auto;
+  background: rgba(88, 166, 255, 0.12);
+  border: 1px solid rgba(88, 166, 255, 0.18);
+  color: var(--text-primary);
+  padding: 10px 16px;
+  border-radius: 16px 16px 4px 16px;
+  max-width: 75%;
+  font-size: 14px;
+  margin-top: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.msg-user {
+  position: relative;
+}
+
+.msg-user-preview {
+  overflow: clip;
+}
+
+.msg-user-preview[data-clamped] {
+  mask-image: linear-gradient(to bottom, #000 75%, transparent);
+}
+
+.msg-user-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px auto 0;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.msg-user-toggle::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.msg-user-toggle[aria-expanded='true']::after {
+  transform: translateY(1px) rotate(225deg);
+}
+
+.msg-user-toggle:hover {
+  text-decoration: underline;
+}
+
+.msg-user-actions {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: normal;
+}
+
+/* Later rows paint over an open menu unless its row is lifted. */
+.msg-slot:has(.msg-user-actions-menu) {
+  position: relative;
+  z-index: 30;
+  content-visibility: visible;
+}
+
+.msg-user-actions-toggle {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: var(--bg-secondary, transparent);
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.msg-user:hover .msg-user-actions-toggle,
+.msg-user-actions-toggle:focus-visible,
+.msg-user-actions:has(.msg-user-actions-menu) .msg-user-actions-toggle {
+  opacity: 1;
+}
+
+.msg-user-actions-toggle:disabled {
+  cursor: default;
+  opacity: 0 !important;
+}
+
+.msg-user-actions-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 230px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: var(--bg-primary, #1e1e1e);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.msg-user-actions-menu button {
+  text-align: left;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.msg-user-actions-menu button:hover:not(:disabled) {
+  background: rgba(88, 166, 255, 0.12);
+}
+
+.msg-user-actions-error {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--error, #f85149);
+}
+
+.msg-user-actions-confirm,
+.msg-user-actions-note {
+  max-width: 300px;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.msg-user-actions-note {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.msg-user-actions-files {
+  max-height: 140px;
+  margin: 0;
+  padding: 0 10px 0 26px;
+  overflow-y: auto;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.msg-user-actions-files li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-user-actions-files em {
+  color: var(--error, #f85149);
+}
+
+.msg-user-images {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.msg-user-img {
+  max-width: 200px;
+  max-height: 160px;
+  border-radius: 8px;
+  object-fit: contain;
+  cursor: zoom-in;
+  transition: transform 0.15s;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.msg-user-img:hover {
+  transform: scale(1.03);
+}
+
+.msg-user-ordered .msg-user-img {
+  display: inline-block;
+  max-width: min(200px, 100%);
+  vertical-align: middle;
+  margin: 3px 4px;
+}
+
+.msg-user-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.msg-user-file {
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.msg-assistant {
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 0;
+  /* Without min-width:0 a flex item with overflow content (long pre lines)
+     would push the column wider than 860px and stretch all sibling cards. */
+  min-width: 0;
+}
+
+/*
+ * One rhythm for every assistant item (prose, tool line, group, thinking,
+ * tail status): 12px from the previous slot, so lines land ~34px apart.
+ */
+.messages > .msg-slot + .msg-slot:has(> .msg-assistant) {
+  margin-top: 12px;
+}
+
+/* Keep air after the user bubble (tools no longer carry default margin-top) */
+.msg-slot:has(.msg-user) + .msg-slot {
+  margin-top: 8px;
+}
+
+/* ── Assistant markdown content ──────────── */
+.msg-assistant .content {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text-primary);
+}
+
+.msg-assistant .content p {
+  margin-bottom: 10px;
+}
+.msg-assistant .content p:last-child {
+  margin-bottom: 0;
+}
+
+.msg-assistant .content code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  background: var(--bg-tertiary);
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+.msg-assistant .content pre {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  margin: 8px 0;
+  overflow-x: auto;
+  position: relative;
+}
+
+.msg-assistant .content pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+/* Fenced ```mermaid``` — outer <pre> must not add a second box. */
+.msg-assistant .content pre:has(> .mermaid-block),
+.reasoning-content pre:has(> .mermaid-block),
+.msg-assistant .content .mermaid-block pre,
+.reasoning-content .mermaid-block pre {
+  border: none !important;
+  background: none !important;
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+}
+
+.msg-assistant .content ul,
+.msg-assistant .content ol {
+  padding-left: 20px;
+  margin-bottom: 10px;
+}
+
+.msg-assistant .content li {
+  margin-bottom: 4px;
+}
+
+.msg-assistant .content blockquote {
+  border-left: 3px solid var(--accent);
+  padding-left: 12px;
+  color: var(--text-secondary);
+  margin: 8px 0;
+}
+
+.msg-assistant .content h1,
+.msg-assistant .content h2,
+.msg-assistant .content h3 {
+  margin: 14px 0 6px;
+  font-weight: 600;
+}
+
+.msg-assistant .content a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.msg-assistant .content a:hover {
+  text-decoration: underline;
+}
+
+.msg-assistant .content img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+
+/* ── Markdown tables ─────────────────────── */
+.msg-assistant .content table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 13px;
+}
+
+.msg-assistant .content th,
+.msg-assistant .content td {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+
+.msg-assistant .content th {
+  background: var(--bg-tertiary);
+  font-weight: 600;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  color: var(--text-secondary);
+}
+
+.msg-assistant .content tr:nth-child(even) td {
+  background: var(--bg-secondary);
+}
+
+[data-theme='light'] .msg-assistant .content th {
+  background: #f0f3f6;
+  color: #1f2328;
+}
+[data-theme='light'] .msg-assistant .content td {
+  border-color: #d1d9e0;
+}
+[data-theme='light'] .msg-assistant .content tr:nth-child(even) td {
+  background: #f6f8fa;
+}
+
+/* ── Tail status (agent between steps) ─────── */
+.planning-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 1px 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-tier-2);
+}
+
+/* ── Reasoning Block (collapsible thinking) ── */
+.reasoning-block {
+  margin: 0;
+  border-radius: 8px;
+}
+
+/* Muted tone, same as the Explored group line. */
+.reasoning-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  user-select: none;
+}
+.reasoning-action {
+  color: var(--text-tier-3);
+  transition: color 100ms ease-in-out;
+}
+.reasoning-details {
+  color: var(--text-tier-4);
+  font-variant-numeric: tabular-nums;
+  transition: color 100ms ease-in-out;
+}
+.reasoning-toggle:hover .reasoning-action {
+  color: var(--text-tier-2);
+}
+.reasoning-toggle:hover .reasoning-details {
+  color: var(--text-tier-3);
+}
+.reasoning-block.streaming .reasoning-action {
+  color: var(--text-tier-2);
+}
+.reasoning-chevron {
+  flex-shrink: 0;
+  margin-left: 2px;
+  color: var(--text-tier-3);
+  opacity: 0;
+  transition:
+    transform 100ms ease-in-out,
+    opacity 100ms ease-in-out;
+}
+.reasoning-toggle:hover .reasoning-chevron,
+.reasoning-toggle:focus-visible .reasoning-chevron,
+.reasoning-chevron.open {
+  opacity: 1;
+}
+.reasoning-chevron.open {
+  transform: rotate(90deg);
+}
+
+.reasoning-content {
+  padding: 8px 14px;
+  margin: 2px 0 4px 18px;
+  border-left: 2px solid var(--border);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.reasoning-content p {
+  margin-bottom: 6px;
+}
+.reasoning-content p:last-child {
+  margin-bottom: 0;
+}
+
+.reasoning-content code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--bg-tertiary);
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+}
+
+.reasoning-content pre {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin: 6px 0;
+  overflow-x: auto;
+}
+
+.reasoning-content pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.reasoning-content::-webkit-scrollbar {
+  width: 4px;
+}
+.reasoning-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+.reasoning-content::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 2px;
+}
+
+/* streaming state: auto-expand with subtle glow */
+.reasoning-block.streaming .reasoning-content {
+  max-height: none;
+}
+
+/* ── Compaction Row ─────────────────────────
+   Rides on .tool-row / .tool-row-header (styles/tools/shared.css) so it matches the
+   surrounding tool rows; only the expanded summary body is styled here. */
+.compaction-summary {
+  margin: 4px 8px 6px 26px;
+  padding: 10px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 300px;
+  overflow: auto;
+}
+
+.msg-compact-boundary {
+  margin: 0.5rem 0;
+}
+
+.msg-interrupted {
+  margin: 0.35rem 0 0.75rem;
+  font-size: 0.85rem;
+  color: var(--text-secondary, #8b949e);
+}
+
+.msg-interrupted-hint {
+  opacity: 0.85;
+}
+
+/* A turn the server started because background tasks finished. */
+.msg-task-notification {
+  margin: 0.75rem 0 0.35rem;
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--border);
+  font-size: 0.85rem;
+  color: var(--text-secondary, #8b949e);
+}
+
+/* Sent while the agent was working, shown where it was picked up. */
+.msg-user--queued {
+  border-style: dashed;
+}
+
+/* ── Todo List Card ──────────────────────── */
+.todo-card {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  animation: fadeIn 0.2s ease;
+}
+
+.todo-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  color: var(--text-secondary);
+  margin-bottom: 0;
+}
+
+.todo-header:hover {
+  color: var(--text-primary);
+}
+
+.todo-arrow {
+  flex-shrink: 0;
+  margin-left: auto;
+  transition: transform 0.2s ease;
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+.todo-arrow.open {
+  transform: rotate(180deg);
+}
+
+.todo-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  color: inherit;
+}
+
+.todo-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  opacity: 0.7;
+}
+
+.todo-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.todo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.todo-icon {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 20px;
+  color: var(--text-muted);
+}
+
+.todo-icon-pending {
+  color: var(--text-muted);
+}
+.todo-icon-in_progress {
+  color: var(--accent);
+}
+.todo-icon-completed {
+  color: var(--text-muted);
+}
+.todo-icon-cancelled {
+  color: var(--text-muted);
+}
+
+.todo-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.todo-pending .todo-content {
+  color: var(--text-secondary);
+}
+
+.todo-in_progress .todo-content {
+  color: var(--text-primary);
+}
+
+.todo-completed .todo-content {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: currentColor;
+}
+
+.todo-cancelled .todo-content {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+
+.error-text {
+  color: var(--red);
+}
+
+/* ── Scroll to bottom button ─────────────── */
+.scroll-to-bottom {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  transition: all 0.15s;
+  z-index: 10;
+}
+.scroll-to-bottom:hover {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+/* ── Light theme ──────────────────────────── */
+[data-theme='light'] .msg-user {
+  background: #ddf4ff;
+  border-color: rgba(9, 105, 218, 0.2);
+}
+[data-theme='light'] .msg-assistant .content pre {
+  background: #f6f8fa;
+  border-color: #d1d9e0;
+}
+[data-theme='light'] .reasoning-content {
+  border-left-color: #d1d9e0;
+  color: #656d76;
+}
+[data-theme='light'] .reasoning-content pre {
+  background: #f6f8fa;
+  border-color: #d1d9e0;
+}
+[data-theme='light'] .todo-card {
+  background: #fff;
+  border-color: #e1e4e8;
+}
+[data-theme='light'] .todo-header {
+  color: #656d76;
+}
+[data-theme='light'] .todo-header:hover {
+  color: #1f2328;
+}
+[data-theme='light'] .todo-in_progress .todo-content {
+  color: #1f2328;
+}
+[data-theme='light'] .todo-completed .todo-content,
+[data-theme='light'] .todo-cancelled .todo-content {
+  color: #8c959f;
+}
+[data-theme='light'] .scroll-to-bottom {
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+[data-theme='light'] .scroll-to-bottom:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ── Mermaid Diagrams (single border on .mermaid-block) ─ */
+.mermaid-block {
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  overflow: hidden;
+}
+
+.mermaid-wrap {
+  position: relative;
+}
+
+.mermaid-float-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+}
+.mermaid-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--text-secondary);
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.mermaid-icon-btn:hover {
+  color: var(--text-primary);
+  background: #fff;
+}
+[data-theme='dark'] .mermaid-icon-btn {
+  background: rgba(22, 27, 34, 0.9);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+[data-theme='dark'] .mermaid-icon-btn:hover {
+  background: #21262d;
+}
+
+.mermaid-modal-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mermaid-zoom-label {
+  min-width: 42px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+.mermaid-toolbar-btn {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.mermaid-toolbar-btn:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.mermaid-diagram {
+  display: block;
+  padding: 12px 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+.mermaid-diagram-canvas,
+.mermaid-modal-diagram {
+  display: block;
+}
+.mermaid-diagram-canvas svg,
+.mermaid-diagram svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  background: transparent !important;
+}
+.mermaid-diagram-canvas svg .background,
+.mermaid-diagram-canvas svg rect.background {
+  fill: transparent !important;
+  stroke: none !important;
+}
+.mermaid-diagram .nodeLabel,
+.mermaid-diagram .label {
+  font-size: 12px !important;
+  line-height: 1.35;
+}
+.mermaid-rendering {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* Stable preview while streaming — never flicker to partial SVG. */
+.mermaid-pending-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.mermaid-failed-head {
+  padding: 8px 12px 0;
+  font-size: 11px;
+  color: #f0883e;
+  font-family: var(--font-mono);
+}
+.mermaid-failed-msg {
+  padding: 4px 12px 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.mermaid-pending-code {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: hidden;
+  max-height: 240px;
+  overflow-y: auto;
+  border: none;
+  background: none;
+}
+
+/* Thin, unobtrusive scrollbars for mermaid scroll areas. */
+.mermaid-diagram,
+.mermaid-pending-code,
+.mermaid-modal-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.mermaid-diagram::-webkit-scrollbar,
+.mermaid-pending-code::-webkit-scrollbar,
+.mermaid-modal-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.mermaid-diagram::-webkit-scrollbar-thumb,
+.mermaid-pending-code::-webkit-scrollbar-thumb,
+.mermaid-modal-body::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 8px;
+}
+.mermaid-diagram::-webkit-scrollbar-track,
+.mermaid-pending-code::-webkit-scrollbar-track,
+.mermaid-modal-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Full-screen expand for wide / dense diagrams. */
+.mermaid-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  background: rgba(0, 0, 0, 0.88);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 24px;
+  animation: lbFadeIn 0.15s ease;
+}
+.mermaid-modal-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(96vw, 1400px);
+  max-height: 92vh;
+  background: var(--bg-secondary, #161b22);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.45);
+}
+.mermaid-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.mermaid-modal-close {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.mermaid-modal-close:hover {
+  color: var(--text-primary);
+}
+.mermaid-modal-body {
+  flex: 1;
+  overflow: hidden;
+  padding: 16px;
+  position: relative;
+  cursor: grab;
+  touch-action: none;
+  -webkit-overflow-scrolling: touch;
+}
+.mermaid-modal-body.is-panning {
+  cursor: grabbing;
+  user-select: none;
+}
+.mermaid-modal-viewport {
+  display: inline-block;
+  min-width: 100%;
+  will-change: transform;
+}
+.mermaid-modal-diagram svg {
+  display: block;
+  max-width: none;
+  width: auto;
+  height: auto;
+  min-width: min(100%, 720px);
+}
+
+.mermaid-error {
+  border-left: 3px solid #f85149;
+  background: rgba(248, 81, 73, 0.08);
+  padding: 8px 12px;
+  margin: 8px 0;
+  border-radius: 4px;
+  color: #f0883e;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+[data-theme='light'] .mermaid-block {
+  background: #fff;
+}
+[data-theme='light'] .mermaid-icon-btn {
+  background: rgba(255, 255, 255, 0.92);
+}
+[data-theme='light'] .mermaid-modal-panel {
+  background: #fff;
+}
+[data-theme='light'] .mermaid-modal-body {
+  background: #fafbfc;
+}
+
+/* ── Plan approval card ───────────────────── */
+.plan-card {
+  margin: 10px 0;
+  padding: 14px 16px;
+  border: 1px solid
+    color-mix(in srgb, var(--purple, #bc8cff) 45%, var(--border));
+  border-radius: var(--radius-lg, 12px);
+  background: var(--bg-secondary);
+}
+
+.plan-card__header {
+  margin-bottom: 10px;
+}
+
+.plan-card__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.plan-card__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--purple, #bc8cff);
+}
+
+.plan-card__path {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.plan-card__placeholder {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-style: italic;
+}
+
+.plan-card__body {
+  max-height: 480px;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.plan-card__body--collapsed {
+  overflow: hidden;
+  position: relative;
+}
+
+.plan-card__body--collapsed::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 48px;
+  background: linear-gradient(transparent, var(--bg-primary));
+  pointer-events: none;
+}
+
+.plan-card__markdown {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text-primary);
+}
+
+.plan-card__markdown p {
+  margin: 0 0 10px;
+}
+.plan-card__markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.plan-card__markdown h1,
+.plan-card__markdown h2,
+.plan-card__markdown h3,
+.plan-card__markdown h4 {
+  margin: 14px 0 8px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.plan-card__markdown h1:first-child,
+.plan-card__markdown h2:first-child,
+.plan-card__markdown h3:first-child {
+  margin-top: 0;
+}
+
+.plan-card__markdown strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.plan-card__markdown a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.plan-card__markdown a:hover {
+  text-decoration: underline;
+}
+
+.plan-card__markdown ul,
+.plan-card__markdown ol {
+  margin: 4px 0 10px 20px;
+  padding: 0;
+}
+
+.plan-card__markdown li {
+  margin: 4px 0;
+  color: var(--text-primary);
+}
+
+.plan-card__markdown blockquote {
+  border-left: 3px solid var(--purple, #bc8cff);
+  padding-left: 12px;
+  margin: 8px 0;
+  color: var(--text-secondary);
+}
+
+.plan-card__markdown code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+.plan-card__markdown pre {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  overflow-x: auto;
+}
+
+.plan-card__markdown pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text-primary);
+}
+
+.plan-card__editor {
+  width: 100%;
+  min-height: 280px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.plan-card__toggle {
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.plan-card__toggle:hover {
+  text-decoration: underline;
+}
+
+.plan-card__actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.plan-card__btn {
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--border);
+}
+
+.plan-card__btn--secondary {
+  background: var(--bg-input);
+  color: var(--text-primary);
+}
+
+.plan-card__btn--primary {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.plan-card__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.plan-card--done {
+  padding: 10px 14px;
+}
+.plan-card__badge {
+  font-size: 13px;
+  color: var(--purple, #bc8cff);
+  font-weight: 500;
+}
+
+[data-theme='light'] .plan-card__markdown code {
+  background: #f0f3f6;
+}
+[data-theme='light'] .plan-card__markdown pre {
+  background: #f6f8fa;
+}
+[data-theme='light'] .plan-card__body--collapsed::after {
+  background: linear-gradient(transparent, #ffffff);
+}
+
+.chart-preview-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, #071019 78%, transparent);
+  backdrop-filter: blur(5px);
+}
+
+.chart-preview-dialog {
+  width: min(1440px, 96vw);
+  height: min(920px, 92vh);
+  display: grid;
+  grid-template-rows: 44px 1fr;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-primary);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.38);
+}
+
+.chart-preview-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chart-preview-toolbar button {
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.chart-preview-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #f4f0e8;
+}
+
+.chart-preview-status {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.chart-preview-status--error {
+  color: var(--error, #f85149);
+}
+
+@media (max-width: 680px) {
+  .chart-preview-backdrop {
+    padding: 8px;
+  }
+
+  .chart-preview-dialog {
+    width: 100%;
+    height: 96vh;
+  }
+}

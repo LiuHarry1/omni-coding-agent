@@ -1,0 +1,359 @@
+/* ── Reset ──────────────────────────────────── */
+*,
+*::before,
+*::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* ── Theme Variables (Dark) ───────────────── */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-primary: #0d1117;
+  --bg-secondary: #161b22;
+  --bg-tertiary: #1c2128;
+  --bg-input: #0d1117;
+  --border: #30363d;
+  --border-light: #484f58;
+  --text-primary: #e6edf3;
+  --text-secondary: #8b949e;
+  --text-muted: #6e7681;
+  --accent: #58a6ff;
+  --accent-dim: #1f6feb;
+  --green: #3fb950;
+  --green-dim: rgba(63, 185, 80, 0.15);
+  --orange: #d29922;
+  --orange-dim: rgba(210, 153, 34, 0.15);
+  --red: #f85149;
+  --purple: #bc8cff;
+  --purple-dim: rgba(188, 140, 255, 0.1);
+  --specialist: #2dd4bf;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --font-sans:
+    'Inter Variable', 'Inter', ui-sans-serif, -apple-system, BlinkMacSystemFont,
+    'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;
+}
+
+/* ── Theme Variables (Light) ──────────────── */
+[data-theme='light'] {
+  color-scheme: light;
+  --bg-primary: #ffffff;
+  --bg-secondary: #f6f8fa;
+  --bg-tertiary: #ebeef1;
+  --bg-input: #ffffff;
+  --border: #d1d9e0;
+  --border-light: #b8c0c8;
+  --text-primary: #1f2328;
+  --text-secondary: #59636e;
+  --text-muted: #656d76;
+  --accent: #0969da;
+  --accent-dim: #ddf4ff;
+  --green: #1a7f37;
+  --green-dim: rgba(26, 127, 55, 0.1);
+  --orange: #9a6700;
+  --orange-dim: rgba(154, 103, 0, 0.1);
+  --red: #d1242f;
+  --purple: #8250df;
+  --purple-dim: rgba(130, 80, 223, 0.1);
+  --specialist: #0d9488;
+}
+
+/* ── Text tiers (alpha ramp over --text-primary) ──
+   Redeclared on every [data-theme] scope: the attribute lives on .app, and
+   color-mix() must resolve against that scope's --text-primary. */
+:root,
+[data-theme] {
+  --text-tier-2: color-mix(in srgb, var(--text-primary) 74%, transparent);
+  --text-tier-3: color-mix(in srgb, var(--text-primary) 60%, transparent);
+  --text-tier-4: color-mix(in srgb, var(--text-primary) 36%, transparent);
+}
+
+/* ── Global ───────────────────────────────── */
+html,
+body {
+  height: 100%;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow: hidden;
+}
+
+/* ── App Layout ───────────────────────────── */
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+}
+
+.app-body {
+  --titlebar-height: 48px;
+  --titlebar-border: 1px solid
+    color-mix(in srgb, var(--border) 60%, transparent);
+  position: relative;
+  display: grid;
+  /* The dock's actual width drives both rows, including while dragging. */
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) auto;
+  grid-template-rows: var(--titlebar-height) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.app-body > .session-sidebar {
+  grid-area: 2 / 1;
+}
+.app-body > .workspace-ide {
+  grid-area: 1 / 3 / -1 / -1;
+}
+.panel-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 300;
+  background: rgb(6 12 22 / 30%);
+}
+.panel-scrim,
+.app-body--session-drawer > .session-sidebar:not([hidden]),
+.app-body--workspace-drawer > .workspace-ide {
+  grid-area: 2 / 1 / -1 / -1;
+}
+.app-body--session-drawer > .session-sidebar:not([hidden]),
+.app-body--workspace-drawer > .workspace-ide {
+  position: absolute;
+  inset-block: 0;
+  z-index: 301;
+  box-shadow: 0 8px 32px rgb(0 0 0 / 18%);
+}
+.app-body--session-drawer > .session-sidebar:not([hidden]) {
+  left: 0;
+  width: min(280px, 88vw);
+}
+.app-body--workspace-drawer > .workspace-ide {
+  right: 0;
+  min-width: min(380px, var(--workspace-limit));
+}
+
+.main-panel {
+  grid-area: 2 / 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container: conversation / inline-size;
+}
+
+.capabilities-gate {
+  width: min(440px, calc(100% - 48px));
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.capabilities-gate h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.3;
+}
+
+.capabilities-gate p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.capabilities-gate__mark {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--red) 50%, var(--border));
+  border-radius: 50%;
+  color: var(--red);
+  font-weight: 700;
+}
+
+.capabilities-gate__error {
+  max-width: 100%;
+  padding: 7px 10px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--bg-secondary);
+  color: var(--text-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capabilities-gate__button {
+  padding: 7px 16px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+
+.capabilities-gate__button:hover {
+  opacity: 0.9;
+}
+
+/* ── Shared keyframes ─────────────────────── */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── Shared thin scrollbars (tool cards, pre, etc.) ── */
+.thin-scrollbar,
+.tool-row-body,
+.tool-result-pre,
+.tool-args-json,
+.msg-assistant .content pre,
+.plan-card__markdown pre {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.thin-scrollbar::-webkit-scrollbar,
+.tool-row-body::-webkit-scrollbar,
+.tool-result-pre::-webkit-scrollbar,
+.tool-args-json::-webkit-scrollbar,
+.msg-assistant .content pre::-webkit-scrollbar,
+.plan-card__markdown pre::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.thin-scrollbar::-webkit-scrollbar-track,
+.tool-row-body::-webkit-scrollbar-track,
+.tool-result-pre::-webkit-scrollbar-track,
+.tool-args-json::-webkit-scrollbar-track,
+.msg-assistant .content pre::-webkit-scrollbar-track,
+.plan-card__markdown pre::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb,
+.tool-row-body::-webkit-scrollbar-thumb,
+.tool-result-pre::-webkit-scrollbar-thumb,
+.tool-args-json::-webkit-scrollbar-thumb,
+.msg-assistant .content pre::-webkit-scrollbar-thumb,
+.plan-card__markdown pre::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb:hover,
+.tool-row-body::-webkit-scrollbar-thumb:hover,
+.tool-result-pre::-webkit-scrollbar-thumb:hover,
+.tool-args-json::-webkit-scrollbar-thumb:hover,
+.msg-assistant .content pre::-webkit-scrollbar-thumb:hover,
+.plan-card__markdown pre::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+.thin-scrollbar::-webkit-scrollbar-corner,
+.tool-row-body::-webkit-scrollbar-corner,
+.tool-result-pre::-webkit-scrollbar-corner,
+.tool-args-json::-webkit-scrollbar-corner,
+.msg-assistant .content pre::-webkit-scrollbar-corner,
+.plan-card__markdown pre::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.thin-scrollbar::-webkit-scrollbar-button,
+.tool-row-body::-webkit-scrollbar-button,
+.tool-result-pre::-webkit-scrollbar-button,
+.tool-args-json::-webkit-scrollbar-button,
+.msg-assistant .content pre::-webkit-scrollbar-button,
+.plan-card__markdown pre::-webkit-scrollbar-button {
+  display: none;
+  height: 0;
+  width: 0;
+}
+
+/* ── Shared utilities ─────────────────────── */
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
+
+.spinner-sm {
+  width: 10px;
+  height: 10px;
+  border-width: 1.5px;
+}
+
+/* In-progress text: a highlight sweeps across the glyphs.
+   `--shimmer-highlight` sets the sweep colour (defaults to the text colour). */
+.shimmer-text {
+  --shimmer-base: color-mix(in srgb, currentColor 60%, transparent);
+  background-image: linear-gradient(
+    90deg,
+    var(--shimmer-base) 0%,
+    var(--shimmer-base) 25%,
+    var(--shimmer-highlight, currentColor) 60%,
+    var(--shimmer-base) 75%,
+    var(--shimmer-base) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer-sweep 2s linear infinite;
+}
+
+@keyframes shimmer-sweep {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer-text {
+    background-image: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+    animation: none;
+  }
+}
+
+.hljs {
+  background: transparent !important;
+  padding: 0 !important;
+}
+
+/* ── Responsive ───────────────────────────── */
+@media (max-width: 768px) {
+  .workspace-ide {
+    width: 100%;
+    min-width: 0;
+  }
+  .msg-user {
+    max-width: 90%;
+  }
+}

@@ -1,0 +1,563 @@
+/**
+ * Prepare a chat turn before runAgent -- processUserInput pipeline.
+ * Slash resolution, per-request registry reload, tools, mode restrictions.
+ * Attachments collected in agent loop via getAttachmentMessages.
+ */
+import { dispatchSlashCommand } from '../commands/dispatcher.js'
+import { resolvePlanSlash } from '../commands/plan.js'
+import {
+  registerSubagents,
+  getSubagentNames,
+} from '../tools/AgentTool/index.js'
+import {
+  registerSkills,
+  formatSkillListing,
+  addInvokedSkill,
+} from '../skills/index.js'
+import {
+  loadPlugins,
+  pluginErrorMessage,
+  pluginErrorSource,
+} from '../services/plugins/index.js'
+import { loadAllAgentRules, loadUserAgentRules } from '../utils/rules-loader.js'
+import type { ConcurrencyPolicyFn } from '../core/concurrency-policy.js'
+import { getPlanFilePath } from '../utils/plans.js'
+import type { ReadFileState } from '../utils/read/types.js'
+import {
+  getExecutionPlane,
+  resolveExecutionBackend,
+} from '../execution/index.js'
+import { isCloudWorkspacesEnabled } from '../execution/providers/cloud/config.js'
+import type {
+  AgentDefinition,
+  AgentOptions,
+  AnyTool,
+  IProvider,
+  Session,
+  ToolContext,
+  ToolDefinition,
+  ToolUseContext,
+  AppConfig,
+} from '../core/types.js'
+import type { ToolRegistry } from '../core/tool-registry.js'
+import type { SlashEntry } from '../commands/slashRegistry.js'
+import { extractFilePathCandidates } from './path-candidates.js'
+import { mergeMCPServers } from '../utils/settings/manager.js'
+import { noopWireEmitter, type WireEmitter } from '../core/wire-emitter.js'
+import type { TurnProfiler } from '../utils/startupProfiler.js'
+import { getMCPManagerForServers } from '../services/mcp/lifecycle.js'
+import { renderSessionInstructions } from '../services/session-instructions.js'
+import {
+  isMcpPromptSlash,
+  resolveMcpPromptSlash,
+} from '../services/mcp/prompts.js'
+import {
+  createFilesystemPermissionContext,
+  settingsPermissionOpts,
+} from '../utils/permissions/filesystem.js'
+import { resolveAutoMemoryConfig } from '../utils/settings/manager.js'
+import {
+  buildMemorySystemAppend,
+  describeMemoryBinding,
+  resolveMemoryBinding,
+  type MemoryBinding,
+} from '../services/auto-memory/index.js'
+import { findPrimaryAgent } from '../tools/AgentTool/mergeAgents.js'
+import { createTurnToolPool } from '../tools/assembleToolPool.js'
+import { isBrowserEnabledForMainThread } from '../browser/enablement.js'
+import { warmExtensionRelay } from '../browser/manager.js'
+import { profileSpan } from '../utils/startupProfiler.js'
+import { loadSlashRegistry } from '../commands/slashRegistry.js'
+import type { DirectiveRuntime } from '../commands/promptExpansion.js'
+import {
+  cloudSandboxSeesSessionFiles,
+  filterCloudMCPServers,
+  type WorkspaceContext,
+} from '../services/cloud-workspaces/turn-scope.js'
+import { setToolResultsHostOnly } from '../services/tool-storage/index.js'
+import { cachedPromptSection } from '../prompts/section-cache.js'
+
+export type ForkSkillSlashResult = {
+  kind: 'run'
+  mode: 'fork'
+  text: string
+  entry: Extract<SlashEntry, { kind: 'skill' }>
+}
+
+export interface SlashResolution {
+  effectiveMessage: string
+  immediateReply: string | null
+  forkSkill: ForkSkillSlashResult | null
+  /** Set when the user ran `/compact [instructions]`; handled by the chat route. */
+  manualCompact: { instructions: string } | null
+  /** Set when the user ran `/summary`; force session-memory extract. */
+  forceSummary: boolean
+  modeChanged?: boolean
+}
+
+export interface ResolveSlashCommandOptions {
+  preloaded?: { entries: SlashEntry[] }
+  extensionCwd?: string
+  directiveRuntime?: DirectiveRuntime
+}
+
+export async function resolveSlashCommand(
+  message: string,
+  cwd: string,
+  session?: Session,
+  options: ResolveSlashCommandOptions = {},
+): Promise<SlashResolution> {
+  if (session) {
+    const planSlash = resolvePlanSlash(message, session, cwd)
+    if (planSlash.handled) {
+      return {
+        effectiveMessage: planSlash.effectiveMessage ?? message,
+        immediateReply: planSlash.immediateReply ?? null,
+        forkSkill: null,
+        manualCompact: null,
+        forceSummary: false,
+        modeChanged: planSlash.modeChanged,
+      }
+    }
+  }
+
+  const slashResult = await dispatchSlashCommand(
+    message,
+    {
+      cwd,
+      extensionCwd: options.extensionCwd,
+      directiveRuntime: options.directiveRuntime,
+    },
+    options.preloaded,
+  )
+  let effectiveMessage = message
+  let immediateReply: string | null = null
+  let forkSkill: SlashResolution['forkSkill'] = null
+  let manualCompact: SlashResolution['manualCompact'] = null
+  let forceSummary = false
+
+  if (slashResult.kind === 'reply') {
+    immediateReply = slashResult.text
+  } else if (slashResult.kind === 'compact') {
+    manualCompact = { instructions: slashResult.instructions }
+  } else if (slashResult.kind === 'summary') {
+    forceSummary = true
+  } else if (slashResult.kind === 'unknown') {
+    immediateReply = `Unknown slash command: /${slashResult.name}\n\nTry /help to see all available commands.`
+  } else if (slashResult.kind === 'run' && slashResult.mode === 'inline') {
+    effectiveMessage = slashResult.text
+    if (session && slashResult.entry.kind === 'skill') {
+      const def = slashResult.entry.def
+      addInvokedSkill(
+        session,
+        def.name,
+        def.filePath ?? def.baseDir ?? def.name,
+        slashResult.text,
+      )
+    }
+    console.log(
+      `[server] expanded /${slashResult.entry.name} (${slashResult.entry.kind}) -> ${effectiveMessage.length} char prompt`,
+    )
+  } else if (
+    slashResult.kind === 'run' &&
+    slashResult.mode === 'fork' &&
+    slashResult.entry.kind === 'skill'
+  ) {
+    forkSkill = slashResult as ForkSkillSlashResult
+  }
+
+  return {
+    effectiveMessage,
+    immediateReply,
+    forkSkill,
+    manualCompact,
+    forceSummary,
+  }
+}
+
+export interface PreparedChatTurn {
+  effectiveMessage: string
+  immediateReply: string | null
+  forkSkill: SlashResolution['forkSkill']
+  manualCompact: SlashResolution['manualCompact']
+  forceSummary: boolean
+  tools: Record<string, AnyTool>
+  deferredToolPool?: Record<string, AnyTool>
+  refreshTools: AgentOptions['refreshTools']
+  /** Per-turn dynamic defs first, then the registry. */
+  getToolDefinition: (name: string) => ToolDefinition | undefined
+  projectRules: string
+  /** Resolved once per turn; prompt / roots / prefetch / extract all consume this. */
+  memoryBinding: MemoryBinding
+  /** Standalone memory guide (private primary). Empty when it rides in projectRules. */
+  memoryPromptSegment: string
+  toolUseContext: ToolUseContext
+  subagentNames: Set<string>
+  concurrencyPolicy: ConcurrencyPolicyFn
+  permissionMode: Session['permissionMode']['mode']
+  /** Resolved primary profile for this turn, if any. */
+  mainThreadProfile: AgentDefinition | null
+  planFilePath: string
+  modeChanged?: boolean
+  toolContext: ToolContext
+}
+
+export interface PrepareChatTurnInput {
+  message: string
+  workspace: WorkspaceContext
+  session: Session
+  registry: ToolRegistry
+  config: AppConfig
+  provider: IProvider
+  models?: ToolContext['models']
+  eventBus: ToolContext['eventBus']
+  middleware: ToolContext['middleware']
+  runAgent: NonNullable<ToolContext['runAgent']>
+  wire?: WireEmitter
+  turnProfiler?: TurnProfiler
+}
+
+export async function prepareChatTurn(
+  input: PrepareChatTurnInput,
+): Promise<PreparedChatTurn> {
+  const {
+    message,
+    workspace,
+    session,
+    registry,
+    config,
+    provider,
+    models,
+    eventBus,
+    middleware,
+    runAgent,
+    wire = noopWireEmitter,
+    turnProfiler,
+  } = input
+
+  const { cwd, cloudWorkspaceId, remote, extensionCwd } = workspace
+  const cloudSession = cloudWorkspaceId !== null
+  setToolResultsHostOnly(
+    session.id,
+    remote && !cloudSandboxSeesSessionFiles(session.workspace, session.id),
+  )
+  if (isCloudWorkspacesEnabled() && !cloudSession) {
+    throw new Error(
+      'This chat is not bound to a cloud workspace. Start a new chat in a workspace.',
+    )
+  }
+
+  // Resolve once before any slash/Skill expansion. Remote failure must never
+  // make directives fall back to control-plane shell or filesystem access.
+  let execution
+  try {
+    const runtimeHandle = session.workspace ?? {
+      environmentId: 'local',
+      cwd,
+    }
+    const runtimeCache = getExecutionPlane().runtimes.get(runtimeHandle)
+      ? 'hot'
+      : 'cold'
+    wire.turnState('preparing', 'execution.resolve', 'Preparing environment')
+    execution = await profileSpan('turn_execution_backend', () =>
+      resolveExecutionBackend(session, config.lspServers),
+    )
+    turnProfiler?.checkpoint('execution_ready', {
+      workspace: remote ? 'remote' : 'local',
+      runtime_cache: runtimeCache,
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.warn(`[server] execution backend resolve failed:`, msg)
+    if (remote) {
+      throw new Error(
+        `Remote execution backend unavailable (${session.workspace?.environmentId}): ${msg}. ` +
+          `Shell/file tools cannot fall back to the local machine.`,
+        { cause: err },
+      )
+    }
+    wire.turnState(
+      'preparing',
+      'execution.degraded',
+      'Worker unavailable; using local execution fallback',
+    )
+    console.warn(
+      `[server] local Worker unavailable; execution is degraded for session ${session.id}`,
+    )
+    execution = undefined
+  }
+  const directiveRuntime = remote ? execution : undefined
+
+  // User and plugin skills stay at their baseDir under the mounted `.ai-agent`.
+  // The sandbox sees that path; nothing is copied to /tmp.
+  const preloadedSlash =
+    cloudSession && message.trimStart().startsWith('/')
+      ? await loadSlashRegistry(extensionCwd)
+      : undefined
+  // `/mcp__server__prompt` comes from a live server, so it waits for MCP.
+  const mcpPromptLine = isMcpPromptSlash(message)
+  const slash: SlashResolution = mcpPromptLine
+    ? {
+        effectiveMessage: message,
+        immediateReply: null,
+        forkSkill: null,
+        manualCompact: null,
+        forceSummary: false,
+      }
+    : await resolveSlashCommand(message, cwd, session, {
+        preloaded: preloadedSlash,
+        extensionCwd,
+        directiveRuntime,
+      })
+
+  // Plugins/skills/MCP load from a local tree. Remote sessions still use the
+  // Control Plane machine's default workspace for that — tools use remote cwd.
+  // Cloud sessions use only the request-scoped tenant home.
+  wire.turnState('preparing', 'extensions.load', 'Loading extensions')
+  const plugins = await loadPlugins(extensionCwd)
+  if (plugins.plugins.length > 0) {
+    console.log(
+      `[server] plugins=[${plugins.plugins.map(p => p.name).join(', ')}] ` +
+        `(+${plugins.agentFiles.length} agents, ${plugins.skills.length} skills, ` +
+        `${Object.keys(plugins.mcpServers).length} mcp)`,
+    )
+  }
+  for (const e of plugins.errors) {
+    console.warn(`[plugins] ${pluginErrorSource(e)}: ${pluginErrorMessage(e)}`)
+  }
+  const { activeAgents } = await registerSubagents(
+    registry,
+    extensionCwd,
+    plugins.agentFiles,
+  )
+  const candidateFiles = extractFilePathCandidates(slash.effectiveMessage)
+  const { activeSkills, allSkills } = await registerSkills(
+    registry,
+    extensionCwd,
+    activeAgents,
+    {
+      candidateFiles,
+      pluginSkills: preloadedSlash ? undefined : plugins.skills,
+      preloadedSkills: preloadedSlash?.skills,
+      filterCwd: cloudSession ? cwd : undefined,
+    },
+  )
+  const conditionalHidden = allSkills.length - activeSkills.length
+  turnProfiler?.checkpoint('extensions_ready', {
+    agents: activeAgents.length,
+    skills: activeSkills.length,
+  })
+  console.log(
+    `[server] cwd=${cwd}${remote ? ` remote=${session.workspace?.environmentId}` : ''}  agents=[${activeAgents.map(a => a.agentType).join(', ')}]  skills=[${activeSkills.map(s => s.name).join(', ')}]${conditionalHidden > 0 ? `  (+${conditionalHidden} conditional hidden)` : ''}`,
+  )
+
+  let mcpServers = mergeMCPServers(
+    {
+      ...plugins.mcpServers,
+      ...(cloudSession ? (session.injectedMcpServers ?? {}) : {}),
+    },
+    config.mcpServers,
+  )
+  if (cloudSession) {
+    const filtered = filterCloudMCPServers(mcpServers)
+    mcpServers = filtered.servers
+    if (filtered.dropped.length > 0) {
+      console.warn(
+        `[mcp] cloud turn skipped non-HTTP servers: ${filtered.dropped.join(', ')}`,
+      )
+    }
+  }
+  wire.turnState('preparing', 'mcp.connect', 'Connecting integrations')
+  const mcpManager = await getMCPManagerForServers(extensionCwd, mcpServers)
+  turnProfiler?.checkpoint('mcp_ready', {
+    configured: Object.keys(mcpServers).length,
+    connected: mcpManager.connectedCount,
+  })
+  if (mcpPromptLine) {
+    const prompt = await resolveMcpPromptSlash(message, mcpManager)
+    if (prompt && 'text' in prompt) {
+      slash.effectiveMessage = prompt.text
+      console.log(
+        `[server] expanded ${message.split(/\s/, 1)[0]} (mcp prompt) -> ${prompt.text.length} char prompt`,
+      )
+    } else if (prompt) {
+      slash.immediateReply = prompt.error
+    }
+  }
+  const projectRulesRaw = cloudSession
+    ? [
+        loadUserAgentRules(),
+        renderSessionInstructions(session.injectedInstructions),
+      ]
+        .filter(s => s.trim())
+        .join('\n\n')
+    : remote
+      ? ''
+      : loadAllAgentRules(cwd)
+  const autoMemory = resolveAutoMemoryConfig(config)
+  const earlyProfile = findPrimaryAgent(activeAgents, session.agentType)
+  const memoryBinding = resolveMemoryBinding({
+    cwd: extensionCwd,
+    config: autoMemory,
+    profile: earlyProfile,
+    agents: activeAgents,
+    queryText: slash.effectiveMessage,
+    remote: remote && !cloudSession,
+  })
+  // The memory index changes with every memory write; it is refreshed when
+  // the conversation is summarized instead of every turn.
+  const memoryGuide = cachedPromptSection(
+    session.id,
+    `memory:${JSON.stringify(memoryBinding.prompt)}`,
+    () => buildMemorySystemAppend(memoryBinding),
+  )
+  const projectRules =
+    memoryBinding.prompt.placement === 'project-rules'
+      ? [projectRulesRaw, memoryGuide].filter(s => s.trim()).join('\n\n')
+      : projectRulesRaw
+  const memoryPromptSegment =
+    memoryBinding.prompt.placement === 'standalone' ? memoryGuide : ''
+  console.log(`[server] ${describeMemoryBinding(memoryBinding)}`)
+  const toolEnablement = {
+    disabledTools: [
+      ...(config.disabledTools ?? []),
+      // PowerShell is host-local; remote SSH always uses bash.
+      ...(remote ? ['powershell'] : []),
+    ],
+  }
+
+  const permOpts = settingsPermissionOpts(config.permissions)
+
+  const toolContext: ToolContext = {
+    eventBus,
+    wire: noopWireEmitter,
+    middleware,
+    runAgent,
+    registry,
+    toolEnablement,
+    provider,
+    models,
+    compaction: config.compaction,
+    sessionMemory: config.sessionMemory,
+    autoMemory,
+    lspServers: config.lspServers,
+    sessionId: session.id,
+    session,
+    cwd,
+    // Tool inputs resolve against the remote cwd with host path semantics, so
+    // the root must too or every remote path lands outside it. SSH keeps the
+    // host extension dir (skills, agent memory) as an extra working directory.
+    permissionContext: createFilesystemPermissionContext(cwd, {
+      extraReadRoots:
+        memoryBinding.roots.read.length > 0
+          ? memoryBinding.roots.read
+          : undefined,
+      extraWriteRoots:
+        memoryBinding.roots.write.length > 0
+          ? memoryBinding.roots.write
+          : undefined,
+      ...permOpts,
+      additionalWorkingDirectories: [
+        ...(permOpts.additionalWorkingDirectories ?? []),
+        ...(session.additionalWorkingDirectories ?? []),
+        ...(remote && !cloudSession ? [extensionCwd] : []),
+      ],
+    }),
+    execution,
+  }
+
+  const pool = createTurnToolPool(
+    {
+      registry,
+      cwd,
+      session,
+      toolContext,
+      activeAgents,
+      toolEnablement,
+      browserConfig: config.browser,
+    },
+    mcpManager,
+  )
+
+  if (
+    isBrowserEnabledForMainThread(
+      pool.mainThreadProfile?.agentType ?? session.agentType,
+      config.browser,
+    ) &&
+    (config.browser?.mode === 'extension' || config.browser?.mode === 'auto')
+  ) {
+    warmExtensionRelay(cwd)
+  }
+
+  const reminderParts: string[] = []
+  const previewEnvironmentId =
+    remote && session.workspace ? session.workspace.environmentId : null
+  const previewQuery = previewEnvironmentId
+    ? `environmentId=${encodeURIComponent(previewEnvironmentId)}&`
+    : ''
+  // The user views this chat in a browser that may not share our filesystem,
+  // so file:// links and bare paths are dead ends.
+  reminderParts.push(
+    (cloudSession && previewEnvironmentId
+      ? `This turn runs in cloud environment \`${previewEnvironmentId}\`. `
+      : '') +
+      'To show the user an HTML, image, or PDF file from this workspace, never give a `file://` URL or a bare path; use this same-origin URL form: ' +
+      `\`/workspace/preview?${previewQuery}path={encodeURIComponent(absolutePath)}\`. ` +
+      'Return HTML and PDF as a Markdown link and images as Markdown image syntax (`![alt](URL)`) so they render inline.' +
+      (cloudSession
+        ? ' Generate a PNG only when the user explicitly requests one; interactive HTML preview does not require Chrome or Playwright.'
+        : ''),
+  )
+  if (activeSkills.length > 0) {
+    reminderParts.push(
+      `The following skills are available for use with the Skill tool:\n\n${formatSkillListing(activeSkills)}`,
+    )
+  }
+  console.log(
+    `[server] mode=${session.permissionMode.mode}${pool.mainThreadProfile ? ` agentType=${pool.mainThreadProfile.agentType}` : ''} tools: ${Object.keys(pool.tools).length} active, ${pool.deferredDefs.length} deferred${session.discoveredTools?.size ? `, ${session.discoveredTools.size} previously discovered` : ''}`,
+  )
+
+  if (!session.readFileState) {
+    session.readFileState = new Map()
+  }
+  const readFileState = session.readFileState as ReadFileState
+
+  const toolUseContext: ToolUseContext = {
+    cwd,
+    session,
+    readFileState,
+    lspServers: config.lspServers,
+    options: { tools: pool.tools },
+    skillListingContent:
+      reminderParts.length > 0 ? reminderParts.join('\n\n') : undefined,
+    deferredToolNames: pool.deferredDefs.map(d => d.name),
+    agentDefinitions: { activeAgents },
+    conditionalRulesEnabled:
+      !remote && pool.mainThreadProfile?.omitProjectRules !== true,
+  }
+
+  const planFilePath = getPlanFilePath(session, cwd)
+
+  return {
+    effectiveMessage: slash.effectiveMessage,
+    immediateReply: slash.immediateReply,
+    forkSkill: slash.forkSkill,
+    manualCompact: slash.manualCompact,
+    forceSummary: slash.forceSummary,
+    tools: pool.tools,
+    deferredToolPool: pool.deferredToolPool,
+    refreshTools: pool.refreshTools,
+    getToolDefinition: pool.getToolDefinition,
+    projectRules,
+    memoryBinding,
+    memoryPromptSegment,
+    toolUseContext,
+    subagentNames: getSubagentNames(registry),
+    concurrencyPolicy: pool.concurrencyPolicy,
+    permissionMode: session.permissionMode.mode,
+    mainThreadProfile: pool.mainThreadProfile,
+    planFilePath,
+    modeChanged: slash.modeChanged,
+    toolContext,
+  }
+}

@@ -1,0 +1,286 @@
+.session-sidebar:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  width: var(--sidebar-width);
+  flex-shrink: 0;
+  padding: 10px 12px 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+.session-sidebar .new-chat-btn {
+  flex-shrink: 0;
+  justify-content: flex-start;
+  gap: 9px;
+  height: 36px;
+  font-size: 13px;
+  background: var(--bg-tertiary);
+  border-color: transparent;
+}
+.session-sidebar .new-chat-btn small {
+  min-width: 0;
+  flex: 1;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 400;
+}
+.session-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-block: 6px 10px;
+  padding: 0 10px;
+  min-height: 34px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text-secondary);
+}
+.session-search:hover {
+  background: var(--bg-tertiary);
+}
+.session-search:focus-within {
+  border-color: var(--accent);
+  background: var(--bg-primary);
+}
+.session-search input {
+  min-width: 0;
+  flex: 1;
+  background: none;
+  outline: none;
+  border: 0;
+  font: 13px var(--font-sans);
+  color: var(--text-primary);
+}
+.session-search input::placeholder {
+  color: var(--text-secondary);
+}
+.session-list {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  margin-inline: -6px;
+  padding: 0 6px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.session-projects-heading,
+.session-project-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.session-projects-heading {
+  margin: 0 0 4px 8px;
+  gap: 3px;
+}
+.session-projects-heading h2 {
+  font: 550 12px var(--font-sans);
+  color: var(--text-secondary);
+}
+.session-list section + section {
+  margin-top: 3px;
+}
+.session-list section + .session-other {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.session-project-head {
+  border-radius: 7px;
+}
+.session-project-head:hover,
+.session-project-head:focus-within {
+  background: var(--bg-tertiary);
+}
+.session-group {
+  display: flex;
+  align-items: center;
+  min-height: 33px;
+  min-width: 0;
+  gap: 6px;
+  padding: 0 4px;
+  font: 500 13px var(--font-sans);
+  color: var(--text-primary);
+}
+.session-group,
+.session-more,
+.session-pick {
+  cursor: pointer;
+  width: 100%;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  text-align: left;
+}
+.session-group:disabled,
+.session-more:disabled {
+  cursor: default;
+}
+.session-group svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.session-group svg:nth-child(2) {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  fill: none;
+}
+.session-project-head.is-current .session-group {
+  font-weight: 650;
+}
+.session-project-head.is-current .session-group svg:nth-child(2) {
+  color: var(--accent);
+}
+.session-project-head .project-chat {
+  flex: none;
+  padding: 4px;
+  color: var(--text-secondary);
+}
+.session-project-head .project-chat:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-primary);
+}
+@media (hover: hover) and (pointer: fine) {
+  .session-project-head:not(:hover, :focus-within) > .icon-btn {
+    width: 0;
+    padding: 0;
+    border-width: 0;
+    opacity: 0;
+    overflow: hidden;
+  }
+}
+.session-group small {
+  margin-left: auto;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.session-project-history {
+  margin: 0 0 5px 29px;
+  padding-left: 5px;
+  border-left: 1px solid var(--border);
+}
+.session-more {
+  padding: 6px 8px;
+  color: var(--text-secondary);
+  font: 12px/1.5 var(--font-sans);
+}
+.session-more:not(:disabled):hover,
+.session-row:hover .session-pick {
+  background: var(--bg-tertiary);
+}
+.session-row {
+  position: relative;
+}
+.session-pick {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 6px;
+  padding: 6px 8px;
+  font: 12.5px/1.5 var(--font-sans);
+  color: var(--text-tier-2);
+}
+.session-pick time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.session-row:is(:hover, :focus-within)
+  .session-pick:has(+ .session-delete)
+  time {
+  visibility: hidden;
+}
+.session-row .session-pick[aria-current] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-weight: 550;
+}
+.session-pick span,
+.session-pick small,
+.session-group span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-pick small {
+  grid-column: 1 / -1;
+  color: var(--text-secondary);
+}
+.session-delete {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  padding: 4px;
+}
+.session-row:is(:hover, :focus-within) .session-delete {
+  opacity: 1;
+  pointer-events: auto;
+}
+.session-delete:hover {
+  color: var(--red);
+}
+.session-list p {
+  padding: 12px 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.session-list p button {
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  color: var(--accent);
+}
+.session-sidebar .app-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  padding-block: 10px;
+  border-top: 1px solid var(--border);
+}
+.session-sidebar .ai-extensions-trigger {
+  gap: 9px;
+  font-size: 13px;
+}
+.session-sidebar .account-menu {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.session-sidebar .account-trigger {
+  max-width: 100%;
+  width: 100%;
+  height: 36px;
+  padding-left: 7px;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-primary);
+}
+.session-sidebar .account-caret {
+  margin-left: auto;
+}
+.session-sidebar .account-dropdown {
+  top: auto;
+  left: 0;
+  bottom: calc(100% + 6px);
+  width: 100%;
+}
+.session-sidebar:focus,
+#workspace-panel:focus {
+  outline: none;
+}

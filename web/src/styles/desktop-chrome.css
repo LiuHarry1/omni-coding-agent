@@ -1,0 +1,133 @@
+/* Electron owns the caption buttons. Only the top strip moves the window. */
+.desktop-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  flex: none;
+  height: max(32px, calc(env(titlebar-area-height, 0px) + 1px));
+  padding-inline: 11px max(0px, 100vw - env(titlebar-area-width, 100vw));
+  background: var(--bg-secondary);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  user-select: none;
+  -webkit-app-region: drag;
+}
+html.desktop-darwin:not(.desktop-fullscreen) .desktop-titlebar {
+  padding-left: 84px;
+}
+
+/* Both panel headers share the same baseline, including during resizing. */
+.app-body--desktop {
+  --titlebar-height: 38px;
+}
+.app-body--desktop .header,
+.app-body--desktop .workspace-ide-header {
+  background: var(--bg-primary);
+  border-bottom: var(--titlebar-border);
+  user-select: none;
+}
+.app-body--desktop .header {
+  padding-right: 6px;
+  gap: 4px;
+  justify-content: flex-start;
+}
+.app-body--desktop .header-brand {
+  padding-inline: 8px 6px;
+  gap: 0;
+  justify-content: flex-start;
+}
+.desktop-history {
+  display: flex;
+  margin-left: auto;
+}
+.desktop-history button:last-child svg {
+  transform: rotate(180deg);
+}
+.app-body--desktop :is(.header, .workspace-ide-header) .icon-btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  border-radius: 5px;
+  color: var(--text-secondary);
+}
+.app-body--desktop .icon-btn.workspace-toggle.active {
+  border-color: transparent;
+  background: none;
+}
+.app-body--desktop
+  :is(.header, .workspace-ide-header)
+  .icon-btn:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+  border-color: transparent;
+  color: var(--text-primary);
+}
+.app-body--desktop .header-title,
+.app-body--desktop .ws-view-tab.active {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+.app-body--desktop .header-title,
+.app-body--desktop .ws-view-tab {
+  height: 25px;
+  padding-inline: 8px;
+  border-radius: 5px;
+  font: 500 12px/25px var(--font-sans);
+}
+.app-body--desktop .header-title {
+  flex: 0 1 auto;
+  max-width: 360px;
+}
+.app-body--desktop .header-right {
+  flex: none;
+  margin-left: auto;
+}
+.app-body--desktop .workspace-chip {
+  height: 26px;
+  padding-inline: 6px;
+  max-width: min(18vw, 160px);
+}
+.app-body--desktop .workspace-ide-header {
+  height: var(--titlebar-height);
+  grid-template-rows: 1fr;
+}
+.app-body--desktop .ws-view-switcher {
+  grid-area: 1 / 1;
+  align-items: center;
+  padding-inline: 6px;
+  gap: 2px;
+}
+.app-body--desktop .ws-view-tab {
+  flex: 0 0 auto;
+  gap: 4px;
+}
+.app-body--desktop .ws-view-tab:hover:not(.active) {
+  background: var(--bg-secondary);
+}
+.app-body--desktop .workspace-ide-actions {
+  gap: 0;
+  padding-right: 5px;
+}
+@container workspace (max-width: 300px) {
+  .app-body--desktop .ws-view-tab {
+    padding-inline: 5px;
+  }
+  .app-body--desktop .ws-view-badge {
+    max-width: 28px;
+    overflow: hidden;
+    padding: 0 2px;
+  }
+}
+@media (max-width: 768px) {
+  .app-body--desktop .header .workspace-quick-switcher {
+    top: 74px;
+  }
+}
+@media (max-width: 610px) {
+  .app-body--desktop .header .account-dropdown {
+    top: 74px;
+  }
+}

@@ -1,0 +1,488 @@
+/* ── Workspace IDE shell + resize handle ─────────────────────────────── */
+
+.workspace-ide {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  container: workspace / inline-size;
+  min-width: 248px;
+  max-width: var(--workspace-limit);
+  background: var(--bg-secondary);
+  border-left: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.workspace-ide-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: var(--titlebar-height) 40px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.workspace-ide-title {
+  grid-area: 1 / 1 / 2 / -1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-inline-start: 14px;
+  border-bottom: var(--titlebar-border);
+  font: 600 13px var(--font-sans);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+.workspace-ide-actions {
+  grid-area: 1 / 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 8px;
+  -webkit-app-region: no-drag;
+}
+
+.workspace-ide-header .icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+
+.workspace-more {
+  position: relative;
+}
+.workspace-more [aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--bg-tertiary);
+}
+.workspace-file-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 60;
+  width: 184px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+}
+.workspace-file-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 6px;
+  font: 13px var(--font-sans);
+  background: none;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.workspace-file-menu button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.workspace-file-menu button:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+}
+
+.workspace-ide-actions .icon-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.workspace-ide-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Mirror setTreeWidth between drags, including after a window resize. */
+.workspace-ide-side {
+  flex-shrink: 0;
+  min-width: 120px;
+  max-width: min(48%, calc(100% - 200px));
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-secondary);
+}
+
+.workspace-ide-tree {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+/* Tree-only mode (no files open): side spans the whole IDE panel so the
+   user gets full width to browse instead of half a panel + a giant empty
+   editor placeholder. */
+.workspace-ide-body.tree-only .workspace-ide-side {
+  width: 100%;
+  max-width: none;
+  border-right: none;
+}
+
+.workspace-ide-editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+
+/* Only the docked panel uses the workspace limit and outer splitter. */
+.app-body--workspace-drawer .workspace-ide-resize {
+  display: none;
+}
+
+/* ── Resize handle (left edge) ──────────────────────────────────────── */
+.workspace-ide-resize {
+  -webkit-app-region: no-drag;
+  position: absolute;
+  top: 0;
+  left: -3px; /* center 6px hit area over the 1px border */
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 50;
+  background: transparent;
+  transition: background 0.12s;
+}
+.workspace-ide-resize:hover,
+.workspace-ide-resize:active {
+  background: var(--accent);
+}
+
+/* ── Split handle (between file tree and editor) ────────────────────── */
+.workspace-ide-split-resize {
+  flex-shrink: 0;
+  width: 6px;
+  margin: 0 -3px;
+  cursor: col-resize;
+  z-index: 10;
+  background: transparent;
+  transition: background 0.12s;
+}
+.workspace-ide-split-resize:hover,
+.workspace-ide-split-resize:active {
+  background: var(--accent);
+}
+
+/* While dragging, lock cursor + suppress text selection page-wide so the
+   chat side doesn't fight us by trying to select text. */
+body.is-resizing-ide,
+body.is-resizing-ide * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+/* ── Workspace toggle button (in chat header) ───────────────────────── */
+.icon-btn.workspace-toggle.active {
+  color: var(--accent);
+  background: var(--bg-tertiary);
+  border-color: var(--border);
+}
+
+/* ── View switcher (Files / Changes) ─────────────────────────────── */
+.ws-view-switcher {
+  grid-area: 2 / 1 / 3 / -1;
+  display: flex;
+  min-width: 0;
+  padding-inline: 8px;
+}
+.ws-view-tab {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text-secondary);
+  font: 560 12px var(--font-sans);
+  padding: 0 6px;
+  height: 40px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.ws-view-tab:hover {
+  color: var(--text-primary);
+}
+.ws-view-tab.active {
+  color: var(--text-primary);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.ws-view-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  padding: 0 5px;
+  height: 14px;
+  font-size: 10px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ── Changes panel ───────────────────────────────────────────────── */
+.changes-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  font-size: 12px;
+}
+.changes-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  color: var(--text-secondary, #8b949e);
+  border-bottom: 1px solid var(--border);
+}
+.changes-panel-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+.changes-panel-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+.changes-group {
+  padding: 2px 0;
+}
+.changes-group-dir {
+  padding: 4px 10px 2px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-tertiary, #6e7681);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.change-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  padding: 4px 10px;
+  color: var(--text-primary, #c9d1d9);
+  font-size: 12px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  cursor: pointer;
+  border-radius: 0;
+}
+.change-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+.change-row.active {
+  background: rgba(88, 166, 255, 0.14);
+  color: var(--text-primary, #e6edf3);
+}
+[data-theme='light'] .change-row:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+[data-theme='light'] .change-row.active {
+  background: rgba(9, 105, 218, 0.1);
+}
+.change-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  font-weight: 700;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.change-status--modified {
+  color: #d29922;
+}
+.change-status--added {
+  color: #3fb950;
+}
+.change-status--deleted {
+  color: #f85149;
+}
+.change-status--untracked {
+  color: #58a6ff;
+}
+.change-status--renamed {
+  color: #a371f7;
+}
+.change-name {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.change-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--text-tertiary, #6e7681);
+  flex-shrink: 0;
+}
+.change-ins {
+  color: #3fb950;
+}
+.change-del {
+  color: #f85149;
+}
+.change-binary {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-tertiary, #6e7681);
+}
+.changes-panel-foot {
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-tertiary, #6e7681);
+  background: var(--bg-secondary);
+  flex-shrink: 0;
+}
+.changes-foot-sep {
+  opacity: 0.6;
+}
+.changes-foot-ins {
+  color: #3fb950;
+  font-family: var(--font-mono, monospace);
+}
+.changes-foot-del {
+  color: #f85149;
+  font-family: var(--font-mono, monospace);
+}
+
+.changes-panel-msg {
+  padding: 16px 14px;
+  font-size: 12px;
+  color: var(--text-secondary, #8b949e);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.changes-panel-msg--error {
+  color: #f85149;
+}
+.changes-panel-empty-title {
+  color: var(--text-primary, #c9d1d9);
+  font-weight: 600;
+}
+.changes-panel-empty-hint {
+  font-size: 11px;
+  line-height: 1.5;
+}
+.link-btn {
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 0;
+  font-size: inherit;
+  align-self: flex-start;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+/* ── Diff view (editor right side) ───────────────────────────────── */
+.diff-view-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.diff-view-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+  flex-shrink: 0;
+}
+.diff-view-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.diff-view-status[data-status='modified'] {
+  color: #d29922;
+}
+.diff-view-status[data-status='added'] {
+  color: #3fb950;
+}
+.diff-view-status[data-status='deleted'] {
+  color: #f85149;
+}
+.diff-view-status[data-status='untracked'] {
+  color: #58a6ff;
+}
+.diff-view-status[data-status='renamed'] {
+  color: #a371f7;
+}
+.diff-view-name {
+  font-weight: 600;
+}
+.diff-view-path {
+  color: var(--text-tertiary, #6e7681);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.diff-view-spacer {
+  flex: 1;
+}
+.diff-view-ins {
+  color: #3fb950;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+}
+.diff-view-del {
+  color: #f85149;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+}
+.diff-view-warn {
+  color: #d29922;
+  font-size: 11px;
+}
+.diff-view-body {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+
+/* Diff tab differentiation in editor tab strip. */
+.editor-tab--diff .editor-tab-kind {
+  margin-right: 4px;
+  font-weight: 700;
+  color: var(--accent);
+}

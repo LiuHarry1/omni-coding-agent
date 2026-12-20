@@ -1,0 +1,248 @@
+/* Browser automation card (browser_* tools) */
+
+.browser-body {
+  margin: 4px 0 6px 18px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border-left: 2px solid var(--border);
+  border-radius: 0 4px 4px 0;
+}
+
+.browser-console-badge {
+  font-size: 11px;
+  color: var(--red);
+}
+
+.browser-error {
+  padding: 8px;
+  background: var(--bg-tertiary);
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.browser-page-state {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: var(--text-muted, #9aa0a6);
+  font-family: var(--font-mono);
+}
+
+.browser-page-state-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* ── Screenshot ──────────────────────────── */
+.browser-shot {
+  margin-bottom: 8px;
+}
+.browser-shot img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+  object-position: top left;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  /* Pages are overwhelmingly light; a white shot on a dark card needs an edge. */
+  background: #fff;
+}
+.browser-shot-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 12px 0;
+}
+
+/* ── Console entries ─────────────────────── */
+.browser-console {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  max-height: 200px;
+  overflow: auto;
+}
+.browser-console li {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--border);
+}
+.browser-console li:last-child {
+  border-bottom: 0;
+}
+.browser-console-level {
+  flex: 0 0 auto;
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  padding-top: 1px;
+  color: var(--text-muted);
+}
+.browser-console-error .browser-console-level {
+  color: var(--red);
+}
+.browser-console-warn .browser-console-level {
+  color: var(--orange);
+}
+.browser-console-text {
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── Network ─────────────────────────────── */
+.browser-network {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  max-height: 220px;
+  overflow: auto;
+}
+.browser-network li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--border);
+}
+.browser-network li:last-child {
+  border-bottom: 0;
+}
+.browser-net-status {
+  flex: 0 0 auto;
+  min-width: 28px;
+  text-align: right;
+  color: var(--text-muted);
+}
+.browser-net-ok .browser-net-status {
+  color: var(--green);
+}
+.browser-net-bad .browser-net-status,
+.browser-net-failed .browser-net-status {
+  color: var(--red);
+}
+.browser-net-pending .browser-net-status {
+  color: var(--orange);
+}
+.browser-net-method {
+  flex: 0 0 auto;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.browser-net-url {
+  flex: 1 1 auto;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+.browser-net-note {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+.browser-net-failed .browser-net-note {
+  color: var(--red);
+}
+
+/* ── Evaluate result ─────────────────────── */
+.browser-value {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 200px;
+  overflow: auto;
+  margin: 0 0 8px;
+}
+
+/* ── Tabs ────────────────────────────────── */
+.browser-tabs {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+.browser-tabs li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 0;
+}
+.browser-tabs li.is-current .browser-tab-title {
+  color: var(--accent);
+  font-weight: 600;
+}
+.browser-tab-title {
+  color: var(--text-primary);
+}
+.browser-tab-url {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--green);
+  word-break: break-all;
+}
+
+[data-theme='light'] .browser-body {
+  background: rgba(0, 0, 0, 0.025);
+  border-left-color: var(--border);
+}
+[data-theme='light'] .browser-tab-url {
+  color: var(--green);
+}
+
+/* ── Live lock banner ────────────────────── */
+.browser-lock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  font-size: 12.5px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+}
+.browser-lock-bar.is-agent {
+  background: rgba(37, 99, 235, 0.1);
+  color: var(--text-primary);
+}
+.browser-lock-bar.is-user {
+  background: rgba(234, 179, 8, 0.14);
+  color: var(--text-primary);
+}
+.browser-lock-bar-text {
+  min-width: 0;
+}
+.browser-lock-bar-btn {
+  flex: 0 0 auto;
+  font: inherit;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.browser-lock-bar-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.browser-lock-bar-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

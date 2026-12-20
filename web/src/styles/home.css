@@ -1,0 +1,326 @@
+/* ── Home ──────────────────────────────────────
+   A chat with nothing said in it. The composer is the page: the question,
+   the box and a few tasks to start from are one
+   group, centred in the panel. A short window scrolls instead of overflowing.
+   Everything shares one column, so the edges line up. */
+
+.main-panel--home {
+  /* Same width as .main-panel--home .input-wrapper. */
+  --home-column: 708px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* Free space splits above the hero and below the list, so the whole group
+   sits in the middle. A longer list still grows downward and the panel scrolls. */
+.main-panel--home > .chat-stage {
+  flex: 0 0 auto;
+  margin-top: auto;
+  padding-top: 12px;
+}
+.main-panel--home .chat-stage__body,
+.main-panel--home .chat-view-wrap,
+.main-panel--home .chat-view {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+.main-panel--home .chat-view,
+.main-panel--home > .input-area,
+.home-start {
+  --gutter: clamp(16px, 6cqw, 56px);
+  padding-inline: var(--gutter);
+}
+.main-panel--home .chat-view {
+  padding-block: 0;
+}
+
+/* ── Hero ── */
+.home-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  max-width: var(--home-column);
+  margin: 0 auto;
+  padding: 12px 0 24px;
+  animation: home-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.home-hero--empty {
+  padding: 64px 0;
+  justify-content: center;
+}
+.home-hero__brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.home-hero__signal {
+  width: clamp(112px, 19cqw, 144px);
+  flex-shrink: 0;
+  color: var(--accent);
+}
+@container conversation (max-width: 615px) {
+  .home-hero__signal {
+    display: none;
+  }
+}
+.home-hero__title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: clamp(23px, 4.4cqw, 34px);
+  font-weight: 620;
+  letter-spacing: -0.045em;
+  line-height: 1.2;
+}
+.home-hero__sub {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+.home-setup {
+  margin-top: 24px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.home-setup summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.home-setup summary:hover,
+.home-setup[open] {
+  color: var(--text-secondary);
+}
+.home-setup p {
+  margin-top: 6px;
+  line-height: 1.8;
+}
+.home-setup button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.home-setup button:hover {
+  color: var(--text-primary);
+}
+.home-setup code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* ── Composer ──
+   Same chrome as in a chat; on the home page the box is the object on the
+   page: a lifted surface, about two lines tall, text above its controls.
+   The bar it usually sits in is gone; its menus open downwards. */
+.main-panel--home > .input-area {
+  padding-block: 0;
+  border-top: 0;
+  background: transparent;
+}
+.main-panel--home .input-wrapper {
+  max-width: var(--home-column);
+  border-radius: 16px;
+  background: var(--bg-secondary);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 6px 24px rgba(0, 0, 0, 0.3),
+    0 1px 2px rgba(0, 0, 0, 0.2);
+}
+[data-theme='light'] .main-panel--home .input-wrapper {
+  background: var(--bg-primary);
+  border-color: #c7d2df;
+  box-shadow:
+    0 6px 24px rgba(15, 40, 82, 0.07),
+    0 1px 2px rgba(15, 23, 42, 0.04);
+}
+[data-theme] .main-panel--home .input-wrapper:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 64%, var(--border));
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent) 9%, transparent),
+    0 8px 24px rgba(15, 40, 82, 0.08);
+}
+.main-panel--home .input-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+  padding: 18px 14px 12px;
+}
+.main-panel--home .input-textarea {
+  order: -1;
+  flex: 0 0 100%;
+  font-size: 15px;
+  min-height: 62px;
+  padding: 0 4px;
+}
+.main-panel--home .input-row > .composer-btn {
+  margin-left: auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+.main-panel--home .slash-menu {
+  top: 100%;
+  bottom: auto;
+  margin: 8px 0 0;
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.16),
+    0 2px 8px rgba(0, 0, 0, 0.06);
+}
+.main-panel--home .schedule-picker__flyout {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+
+/* ── Below the composer ── */
+.home-start {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: calc(var(--home-column) + 2 * var(--gutter));
+  margin: 0 auto auto;
+  padding-block: 30px 44px;
+  animation: home-in 0.45s 0.05s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Use the chat pane's available width, not the width of the whole IDE. */
+.home-starters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  width: 100%;
+  transition: opacity 0.12s ease;
+}
+.home-starters .home-section__label {
+  grid-column: 1 / -1;
+}
+@container conversation (max-width: 640px) {
+  .home-starters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.home-starters--hidden {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.home-starters__chip {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 11px;
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease;
+}
+.home-starters__label {
+  min-width: 0;
+  text-wrap: pretty;
+}
+.home-starters__icon {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.home-starters__arrow {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--text-tier-3);
+}
+.home-starters__chip:hover {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-secondary));
+}
+.home-starters__chip:hover .home-starters__arrow {
+  color: var(--accent);
+}
+.home-starters__hint {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--orange-dim);
+  color: var(--orange);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.55;
+  letter-spacing: 0.02em;
+}
+
+.home-section__label {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.4;
+  text-transform: none;
+}
+.home-starters__chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@keyframes home-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* A short window: less air, so the list still fits under the composer. */
+@media (max-height: 720px) {
+  .main-panel--home > .chat-stage {
+    padding-top: 8px;
+  }
+  .home-hero {
+    padding: 4px 0 12px;
+  }
+  .home-start {
+    padding-block: 18px 20px;
+  }
+  .home-starters {
+    gap: 6px 10px;
+  }
+  .home-starters__chip {
+    padding-block: 10px;
+  }
+  .home-setup {
+    margin-top: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-hero,
+  .home-start {
+    animation: none;
+  }
+}

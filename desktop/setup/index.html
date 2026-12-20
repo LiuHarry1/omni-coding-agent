@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BrickWing</title>
+    <link rel="stylesheet" href="./setup.css" />
+    <script defer src="./setup.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="../icons/BrickWing-Lift.png" width="38" height="38" alt="" />
+        BrickWing
+        <button id="language" type="button"></button>
+      </header>
+      <h1 data-label="title"></h1>
+      <p id="intro"></p>
+      <form autocomplete="off">
+        <fieldset disabled>
+          <label for="provider" data-label="provider"></label>
+          <select id="provider">
+            <option value="openai">OpenAI · Responses</option>
+            <option value="anthropic">Anthropic · Messages</option>
+            <option value="openai-compatible" data-label="compatible"></option>
+          </select>
+          <label for="baseURL" data-label="url"></label>
+          <input
+            id="baseURL"
+            type="url"
+            spellcheck="false"
+            required
+            placeholder="https://…/v1"
+          />
+          <label for="model" data-label="model"></label>
+          <input id="model" list="models" spellcheck="false" required />
+          <datalist id="models"></datalist>
+          <label for="apiKey" data-label="key"></label>
+          <input
+            id="apiKey"
+            type="password"
+            autocomplete="new-password"
+            spellcheck="false"
+          />
+          <p id="hint" data-label="hint"></p>
+          <p id="status" role="status" aria-live="polite"></p>
+          <footer>
+            <button id="skip" type="button"></button>
+            <button id="next" type="submit"></button>
+          </footer>
+        </fieldset>
+      </form>
+    </main>
+  </body>
+</html>

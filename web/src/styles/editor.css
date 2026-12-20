@@ -1,0 +1,390 @@
+/* ── Editor area (tabs + body + status bar) ──────────────────────────── */
+
+/* Tabs */
+.editor-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+  overflow-x: auto;
+  flex-shrink: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.editor-tabs::-webkit-scrollbar { height: 6px; }
+.editor-tabs::-webkit-scrollbar-track { background: transparent; }
+.editor-tabs::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+.editor-tabs::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+.editor-tabs::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
+
+.editor-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  border-right: 1px solid var(--border);
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  background: var(--bg-tertiary);
+  position: relative;
+  transition: color 0.12s, background 0.12s;
+}
+.editor-tab:hover {
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+}
+
+.editor-tab.active {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.editor-tab.active::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+  background: var(--accent);
+  box-shadow: 0 1px 6px rgba(88, 166, 255, 0.35);
+}
+/* Make the active tab visually "lift" out of the strip by hiding the
+   bottom 1px border (the editor body's border-top is also 1px so this
+   reads as a continuous surface — VSCode pattern). */
+.editor-tab.active::after {
+  content: "";
+  position: absolute;
+  bottom: -1px; left: 0; right: 0;
+  height: 1px;
+  background: var(--bg-primary);
+}
+
+.editor-tab-name {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.editor-tab-close {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 3px;
+  cursor: pointer;
+  opacity: 0.6;
+  transition: all 0.12s;
+}
+.editor-tab:hover .editor-tab-close { opacity: 1; }
+.editor-tab-close:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+/* Body wrap (breadcrumb + scrollable code + status bar) */
+.editor-body-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.editor-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  background: var(--bg-primary);
+  flex-shrink: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.editor-breadcrumb-sep { opacity: 0.5; }
+.editor-breadcrumb-item.leaf { color: var(--text-primary); }
+
+.editor-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-primary);
+  /* Prefer dark OS scrollbars when custom styles aren't applied (e.g. some textarea cases). */
+  color-scheme: dark;
+}
+[data-theme="light"] .editor-body {
+  color-scheme: light;
+}
+
+/* Read-only / truncated: scroll the whole code pane (gutter + pre together). */
+.editor-body--readonly {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* Editable: only the textarea scrolls; avoids double vertical scrollbars. */
+.editor-body--edit {
+  overflow: hidden;
+}
+.editor-body--edit .editor-gutter {
+  overflow: hidden;
+  align-self: stretch;
+}
+
+/* Theme-aware scrollbars (avoid bright OS default bars on dark theme). */
+.editor-body--readonly::-webkit-scrollbar,
+.editor-code--edit::-webkit-scrollbar,
+.editor-breadcrumb::-webkit-scrollbar,
+.editor-binary::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.editor-body--readonly::-webkit-scrollbar-track,
+.editor-code--edit::-webkit-scrollbar-track,
+.editor-breadcrumb::-webkit-scrollbar-track,
+.editor-binary::-webkit-scrollbar-track {
+  background: transparent;
+}
+.editor-body--readonly::-webkit-scrollbar-thumb,
+.editor-code--edit::-webkit-scrollbar-thumb,
+.editor-breadcrumb::-webkit-scrollbar-thumb,
+.editor-binary::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+.editor-body--readonly::-webkit-scrollbar-thumb:hover,
+.editor-code--edit::-webkit-scrollbar-thumb:hover,
+.editor-breadcrumb::-webkit-scrollbar-thumb:hover,
+.editor-binary::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+.editor-body--readonly::-webkit-scrollbar-corner,
+.editor-code--edit::-webkit-scrollbar-corner,
+.editor-breadcrumb::-webkit-scrollbar-corner,
+.editor-binary::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.editor-body--readonly::-webkit-scrollbar-button,
+.editor-code--edit::-webkit-scrollbar-button,
+.editor-breadcrumb::-webkit-scrollbar-button,
+.editor-binary::-webkit-scrollbar-button {
+  display: none;
+  height: 0;
+  width: 0;
+}
+
+.editor-gutter,
+.editor-code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  margin: 0;
+  padding: 10px 0;
+  white-space: pre;
+}
+
+.editor-gutter {
+  padding-left: 12px;
+  padding-right: 12px;
+  color: var(--text-muted);
+  text-align: right;
+  user-select: none;
+  border-right: 1px solid var(--border);
+  flex-shrink: 0;
+  background: var(--bg-primary);
+  opacity: 0.6;
+}
+
+.editor-code {
+  padding-left: 14px;
+  padding-right: 18px;
+  color: var(--text-primary);
+  flex: 1;
+  min-width: 0;
+}
+
+/* Status bar */
+.editor-statusbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-secondary);
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+  min-height: 24px;
+}
+.editor-statusbar-details {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.editor-statusbar-sep { opacity: 0.4; }
+.editor-statusbar-warn { color: var(--orange); }
+.editor-statusbar-spacer { flex: 1; }
+.editor-statusbar-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Empty / loading / error fallbacks */
+.editor-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--text-muted);
+  padding: 24px;
+  gap: 6px;
+}
+.editor-empty-icon { font-size: 32px; opacity: 0.6; }
+.editor-empty-title {
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.editor-empty-hint { font-size: 12px; }
+
+.editor-loading,
+.editor-error {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  padding: 24px;
+  font-size: 12.5px;
+}
+.editor-error { color: var(--red); }
+
+/* ── Binary file view (image preview / download) ─────────────────────── */
+.editor-binary {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.editor-binary-img {
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+  background: var(--bg-tertiary);
+}
+.editor-binary-icon { font-size: 40px; opacity: 0.7; }
+.editor-binary-meta {
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+.editor-binary-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: var(--accent);
+  border: none;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.editor-binary-download:hover { filter: brightness(1.08); }
+
+/* ── Edit mode ───────────────────────────────────────────────────────── */
+
+/* Textarea picks up the same monospace style as the read-only <pre> */
+.editor-code--edit {
+  background: var(--bg-primary);
+  border: none;
+  outline: none;
+  resize: none;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  caret-color: var(--accent);
+  tab-size: 2;
+  -moz-tab-size: 2;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.editor-code--edit:focus { outline: none; }
+
+/* Status bar: edit/save buttons, mode pill, dirty dot, error */
+.editor-mode-btn {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-family: var(--font-sans);
+  padding: 2px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.editor-mode-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.editor-mode-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.editor-mode-pill {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 1px 8px;
+}
+.editor-mode-pill--dirty {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.editor-statusbar-error { color: var(--red); }
+
+/* Dirty dot on tabs */
+.editor-tab-dot {
+  color: var(--accent);
+  margin-right: 4px;
+  font-size: 9px;
+  vertical-align: middle;
+}
+.editor-tab.dirty .editor-tab-close {
+  /* Replace the X with a small dot until hover, so the user has to
+     intentionally close (mirrors VSCode behavior). */
+  opacity: 0;
+}
+.editor-tab.dirty:hover .editor-tab-close { opacity: 1; }

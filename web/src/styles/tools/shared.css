@@ -1,0 +1,239 @@
+/* Shared tool-row / ToolCallLine primitives (ui-tool-call-line) + copy/show-more */
+/* ── Tool Call Cards ───────────────────────── */
+.tool-group {
+  margin: 0;
+}
+/* Compact row cards (fetch/search/read) stack tighter than full tool-cards */
+.tool-group .tool-row {
+  margin: 0;
+}
+
+/* ── Show more / less button ─────────────── */
+.show-more-btn {
+  display: block;
+  width: 100%;
+  padding: 6px 14px;
+  border: none;
+  border-top: 1px dashed var(--border);
+  background: var(--bg-tertiary);
+  color: var(--accent);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+  text-align: center;
+  transition: background 0.1s;
+}
+.show-more-btn:hover { background: var(--bg-secondary); }
+
+/* ── Copy button (shared) ────────────────── */
+.copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  color: var(--text-muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+  z-index: 2;
+  flex-shrink: 0;
+}
+.copy-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--bg-tertiary);
+}
+
+.copy-btn--inline {
+  width: 22px;
+  height: 22px;
+  font-size: 11px;
+}
+
+/* Row actions (copy) appear on hover / focus, not always on. */
+.tool-row-header .tool-row-actions,
+.tool-row-header .copy-btn--inline {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.tool-row-header:hover .tool-row-actions,
+.tool-row-header:focus-visible .tool-row-actions,
+.tool-row-header:hover .copy-btn--inline,
+.tool-row-header:focus-visible .copy-btn--inline,
+.tool-row-header .tool-row-actions:focus-within {
+  opacity: 1;
+}
+
+/* ── Shared single-row tool header ─────────
+   Used by BashCard, ReadFileCard, ListDirCard, WebSearchCard,
+   SubagentCard. Before this lived as 5 byte-identical copies; consolidating
+   here also makes the visual contract enforceable in one place. */
+.tool-row {
+  margin: 0;
+  border-radius: 4px;
+}
+
+.tool-row-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* ui-tool-call-line: flush with the prose column, ~18px row */
+  padding: 1px 0;
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  text-align: left;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-tier-2);
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  border-radius: 4px;
+}
+.tool-row-header[aria-disabled='true'] { cursor: default; }
+.tool-row-header:focus-visible {
+  outline: 1px solid var(--border);
+  outline-offset: 1px;
+}
+
+/* Trailing disclosure chevron: hidden until hover / focus / open. */
+.tool-row-chevron {
+  flex-shrink: 0;
+  margin-left: 2px;
+  color: var(--text-tier-3);
+  opacity: 0;
+  transition: transform 100ms ease-in-out, opacity 100ms ease-in-out;
+}
+.tool-row-header:hover .tool-row-chevron,
+.tool-row-header:focus-visible .tool-row-chevron,
+.tool-row-chevron.open { opacity: 1; }
+.tool-row-chevron.open { transform: rotate(90deg); }
+
+.tool-row-icon { font-size: 12px; opacity: 0.85; flex-shrink: 0; }
+.tool-row-label {
+  color: var(--text-tier-2);
+  font-weight: 400;
+  flex-shrink: 0;
+  transition: color 100ms ease-in-out;
+}
+.tool-row-label.shimmer-text { --shimmer-highlight: var(--text-primary); }
+.tool-row-title {
+  color: var(--text-tier-3);
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
+  font-variant-numeric: tabular-nums;
+  transition: color 100ms ease-in-out;
+}
+.tool-row-header[role='button']:hover .tool-row-label { color: var(--text-primary); }
+.tool-row-header[role='button']:hover .tool-row-title { color: var(--text-tier-2); }
+.tool-row-subtitle {
+  color: var(--text-tier-4);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 36%;
+}
+.grep-count-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.tool-row-spacer { flex: 1; }
+.tool-row-duration {
+  color: var(--text-tier-4);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  /* Reserve a stable slot so the trailing status icon doesn't shift
+     horizontally as the row transitions ✓ → ✗. */
+  min-width: 38px;
+  text-align: right;
+}
+.tool-row-status {
+  font-size: 12px;
+  flex-shrink: 0;
+  width: 14px;
+  display: inline-flex;
+  justify-content: center;
+}
+.tool-row-status--empty { color: var(--text-tier-4); }
+.tool-row-actions { display: inline-flex; align-items: center; }
+
+.tool-row-meta-badge {
+  font-size: 10px;
+  color: var(--text-muted);
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+/* Nested rows inside Explored / subagent share the flat-list type scale. */
+.tool-row--nested .tool-row-subtitle {
+  max-width: 40%;
+}
+.tool-row--nested .tool-row-body {
+  margin-left: 14px;
+  font-size: 11.5px;
+}
+.tool-row--nested .tool-row-duration,
+.tool-row--nested .tool-row-status--ok {
+  display: none;
+}
+
+.tool-row-actions-bar {
+  margin: 4px 0 0 14px;
+  display: flex;
+  gap: 6px;
+}
+
+/* Shared body styles for the compact row family. Indented so the body
+   visually "belongs" to its parent row. */
+.tool-row-body {
+  margin: 4px 0 0 18px;
+  padding: 10px 14px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  white-space: pre;
+  max-height: 480px;
+  overflow: auto;
+}
+/* A failed tool still reports through text, not colour — the message itself is
+   the signal, so it reads like any other output body. */
+.tool-row-body--error {
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+/* stderr is not a failure signal — plenty of CLIs log progress there. */
+.tool-row-body--stderr {
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+.tool-row-empty {
+  margin: 4px 0 0 18px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-style: italic;
+}

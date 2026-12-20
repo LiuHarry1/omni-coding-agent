@@ -1,0 +1,9 @@
+{
+  "models": {
+    "large": {
+      "provider": "openai-compatible",
+      "model": "example-model",
+      "baseURL": "http://localhost:4141/v1"
+    }
+  }
+}

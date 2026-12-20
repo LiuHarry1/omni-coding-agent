@@ -1,0 +1,156 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: github.repository == 'LiuHarry1/BrickWing' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - name: Validate the release tag
+        id: tag
+        shell: bash
+        run: |
+          number='(0|[1-9][0-9]*)'
+          pattern="^v${number}\.${number}\.${number}(-(alpha|beta|rc)\.${number})?$"
+          if [[ ! $GITHUB_REF_NAME =~ $pattern ]]; then
+            echo '::error::Expected vX.Y.Z or vX.Y.Z-{alpha,beta,rc}.N'
+            exit 1
+          fi
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          prerelease=false
+          if [[ $GITHUB_REF_NAME == *-* ]]; then prerelease=true; fi
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    needs: [version, check]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: darwin-arm64
+            script: desktop:pack:mac:arm64
+            suffix: mac-arm64.dmg
+          - runner: macos-15-intel
+            target: darwin-x64
+            script: desktop:pack:mac:x64
+            suffix: mac-x64.dmg
+          - runner: windows-2025
+            target: win32-x64
+            script: desktop:pack:win
+            suffix: win-x64.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      INSTALLER: BrickWing-${{ needs.version.outputs.version }}-${{ matrix.suffix }}
+      BAIZE_DESKTOP_SSO: '0'
+      BRICKWING_EDITION: community
+      BAIZE_COMPUTER_USE: '0'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+      NPM_CONFIG_ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install for the native architecture and set the build version
+        run: |
+          test "$(node -p 'process.platform + "-" + process.arch')" = "${{ matrix.target }}"
+          npm ci --ignore-scripts --no-audit --no-fund --replace-registry-host=registry.npmmirror.com
+          npm pkg set "version=$VERSION"
+      - name: Test desktop packaging and login
+        run: node --test desktop/*.test.mjs desktop/auth/*.test.mjs
+      - name: Package the community edition without publishing
+        run: |
+          args=(--publish never "-c.artifactName=$INSTALLER")
+          if [[ $RUNNER_OS == macOS ]]; then
+            args+=(-c.mac.identity=- -c.mac.notarize=false)
+          fi
+          npm run "${{ matrix.script }}" -- "${args[@]}"
+      - name: Verify the installer and runtime
+        run: |
+          out=dist-desktop/community
+          test -s "$out/$INSTALLER"
+          npm run stage:ripgrep -- --check --target "${{ matrix.target }}"
+          if [[ $RUNNER_OS == macOS ]]; then
+            apps=("$out"/mac*/BrickWing.app)
+            codesign --verify --deep --strict "${apps[0]}"
+            app="${apps[0]}/Contents/Resources/app"
+            hdiutil verify "$out/$INSTALLER"
+          else
+            app="$out/win-unpacked/resources/app"
+            7z t "$out/$INSTALLER"
+          fi
+          test "$(node "$app/dist/agent/brickwing-agent.cjs" --version)" = "$VERSION"
+          node -e "for (const dep of ['sharp', 'playwright-core']) require('./$app/dist/agent/runtime/node_modules/' + dep)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-${{ matrix.target }}
+          path: dist-desktop/community/${{ env.INSTALLER }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+          overwrite: true
+
+  draft:
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: installers
+      - name: Create a draft with the three installers and checksums
+        working-directory: installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          files=("BrickWing-$VERSION-mac-arm64.dmg" "BrickWing-$VERSION-mac-x64.dmg" "BrickWing-$VERSION-win-x64.exe")
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+
+          # A re-run must not replace assets or create a second draft.
+          test "$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
+            jq -e --arg tag "$GITHUB_REF_NAME" 'all(.[][]; .tag_name != $tag)' >/dev/null || {
+              echo '::error::Cannot confirm this tag is unused. Check existing drafts and releases.'
+              exit 1
+            }
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt \
+            --verify-tag --draft --prerelease="$PRERELEASE" --generate-notes \
+            --title "BrickWing $GITHUB_REF_NAME" \
+            --notes 'macOS: ad-hoc signed, not notarized. Windows: unsigned. Verify downloads against SHA256SUMS.txt.'

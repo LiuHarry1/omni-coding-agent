@@ -1,0 +1,7 @@
+node_modules
+dist
+dist-desktop
+web/dist
+protocol/dist
+sdks/typescript/dist
+.ai-agent

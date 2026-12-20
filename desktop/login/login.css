@@ -1,0 +1,163 @@
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#fff, #0d1117);
+  --panel: light-dark(#f6f8fa, #161b22);
+  --border: light-dark(#b8c0c8, #484f58);
+  --text: light-dark(#1f2328, #e6edf3);
+  --muted: light-dark(#59636e, #a3adb9);
+  --accent: light-dark(#0969da, #58a6ff);
+  --danger: light-dark(#b4232e, #ff8079);
+  background: var(--page);
+  color: var(--text);
+  font:
+    14px/1.5 'Segoe UI',
+    -apple-system,
+    sans-serif;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  justify-items: center;
+}
+
+main {
+  align-self: center;
+  text-align: center;
+  width: min(320px, 85vw);
+  padding: 48px 0 24px;
+}
+
+.logo {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  margin: auto;
+  background: url('../icons/BrickWing-Lift.png') center / contain no-repeat;
+}
+
+.logo::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -60px -110px;
+  background: radial-gradient(var(--border) 1px, transparent 1px) center / 12px
+    12px;
+  mask-image: radial-gradient(ellipse, black, transparent 70%);
+}
+
+h1 {
+  margin: 24px 0 8px;
+  font-size: 26px;
+  letter-spacing: -0.03em;
+}
+
+p {
+  margin: 0 0 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+button,
+input {
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--page);
+}
+
+button {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+button:enabled:hover {
+  background: var(--panel);
+  border-color: var(--muted);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+main button:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 28px;
+  min-height: 46px;
+  font-size: 15px;
+}
+
+[role='alert']:not(:empty) {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+#restore {
+  margin: 0 0 24px;
+  border: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+#restore:enabled:hover {
+  color: var(--danger);
+}
+
+dialog {
+  width: min(380px, 75vw);
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: inherit;
+  background: var(--panel);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+h2 {
+  margin: 0 0 12px;
+  color: var(--danger);
+  font-size: 19px;
+}
+
+input {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+#confirm {
+  background: #bf2430;
+  border-color: transparent;
+  color: white;
+}
+
+#confirm:enabled:hover {
+  background: #a41d28;
+}

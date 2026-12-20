@@ -1,0 +1,144 @@
+# `deploy/desktop/` — Desktop 发布 seed
+
+桌面版（Electron）安装包自带的工作区模板。首次打开一个还没有 seed 标记的目录时，会把这里的内容拷进该工作区（**不覆盖已有文件**）。
+
+与 Docker SSO 的 [`../workspace-seed/`](../workspace-seed/) 职责相同、内容不同：Docker seed 面向全功能 coding；本目录默认是 **Browser-only** 产品形态。
+
+## 目录
+
+| 路径                                           | 说明                                                                                                                                                            |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspace-seed/.ai-agent/settings.json`       | `agents.picker` / `agents.default` + browser 默认 + `permissions.defaultMode: bypassPermissions`（文件工具访问工作区外路径不弹确认；`deny` 规则仍生效；无密钥） |
+| `workspace-seed/.ai-agent/agents/browser.md`   | Browser Automation primary                                                                                                                                      |
+| `workspace-seed/.ai-agent/agents/assistant.md` | Work Assistant primary（文件 / 应用 / 系统 / 网页 / 原生桌面应用操作 / 提醒 / 跨会话记忆）                                                                      |
+| `workspace-seed/.ai-agent/skills/desktop-gui/` | Work Assistant 首次操作原生桌面应用前加载的控件技巧与平台注意事项                                                                                               |
+
+密钥（`apiKey` 等）**不要**放进 seed；装机后写入用户 `~/.ai-agent/settings.json` 或项目 local settings。
+
+## `agents.picker` / `agents.default`
+
+| 字段                                 | 语义                                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------------- |
+| `picker.modes`                       | 页面上显示的权限模式 allowlist。省略 = `agent/ask/plan` 全显；`[]` = 不显示模式行     |
+| `picker.primaries`                   | 页面上显示的 primary allowlist。省略 = 全部 `mode: primary`；`[]` = Specialist 区为空 |
+| `default.mode` / `default.agentType` | 新 session 初始态                                                                     |
+
+本 seed 默认：
+
+```json
+{
+  "agents": {
+    "picker": { "modes": ["agent"], "primaries": ["assistant", "browser"] },
+    "default": { "mode": "agent", "agentType": "assistant" }
+  }
+}
+```
+
+页面上出现 Work Assistant 和 Browser Automation，新会话默认 Work Assistant；后端是 `permissionMode=agent` + `agentType=assistant|browser`。Work Assistant 的 `browser_*` 依赖 `browser.enabled: true`，`cua-driver_*` 依赖 `mcpServers.cua-driver`，且只在带电脑操作的安装包里可用（见下文“电脑操作（cua-driver）”）。
+
+### 改成全功能 coding
+
+在工作区（或改本 seed 后重新打包）的 `.ai-agent/settings.json`：
+
+```json
+{
+  "agents": {
+    "picker": {
+      "modes": ["agent", "ask", "plan"],
+      "primaries": ["browser"]
+    },
+    "default": {
+      "mode": "agent",
+      "agentType": null
+    }
+  }
+}
+```
+
+去掉整个 `agents` 段则回到开发默认：三模式 + 磁盘上全部 primary。
+
+可按需把更多 skills / agents 放进 `workspace-seed/.ai-agent/`。
+
+## 打包
+
+[`electron-builder.config.cjs`](../../desktop/electron-builder.config.cjs) 通过 `extraResources` 把 `workspace-seed` 打进安装目录的 `resources/workspace-seed`。
+
+Packaged Electron 默认 `WORKSPACE=~/.ai-agent/workspace`（启动时 `mkdir`；可用 `AI_AGENT_DIR` 改 basename）。开发态不设 `WORKSPACE`，沿用仓库根。UI 选目录后由请求覆盖。
+
+Electron 在 packaged / 开发态会设置 `WORKSPACE_SEED_DIR`；agent 首次发现该工作区（`loadWorkspaceContributions`）时落盘，与 SSO 共用同一套 seed 逻辑。
+
+## 恢复初始状态
+
+Desktop 的 **Restore initial state** 由 Electron 主进程执行。确认后会先停止
+agent，清空 Electron Web Storage，并删除整个 `~/.ai-agent`（或
+`AI_AGENT_DIR` 对应目录），其中包括 API Key、默认工作区、聊天、记忆、
+计划任务和浏览器 profile；随后应用重启并从本目录的 seed 重新初始化。
+
+用户通过目录选择器打开的外部项目不属于重置边界，项目文件及项目内的
+`.ai-agent` 均会保留。Desktop 会将 `AI_AGENT_DATA_DIR` 固定到上述应用
+数据目录，以确保计划任务可被完整清理。
+
+```bash
+npm run desktop:pack        # 当前平台
+npm run desktop:pack:win    # Windows x64
+npm run desktop:pack:mac:x64
+npm run desktop:pack:mac:arm64
+```
+
+### 内置 Ripgrep
+
+打包脚本会先运行 `scripts/stage-ripgrep.cjs`，下载清单固定的
+Ripgrep 版本，校验归档 SHA-256，并且只把目标平台的 `rg` / `rg.exe`
+放进 `resources/ripgrep`。安装和首次启动都不访问网络。
+
+默认从 GitHub Release 下载；构建网络无法访问 GitHub 时，可以将
+`RIPGREP_BASE_URL` 指向包含相同归档文件的镜像。镜像不能覆盖清单中的
+SHA-256。归档缓存和暂存结果位于被 git 忽略的 `dist/`，可用以下命令检查：
+
+```bash
+npm run check:ripgrep -- --target darwin-arm64
+```
+
+发行资源同时包含上游的 `LICENSE-MIT` 和 `UNLICENSE`。
+
+### 电脑操作（cua-driver）
+
+是否带电脑操作在打包时决定。`scripts/stage-cua-driver.cjs` 只有在设置了
+`BAIZE_COMPUTER_USE=1` 时才把 cua-driver 放进 `resources/cua-driver`；
+否则清空该目录。安装包里没有 cua-driver 时，桌面版不会启动 daemon，
+macOS 上也不会请求辅助功能和屏幕录制权限，并且不会使用用户自己安装的
+Cua（`%LOCALAPPDATA%\Programs\Cua` 或 `~/.local/bin`）。浏览器自动化不依赖
+cua-driver，两种安装包都能用。
+
+```powershell
+npm run desktop:pack:win                              # 默认：不带 cua-driver
+$env:BAIZE_COMPUTER_USE=1; npm run desktop:pack:win   # 带 cua-driver
+```
+
+```bash
+BAIZE_COMPUTER_USE=1 npm run desktop:pack:mac:arm64
+```
+
+设置了 `BAIZE_COMPUTER_USE=1` 但找不到 cua-driver 二进制时打包会失败；
+可用 `CUA_DRIVER_BIN` 指定来源。开发态（`npm run desktop:start`）不受影响，
+仍会使用本机安装的 cua-driver。
+
+打一个不带电脑操作的包之前，手动清理 `workspace-seed/.ai-agent/`：
+
+1. 删掉 `settings.local.json` 里的 `mcpServers.cua-driver`。
+2. 删掉 `agents/assistant.md` 和 `skills/desktop-gui/`。
+3. 在 `settings.json` 和 `settings.local.json` 里把 `agents.default.agentType`
+   改为 `browser`，并从 `agents.picker.primaries` 去掉 `assistant`。
+4. `settings.json` 里 `disabledTools` 中的 `cua-driver_*` 条目无害，可留可删。
+
+seed 只拷进新工作区；已经初始化过的工作区仍保留旧的 `assistant.md` 和
+MCP 配置。安装包不带 cua-driver 时，该 MCP 启动失败，agent 照常运行，只是没有
+`cua-driver_*` 工具。
+
+## 验收清单
+
+1. 干净目录打开桌面版：出现 `browser.md`、`assistant.md` 和 `skills/desktop-gui/`，ModePicker 只见 Work Assistant 和 Browser Automation。
+2. 新会话为 `agent` + `assistant`。
+3. 临时改 settings 为三模式 + `primaries: ["browser"]`：三模式 + 仅 Browser。
+4. 去掉 `agents` 段：三模式 + 全部 primary。
+5. API 强切不在 allowlist 的 mode/agentType → 400。

@@ -1,0 +1,337 @@
+/* ── File tree (inside Workspace IDE) ────────────────────────────────── */
+
+.file-tree {
+  font-size: 12.5px;
+  font-family: var(--font-sans);
+  user-select: none;
+}
+
+.file-tree-empty {
+  padding: 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px 3px 0;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.tree-row:hover {
+  background: var(--bg-tertiary);
+}
+
+.tree-dir .tree-name {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.tree-file .tree-name {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree-file:hover .tree-name {
+  color: var(--text-primary);
+}
+
+.tree-file.active {
+  background: rgba(88, 166, 255, 0.12);
+}
+.tree-file.active .tree-name {
+  color: var(--accent);
+}
+.tree-file.active:hover {
+  background: rgba(88, 166, 255, 0.18);
+}
+
+.tree-chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 0.12s;
+}
+.tree-chevron.open {
+  transform: rotate(90deg);
+}
+
+.tree-icon {
+  flex-shrink: 0;
+  width: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tree-icon--dir {
+  color: var(--accent);
+  opacity: 0.85;
+}
+.tree-icon--file {
+  color: var(--text-muted);
+}
+.tree-file:hover .tree-icon--file {
+  color: var(--text-secondary);
+}
+.tree-file.active .tree-icon--file {
+  color: var(--accent);
+}
+
+.tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-empty,
+.tree-loading {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-style: italic;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  cursor: default;
+}
+.tree-empty:hover,
+.tree-loading:hover {
+  background: transparent;
+}
+
+.tree-root-empty {
+  max-width: 390px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 6px;
+  margin: 52px auto 0;
+  padding: 24px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.tree-root-empty__icon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 4px;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.tree-root-empty__icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.tree-root-empty strong {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.tree-root-empty > span:not(.tree-root-empty__icon) {
+  max-width: 300px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.tree-root-empty__actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.tree-root-empty__actions button {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-tertiary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tree-root-empty__actions button:hover {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-tertiary));
+}
+
+.tree-hidden-entry .tree-name {
+  opacity: 0.72;
+  font-style: italic;
+}
+
+[data-theme='light'] .tree-file.active {
+  background: rgba(9, 105, 218, 0.12);
+}
+[data-theme='light'] .tree-file.active:hover {
+  background: rgba(9, 105, 218, 0.18);
+}
+
+/* Hover actions on directory rows (+File / +Folder) */
+.tree-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+  flex-shrink: 0;
+  padding-left: 6px;
+}
+.tree-row:hover .tree-actions {
+  opacity: 1;
+}
+
+.tree-action-btn {
+  background: none;
+  border: none;
+  padding: 2px;
+  cursor: pointer;
+  border-radius: 3px;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tree-action-btn:hover {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+/* Inline "new file/folder" input row */
+.tree-new {
+  cursor: text;
+  background: var(--bg-tertiary);
+}
+.tree-new:hover {
+  background: var(--bg-tertiary);
+}
+.tree-new-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-primary);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 1px 6px;
+  outline: none;
+}
+.tree-new--error .tree-new-input {
+  border-color: var(--red);
+}
+.tree-new-error {
+  color: var(--red);
+  font-size: 10.5px;
+  margin-left: 6px;
+  font-style: italic;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Drag-and-drop upload target highlight */
+.tree-drop-target {
+  background: var(--bg-tertiary);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* Inline upload-progress row */
+.tree-upload {
+  cursor: default;
+  background: var(--bg-tertiary);
+}
+.tree-upload:hover {
+  background: var(--bg-tertiary);
+}
+.tree-upload-bar {
+  flex: 1;
+  min-width: 0;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--bg-primary);
+  overflow: hidden;
+  margin-right: 6px;
+}
+.tree-upload-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.15s ease;
+}
+.tree-upload--error {
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+.tree-upload-error {
+  flex: 1;
+  color: var(--red);
+  font-size: 10.5px;
+  font-style: italic;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Right-click context menu (portaled to document.body) */
+.tree-ctx-menu {
+  position: fixed;
+  z-index: 10000;
+  min-width: 160px;
+  padding: 4px 0;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+.tree-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tree-ctx-item:hover {
+  background: var(--bg-tertiary);
+}
+
+[data-theme='light'] .tree-ctx-menu {
+  background: #ffffff;
+  border-color: #d1d9e0;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+[data-theme='light'] .tree-ctx-item:hover {
+  background: #f0f3f6;
+}
+
+/* Dirty marker for files in the tree */
+.tree-dirty-dot {
+  color: var(--accent);
+  margin-right: 4px;
+  font-size: 9px;
+  vertical-align: middle;
+}

@@ -1,0 +1,174 @@
+/* ── Args & result containers with copy button ── */
+.tool-args-wrap {
+  position: relative;
+}
+
+.tool-args-wrap > .copy-btn {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+}
+
+.tool-args-json,
+.tool-result-pre {
+  padding: 10px 14px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  max-height: 300px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
+}
+
+/* ── Streaming tool-call arguments ──────── */
+.tool-streaming-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--green);
+  background: rgba(40, 167, 69, 0.06);
+}
+
+.tool-streaming-input-label {
+  font-family: var(--font-mono);
+  letter-spacing: 0.2px;
+}
+
+/* ── Live Terminal (bash wait mode) ──────── */
+.live-terminal {
+  border-bottom: 1px solid var(--border);
+  background: #0a0e14;
+  overflow: hidden;
+}
+
+[data-theme="light"] .live-terminal { background: #1e1e2e; }
+
+.live-terminal-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: rgba(255,255,255,0.04);
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.live-terminal-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  animation: termPulse 1.5s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes termPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.live-terminal-title {
+  flex: 1;
+  color: var(--text-secondary);
+}
+
+.live-preview-meta {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+}
+
+.live-terminal-output {
+  margin: 0;
+  padding: 10px 14px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  max-height: 250px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  scroll-behavior: smooth;
+}
+
+.live-terminal-output::-webkit-scrollbar { width: 4px; }
+.live-terminal-output::-webkit-scrollbar-track { background: transparent; }
+.live-terminal-output::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 2px; }
+
+/* ── Shell tool call chrome (ui-shell-tool-call*) ─────────── */
+.ui-shell-tool-call__glass-stop {
+  margin-right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 2px 6px;
+}
+.ui-shell-tool-call__stop-icon {
+  display: block;
+}
+.ui-shell-tool-call__stop-label {
+  font-size: 11px;
+  line-height: 1;
+}
+.ui-shell-tool-call__bg-nudge {
+  font-size: 11px;
+  color: var(--text-muted);
+  opacity: 0.9;
+  white-space: nowrap;
+}
+.ui-shell-tool-call__more {
+  align-self: flex-start;
+  margin: 2px 0 0 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent, #6cb6ff);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ui-shell-tool-call__more:hover {
+  text-decoration: underline;
+}
+
+.ui-shell-tool-call__output {
+  max-height: calc(5 * 1.55em + 24px);
+  overflow-y: auto;
+}
+.ui-shell-tool-call__output--full {
+  max-height: min(60vh, 480px);
+}
+
+.ui-shell-tool-call__streams {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Neutral accent: marks the stream as stderr without implying failure. */
+.ui-shell-tool-call__stderr {
+  border-left: 2px solid var(--text-muted);
+}
+
+.ui-shell-tool-call--backgrounded .tool-row-header {
+  opacity: 0.92;
+}
+
+.ui-shell-tool-call--backgrounded .tool-row-chevron {
+  visibility: hidden;
+}
+
+/* Light theme */
+
+[data-theme="light"] .tool-result-pre,
+[data-theme="light"] .tool-args-json { color: var(--text-primary); }
